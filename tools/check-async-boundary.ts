@@ -197,9 +197,11 @@ function exceptionReason(relativePath) {
       'apps/capture-workbench-desktop/scripts/real-desktop-ocr-smoke.ts' ||
     // The real-engine journeys on the packaged Desktop App and the modules
     // they share: Playwright page steps, the owned app process, the loopback
-    // worker mirror and the run's files.
+    // worker mirror, the run's files and the deadlines of their waits.
     relativePath ===
       'apps/capture-workbench-desktop/scripts/real-desktop-asr-journey.ts' ||
+    relativePath ===
+      'apps/capture-workbench-desktop/scripts/bounded-wait.ts' ||
     relativePath ===
       'apps/capture-workbench-desktop/scripts/packaged-workbench-session.ts' ||
     relativePath ===
