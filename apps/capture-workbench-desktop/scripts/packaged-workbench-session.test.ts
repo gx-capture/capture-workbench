@@ -26,6 +26,7 @@ import {
   prepareRunDataRoot,
   readOwnedProcessInventory,
   removeRunDataRoot,
+  requestDesktopTeardown,
   runDataEnvironment,
   runDataRootMaxCharacters,
   waitUntil,
@@ -313,4 +314,40 @@ test('a packaged app that never emits spawn fails within the spawn deadline and 
   assert.equal(closeRequests, 1);
   // A spawn error after the deadline is absorbed instead of crashing the journey.
   fakeChild.emit('error', new Error('spawn failed late'));
+});
+
+/** Timers Node still holds; a bound that outlives its wait shows up here. */
+function pendingTimers(): number {
+  return process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length;
+}
+
+test('a process query started by a wait probe is killed and its timer cleared when the probe deadline passes', async () => {
+  const before = pendingTimers();
+  const started: ReturnType<typeof neverExitingChild>[] = [];
+  const startedAt = Date.now();
+  await assert.rejects(
+    // The query's own deadline (30 s) is far longer than the probe's (40 ms).
+    waitUntil(() => isProcessAlive(7, () => {
+      const child = neverExitingChild(() => true);
+      started.push(child);
+      return child;
+    }, 30_000).then((alive) => alive || undefined), 1_000, 'The owned process tree did not settle.', 40),
+    { message: 'The owned process tree did not settle. (single UI probe timed out)' },
+  );
+  assert.ok(Date.now() - startedAt < 2_000, 'the wait outlived its probe deadline');
+  assert.equal(started.length, 1);
+  assert.deepEqual(started[0]?.stops, { killed: true, unrefd: true });
+  assert.equal(pendingTimers(), before, 'the process query left its timer running');
+});
+
+test('a teardown command whose Tauri call never returns ends with the teardown deadline and leaves no timer', async () => {
+  const page = { evaluate: () => new Promise(() => undefined) } as unknown as Page;
+  const before = pendingTimers();
+  const startedAt = Date.now();
+  await assert.rejects(
+    requestDesktopTeardown('window-close', (command, args) => invokeTauriCommand(page, command, args), 40),
+    { message: 'Native desktop teardown timed out; cleanup is unproven.' },
+  );
+  assert.ok(Date.now() - startedAt < 2_000, 'the teardown request outlived its deadline');
+  assert.equal(pendingTimers(), before, 'the Tauri command left its timer running');
 });

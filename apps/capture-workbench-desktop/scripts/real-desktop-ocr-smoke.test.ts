@@ -2552,11 +2552,14 @@ test('the viewport is pinned to the size the native window really has', async ()
   await assert.rejects(pinViewportToWindow(unusable), /invalid viewport size/u);
 });
 
-test('an OCR library detail that never returns fails with the time left in the completion deadline', async () => {
+test('an OCR library detail that never returns fails with the time left in the completion deadline and leaves no timer', async () => {
   const row = {
     getAttribute: async (name: string) => name === 'data-user-status' ? 'done' : 'document-1',
   } as unknown as ReturnType<Page['locator']>;
-  const page = {} as unknown as Page;
+  // The real library_get path: a Tauri command whose page.evaluate never returns.
+  const page = { evaluate: () => new Promise(() => undefined) } as unknown as Page;
+  const pendingTimers = (): number => process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length;
+  const before = pendingTimers();
   const started = Date.now();
   await assert.rejects(
     () => waitForDesktopOcrCompletion(page, row, 80, {
@@ -2572,17 +2575,18 @@ test('an OCR library detail that never returns fails with the time left in the c
       }),
       reattach: async () => ({ browser: {} as Browser, page }),
       exactOcrQueueRow: () => row,
-      readDurableDetail: () => new Promise(() => undefined),
     }),
     (error: unknown) => {
       assert.ok(error instanceof Error);
-      const waited = Number(/within (\d+)ms/u.exec(error.message)?.[1]);
       assert.match(error.message, /^Durable library detail during the OCR completion wait did not return within \d+ms\.$/u);
+      const waited = Number(/within (\d+)ms/u.exec(error.message)?.[1]);
       assert.ok(waited >= 1 && waited <= 80);
       return true;
     },
   );
-  assert.ok(Date.now() - started < 2_000);
+  assert.ok(Date.now() - started < 2_000, 'the library query outlived the completion deadline');
+  // The Tauri command's own 120 s bound ended with the wait.
+  assert.equal(pendingTimers(), before, 'the Tauri command left its timer running');
 });
 
 test('a stalled process query during OCR polling is not reported as the host exiting', async () => {

@@ -8,6 +8,10 @@
 // A deadline timer is cleared as soon as the wait settles, so it never outlives
 // the wait and never keeps Node alive. It is not unref'd: the journey awaits
 // it, and an unref'd timer would let Node exit silently instead of reporting.
+// Bounds nest: a call made inside `withDeadline` (a `waitUntil` probe, say)
+// keeps its own deadline, but when the enclosing deadline passes first, the
+// inner call's timer is cleared and the child process it started is killed.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import type net from 'node:net';
 import type { Readable } from 'node:stream';
@@ -59,22 +63,65 @@ export function deadlineMessage(stage: string, timeoutMs: number): string {
   return `${stage} did not finish within ${timeoutMs}ms.`;
 }
 
+/** The signal of the innermost `withDeadline` the current call runs in. */
+const enclosingDeadline = new AsyncLocalStorage<AbortSignal>();
+
 /**
- * Rejects with `message` when `promise` is still pending after `timeoutMs`.
- * A rejection of `promise` that arrives after the deadline is handled by the
- * race and ignored.
+ * Calls `cancel` when the enclosing deadline passes (at once if it already
+ * has). Returns the function that stops listening.
+ */
+function onEnclosingDeadline(cancel: (reason: unknown) => void): () => void {
+  const signal = enclosingDeadline.getStore();
+  if (signal === undefined) return () => undefined;
+  if (signal.aborted) {
+    cancel(signal.reason);
+    return () => undefined;
+  }
+  const listener = (): void => cancel(signal.reason);
+  signal.addEventListener('abort', listener, { once: true });
+  return () => signal.removeEventListener('abort', listener);
+}
+
+/**
+ * Rejects with `message` when `promise` is still pending after `timeoutMs`,
+ * or with the enclosing deadline's error when that passes first; either way
+ * the timer is cleared. A rejection of `promise` that arrives later is handled
+ * by the race and ignored.
  */
 export async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopListening = (): void => undefined;
   try {
     return await Promise.race([
       promise,
       new Promise<T>((_, reject) => {
         timer = setTimeout(() => reject(new StageDeadlineError(message)), timeoutMs);
+        stopListening = onEnclosingDeadline((reason) => {
+          clearTimeout(timer);
+          reject(reason);
+        });
       }),
     ]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    stopListening();
+  }
+}
+
+/**
+ * Runs `start` under a deadline that also encloses every bounded call it
+ * makes: when this deadline passes, their timers are cleared and the child
+ * processes they started are killed, so nothing it began outlives it.
+ */
+export async function withDeadline<T>(start: () => Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  const ownDeadline = new AbortController();
+  const outer = enclosingDeadline.getStore();
+  const signal = outer === undefined ? ownDeadline.signal : AbortSignal.any([outer, ownDeadline.signal]);
+  try {
+    return await withTimeout(enclosingDeadline.run(signal, start), timeoutMs, message);
+  } catch (error) {
+    if (error instanceof StageDeadlineError) ownDeadline.abort(error);
+    throw error;
   }
 }
 
@@ -164,6 +211,7 @@ export async function runBoundedProcess(
     });
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopListening = (): void => undefined;
   try {
     const status = await new Promise<number | null>((resolveStatus, reject) => {
       let settled = false;
@@ -172,19 +220,26 @@ export async function runBoundedProcess(
         settled = true;
         finish();
       };
+      const stopChildAndReject = (message: string): void => {
+        const stopped = childStoppedMessage(message, child);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        reject(new StageDeadlineError(stopped));
+      };
       // Stays attached after the deadline, so a late error cannot crash Node.
       child.on('error', (error) => settle(() => reject(error)));
       child.once('close', (code) => settle(() => resolveStatus(code)));
-      timer = setTimeout(() => settle(() => {
-        const message = childStoppedMessage(deadlineMessage(stage, timeoutMs), child);
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        reject(new StageDeadlineError(message));
-      }), timeoutMs);
+      timer = setTimeout(() => settle(() => stopChildAndReject(deadlineMessage(stage, timeoutMs))), timeoutMs);
+      stopListening = onEnclosingDeadline((reason) => settle(() => {
+        clearTimeout(timer);
+        const enclosing = reason instanceof Error ? reason.message : String(reason);
+        stopChildAndReject(`${stage} was stopped by an enclosing deadline: ${enclosing}`);
+      }));
     });
     return { status, ...output };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    stopListening();
   }
 }
 

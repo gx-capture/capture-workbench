@@ -160,6 +160,7 @@ import {
   screencastTimeoutMs,
   tauriCommandTimeoutMs,
   uiProbe,
+  withDeadline,
   withDomEvaluation,
   withTimeout,
 } from './bounded-wait.ts';
@@ -2294,11 +2295,11 @@ export async function waitForDesktopOcrCompletion(
   const deadline = Date.now() + timeoutMs;
   const readDetail = recovery.readDurableDetail ?? readDurableLibraryDetail;
   // One library query gets a Tauri command's budget, but never more than is
-  // left of this wait's own deadline.
+  // left of this wait's own deadline; the command's own bound ends with it.
   const readBoundedDetail = (): Promise<DurableLibraryDetailRecord> => {
     const queryBudget = Math.min(tauriCommandTimeoutMs, Math.max(1, deadline - Date.now()));
-    return withTimeout(
-      readDetail(currentPage, recovery.documentId),
+    return withDeadline(
+      () => readDetail(currentPage, recovery.documentId),
       queryBudget,
       `Durable library detail during the OCR completion wait did not return within ${queryBudget}ms.`,
     );
@@ -2392,10 +2393,11 @@ export async function waitForDesktopOcrCompletion(
           'Reattached desktop OCR queue row probe timed out.',
         );
         if (count !== 1) throw new Error('Reattached desktop OCR queue row was not unique.');
+        const identityBudget = Math.min(5_000, Math.max(1, deadline - Date.now()));
         const nextDocumentId = await withTimeout(
           nextRow.getAttribute('data-document-id'),
-          Math.min(5_000, Math.max(1, deadline - Date.now())),
-          'Reattached desktop OCR document identity probe timed out.',
+          identityBudget,
+          deadlineMessage('Reattached desktop OCR document identity probe', identityBudget),
         );
         if (nextDocumentId !== recovery.documentId) {
           throw new Error('Reattached desktop OCR document identity changed.');

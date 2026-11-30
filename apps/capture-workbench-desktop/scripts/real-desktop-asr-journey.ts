@@ -82,7 +82,6 @@ import {
   finishOwnedDesktopSession,
   injectCheckpointPrivacyStyle,
   invokeTauriCommand,
-  isProcessAlive,
   pinViewportToWindow,
   prepareRunDataRoot,
   readDurableLibraryDetail,
@@ -467,7 +466,9 @@ export async function main(options: {
         app,
         teardownMode,
         runtimeSidecarPid,
-        sidecarObserved: runtimeSidecarPid !== undefined && await isProcessAlive(runtimeSidecarPid),
+        // finishOwnedDesktopSession counts a known runtime PID as observed; a liveness
+        // query here could only stall the teardown before it starts.
+        sidecarObserved: runtimeSidecarPid !== undefined,
         browserClients,
         cdpPort,
         webViewData: sessionWebViewData,

@@ -25,6 +25,7 @@ import {
   tauriCommandTimeoutMs,
   uiProbe,
   uiProbeTimeoutMs,
+  withDeadline,
   withDomEvaluation,
   withTimeout,
   type BoundedCommandResult,
@@ -50,8 +51,9 @@ export async function requestDesktopTeardown(
     ? 'desktop_close_window'
     : 'desktop_acceptance_terminate_root';
   try {
-    await withTimeout(
-      invoke(command, {}),
+    // The command's own bound ends with this deadline instead of outliving it.
+    await withDeadline(
+      () => invoke(command, {}),
       timeoutMs,
       'Native desktop teardown timed out; cleanup is unproven.',
     );
@@ -444,7 +446,8 @@ export async function waitUntil<T>(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const probeBudget = Math.min(probeBudgetMs, Math.max(1, deadline - Date.now()));
-    const value = await withTimeout(check(), probeBudget, `${message} (single UI probe timed out)`);
+    // A probe's own bounded calls (a Tauri command, a process query) end with it.
+    const value = await withDeadline(check, probeBudget, `${message} (single UI probe timed out)`);
     if (value !== undefined) return value;
     const remaining = deadline - Date.now();
     if (remaining > 0) await delay(Math.min(250, remaining));
