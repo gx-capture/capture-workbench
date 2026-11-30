@@ -202,6 +202,11 @@ export async function runBoundedProcess(
   stage: string,
   spawnProcess: CommandSpawn = spawnCommand,
 ): Promise<BoundedCommandResult> {
+  // An enclosing deadline that has already passed: do not start a child only to kill it.
+  const enclosing = enclosingDeadline.getStore();
+  if (enclosing?.aborted) {
+    throw new StageDeadlineError(`${stage} was not started: an enclosing deadline had passed: ${failureText(enclosing.reason)}`);
+  }
   const child = spawnProcess(command, args, { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const output = { stdout: '', stderr: '' };
   for (const [stream, key] of [[child.stdout, 'stdout'], [child.stderr, 'stderr']] as const) {

@@ -12,7 +12,7 @@ import test, { after } from 'node:test';
 
 import type { Page } from '@playwright/test';
 
-import { runBoundedProcess, type CommandChild } from './bounded-wait.ts';
+import { runBoundedProcess, withDeadline, type CommandChild } from './bounded-wait.ts';
 import {
   createdParents,
   deleteCompletedDocument,
@@ -338,6 +338,27 @@ test('a process query started by a wait probe is killed and its timer cleared wh
   assert.equal(started.length, 1);
   assert.deepEqual(started[0]?.stops, { killed: true, unrefd: true });
   assert.equal(pendingTimers(), before, 'the process query left its timer running');
+});
+
+test('a process query asked for after its enclosing deadline has passed is not started', async () => {
+  let spawned = 0;
+  let late: Promise<unknown> | undefined;
+  await assert.rejects(
+    withDeadline(async () => {
+      // Still running when the 20 ms deadline passes; asks for a process afterwards.
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 80));
+      late = runBoundedProcess('tasklist.exe', [], 30_000, 'Process liveness query', () => {
+        spawned += 1;
+        return neverExitingChild(() => true);
+      });
+      return late;
+    }, 20, 'The enclosing stage did not finish.'),
+    { message: 'The enclosing stage did not finish.' },
+  );
+  await new Promise((resolveDelay) => setTimeout(resolveDelay, 120));
+  assert.ok(late, 'the late process query was asked for');
+  await assert.rejects(late, /Process liveness query was not started: an enclosing deadline had passed: The enclosing stage did not finish\./);
+  assert.equal(spawned, 0);
 });
 
 test('a teardown command whose Tauri call never returns ends with the teardown deadline and leaves no timer', async () => {
