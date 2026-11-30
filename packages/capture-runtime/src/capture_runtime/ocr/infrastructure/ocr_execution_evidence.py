@@ -94,7 +94,9 @@ class OcrExecutionEvidenceAdapter(Protocol):
 
     def prepare(self, pipeline: Any, *, expected_device_id: int | None = None) -> None: ...
 
-    def finalize(self, pipeline: Any) -> OcrExecutionEvidence: ...
+    def finalize(
+        self, pipeline: Any, *, ran_sessions_only: bool = False
+    ) -> OcrExecutionEvidence: ...
 
     def abort(self, pipeline: Any | None = None) -> None: ...
 
@@ -328,8 +330,14 @@ class PaddleOcrExecutionEvidenceAdapter:
         self._session_device_ids = tuple(session_device_ids)
         return None
 
-    def finalize(self, pipeline: Any) -> OcrExecutionEvidence:
-        """Read provider evidence after the pipeline has run inference."""
+    def finalize(self, pipeline: Any, *, ran_sessions_only: bool = False) -> OcrExecutionEvidence:
+        """Read provider evidence after the pipeline has run inference.
+
+        With ran_sessions_only, profile evidence is required only from the sessions
+        that executed nodes (a run in which no page had text runs only text detection);
+        every one of those must still show DirectML nodes. Graph-assignment evidence
+        does not depend on what ran, so it is required from every session either way.
+        """
 
         sessions = self._sessions or _paddle_onnx_sessions(pipeline)
         if not sessions:
@@ -360,7 +368,9 @@ class PaddleOcrExecutionEvidenceAdapter:
                             # evidence path and no profile is trusted before
                             # prediction has completed.
                             graph_evidence_unavailable = True
-                            evidence = self._profile_evidence(sessions)
+                            evidence = self._profile_evidence(
+                                sessions, ran_sessions_only=ran_sessions_only
+                            )
                             self._mark_finalized()
                             return evidence
                         raise EngineRuntimeUnavailableError(
@@ -433,7 +443,7 @@ class PaddleOcrExecutionEvidenceAdapter:
                 )
             return evidence
 
-        evidence = self._profile_evidence(sessions)
+        evidence = self._profile_evidence(sessions, ran_sessions_only=ran_sessions_only)
         self._mark_finalized()
         return evidence
 
@@ -509,7 +519,9 @@ class PaddleOcrExecutionEvidenceAdapter:
             )
         self._profile_aliases.clear()
 
-    def _profile_evidence(self, sessions: tuple[Any, ...]) -> OcrExecutionEvidence:
+    def _profile_evidence(
+        self, sessions: tuple[Any, ...], *, ran_sessions_only: bool = False
+    ) -> OcrExecutionEvidence:
         """Read and clean all sessions, collecting failures before failing closed."""
 
         session_paths, failures = self._end_profiles(sessions)
@@ -552,11 +564,21 @@ class PaddleOcrExecutionEvidenceAdapter:
             )
         self._profile_aliases.clear()
         if self._expected_device_id is not None:
-            if set(session_counts) != set(range(len(sessions))) or any(
-                counts[0] < 1 for counts in session_counts.values()
+            # Every session needs its own profile. A session without node events did
+            # not run; only a run without text may leave its sessions unproven that way.
+            proven = [
+                index
+                for index in range(len(sessions))
+                if not ran_sessions_only or sum(session_counts.get(index, (0, 0))) > 0
+            ]
+            if (
+                set(session_counts) != set(range(len(sessions)))
+                or not proven
+                or any(session_counts[index][0] < 1 for index in proven)
             ):
                 raise EngineRuntimeUnavailableError(
-                    "DML execution evidence is not associated with every OCR session."
+                    "DML execution evidence is not associated with every OCR session"
+                    + (" that ran." if ran_sessions_only else ".")
                 )
             session_proofs = tuple(
                 OcrSessionDeviceProof(
@@ -572,7 +594,7 @@ class PaddleOcrExecutionEvidenceAdapter:
                     evidence_source="ort-profile",
                     cpu_node_count=session_counts[index][1],
                 )
-                for index in range(len(sessions))
+                for index in proven
             )
         else:
             session_proofs = ()

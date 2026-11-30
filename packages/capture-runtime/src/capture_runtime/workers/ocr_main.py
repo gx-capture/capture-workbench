@@ -12,6 +12,7 @@ import re
 import sys
 import warnings
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
@@ -56,8 +57,9 @@ from capture_runtime.ocr.infrastructure.ocr_onnx_adapter import (
     ReusableOcrSession,
     OnnxOcrAdapter,
 )
+from capture_runtime.ocr.infrastructure.ocr_page_result import OcrTextResult
 from capture_runtime.constants import VERTICAL_READER_REQUIREMENT_ID
-from capture_runtime.contracts import CaptureSource
+from capture_runtime.contracts import CaptureSource, OcrProvenance
 from capture_runtime.ocr.infrastructure.image_normalization import bounded_scaled_dimensions
 from capture_runtime.ocr.infrastructure.ocr_preflight import (
     NativeOcrGpuCapabilityProbe,
@@ -72,6 +74,7 @@ from capture_runtime.ocr.infrastructure.ocr_projection import (
     OcrPipeline,
     OcrRequest,
     OcrTerminalOutcome,
+    OcrTerminalResult,
 )
 from capture_runtime.pdf_page_selection import is_pdf_page_selection
 from capture_runtime.worker_contracts import WorkerRequest
@@ -103,6 +106,11 @@ class _PaddlePageOcrEngine:
         pages: list[OcrPageInput] = []
         warnings: list[str] = []
         provenance = None
+        # A page without text does not run the recognition models, so before this
+        # run's DirectML evidence is closed its result waits here. The waiting pages
+        # are emitted, in order, once a later page closes the evidence, or at the end
+        # of a run in which no page had text.
+        held: list[tuple[OcrPageManifest, OcrTextResult]] = []
         # Pages carry source page numbers; a selection such as [3, 7] renders
         # pages 3 and 7, and the pipeline checks that they arrive in order.
         manifest_by_page = {item.page: item for item in request.manifest}
@@ -125,26 +133,16 @@ class _PaddlePageOcrEngine:
                 result = self._adapter.extract_png(image)
                 if request.is_cancelled():
                     raise InterruptedError
-                current_provenance = getattr(result, "provenance", None)
-                if current_provenance is None:
-                    provenance_method = getattr(self._adapter, "provenance", None)
-                    if not callable(provenance_method):
-                        raise ValueError("OCR worker result is missing resolved provenance")
-                    current_provenance = provenance_method()
-                proof_reader = getattr(self._adapter, "execution_proof", None)
-                current_execution_proof = proof_reader() if callable(proof_reader) else None
-                if current_execution_proof is not None:
-                    if (
-                        self.execution_proof is not None
-                        and current_execution_proof != self.execution_proof
-                    ):
-                        raise ValueError("OCR worker returned changing execution proof")
-                    self.execution_proof = current_execution_proof
-                if request.is_cancelled():
-                    raise InterruptedError
-                pages.append(request.observe(expected, result, current_provenance))
-                if provenance is None:
-                    provenance = current_provenance
+                if getattr(result, "execution_evidence_pending", False):
+                    held.append((expected, result))
+                else:
+                    current_provenance = self._resolved_provenance(result)
+                    if request.is_cancelled():
+                        raise InterruptedError
+                    self._observe_held(request, held, current_provenance, pages)
+                    pages.append(request.observe(expected, result, current_provenance))
+                    if provenance is None:
+                        provenance = current_provenance
             except Exception as error:
                 self.last_error = error
                 if not isinstance(error, InterruptedError):
@@ -153,6 +151,8 @@ class _PaddlePageOcrEngine:
             warning = getattr(result, "warning", None)
             if warning:
                 warnings.append(warning)
+        if held:
+            provenance = self._finish_without_recognition(request, held, pages)
         if len(pages) != len(request.manifest):
             mismatch = ValueError("OCR worker did not complete the page manifest")
             self.last_error = mismatch
@@ -173,6 +173,63 @@ class _PaddlePageOcrEngine:
             provenance=provenance,
             warnings=tuple(dict.fromkeys(warnings)),
         )
+
+    def discard_open_evidence(self) -> None:
+        discard = getattr(self._adapter, "discard_open_evidence", None)
+        if callable(discard):
+            discard()
+
+    def _resolved_provenance(self, result: object) -> OcrProvenance:
+        provenance: OcrProvenance | None = getattr(result, "provenance", None)
+        if provenance is None:
+            provenance_method = getattr(self._adapter, "provenance", None)
+            if not callable(provenance_method):
+                raise ValueError("OCR worker result is missing resolved provenance")
+            provenance = provenance_method()
+        self._record_execution_proof()
+        return provenance
+
+    def _record_execution_proof(self) -> None:
+        proof_reader = getattr(self._adapter, "execution_proof", None)
+        current_execution_proof = proof_reader() if callable(proof_reader) else None
+        if current_execution_proof is not None:
+            if self.execution_proof is not None and current_execution_proof != self.execution_proof:
+                raise ValueError("OCR worker returned changing execution proof")
+            self.execution_proof = current_execution_proof
+
+    @staticmethod
+    def _observe_held(
+        request: OcrEngineRequest,
+        held: list[tuple[OcrPageManifest, OcrTextResult]],
+        provenance: OcrProvenance,
+        pages: list[OcrPageInput],
+    ) -> None:
+        for expected, pending in held:
+            result = replace(pending, execution_evidence_pending=False, provenance=provenance)
+            pages.append(request.observe(expected, result, provenance))
+        held.clear()
+
+    def _finish_without_recognition(
+        self,
+        request: OcrEngineRequest,
+        held: list[tuple[OcrPageManifest, OcrTextResult]],
+        pages: list[OcrPageInput],
+    ) -> OcrProvenance:
+        """Emit the held pages of a run that ended before any page had text."""
+
+        try:
+            finish = getattr(self._adapter, "finish_without_recognition", None)
+            if not callable(finish):
+                raise ValueError("OCR worker cannot close the evidence of a run without text")
+            provenance: OcrProvenance = finish()
+            self._record_execution_proof()
+            if request.is_cancelled():
+                raise InterruptedError
+            self._observe_held(request, held, provenance, pages)
+        except Exception as error:
+            self.last_error = error
+            raise
+        return provenance
 
 
 def _import_ocr_runtime() -> None:
@@ -624,7 +681,7 @@ def _run(
         progress=progress,
     )
     worker_engine = _PaddlePageOcrEngine(adapter, images)
-    outcome = _OCR_PIPELINE.extract(ocr_request, worker_engine)
+    outcome = _extract_pages(ocr_request, worker_engine)
     if isinstance(outcome, OcrTerminalOutcome):
         if worker_engine.last_error is not None:
             raise worker_engine.last_error
@@ -645,6 +702,13 @@ def _run(
     reusable_session = getattr(adapter, "reusable_session", None)
     _reusable_session = reusable_session() if callable(reusable_session) else None
     return final_payload
+
+
+def _extract_pages(request: OcrRequest, engine: _PaddlePageOcrEngine) -> OcrTerminalResult:
+    try:
+        return _OCR_PIPELINE.extract(request, engine)
+    finally:
+        engine.discard_open_evidence()
 
 
 def handle(

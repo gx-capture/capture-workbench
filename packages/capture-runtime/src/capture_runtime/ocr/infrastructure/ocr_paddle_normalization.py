@@ -174,6 +174,20 @@ def paddle_results_sequence(results: Any) -> list[Any]:
     return [results]
 
 
+def paddle_results_found_no_text(results: Any) -> bool:
+    """Whether a prediction detected no text at all, so its recognition models did not run.
+
+    A malformed or unreadable result is not "no text": it answers False and is
+    rejected later by :func:`normalize_paddle_results`.
+    """
+
+    try:
+        payloads = [_paddle_payload(result) for result in paddle_results_sequence(results)]
+        return all(_paddle_optional_sequence(data, "rec_texts") == [] for data in payloads)
+    except Exception:
+        return False
+
+
 def _paddle_number(value: Any, field: str) -> float:
     if isinstance(value, bool) or not isinstance(value, Real):
         _paddle_fail(f"{field} must be numeric")
@@ -320,5 +334,6 @@ __all__ = [
     "PaddleResultNormalizationError",
     "compose_aligned_regions",
     "normalize_paddle_results",
+    "paddle_results_found_no_text",
     "paddle_results_sequence",
 ]

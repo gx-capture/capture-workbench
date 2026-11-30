@@ -52,14 +52,23 @@
    globals untouched and requires every returned session to report the exact
    DML-first/CPU provider identity before disabling session-run fallback; a
    CPU-only, reordered, or dropped identity fails closed before inference.
-   ORT execution evidence is the source of truth for provider provenance:
-   graph-assignment evidence is finalized after the first prediction when
-   exposed and recording is enabled by the installed ORT, with that
-   prediction's execution profile as the fallback when the graph option is
-   unavailable; at least one `DmlExecutionProvider` node is required before
-   emitting `directml`; missing/unreadable evidence or zero DML nodes
-   fails closed. The worker does not emit its header or recognized page frame
-   until this provenance is resolved.
+   ORT execution evidence is the source of truth for provider provenance. A
+   new pipeline's evidence is read after the first prediction that ran the
+   recognition models, that is, the first page on which text was detected:
+   graph-assignment evidence when the installed ORT exposes it with recording
+   enabled, otherwise the execution profile of the predictions so far. With a
+   retained GPU plan every OCR session must show at least one
+   `DmlExecutionProvider` node (without a retained plan, at least one DML node
+   overall); missing/unreadable evidence or zero DML nodes fails closed. A page on
+   which nothing was detected runs only text detection, so while the evidence
+   is unread its result is held back; the held pages are emitted, in order,
+   before the page whose evidence passed, and are lost with it when that
+   evidence fails. A run that ends with only such pages reads the evidence of
+   the sessions that ran instead: each must show DML nodes, the run ends with
+   `ocr_no_text`, and its pipeline is not reused, because its recognition
+   sessions are unproven. A run that records an execution proof still requires
+   evidence from every session. The worker does not emit its header or any
+   page frame until this provenance is resolved.
    When DML is not available, one explicit CPU-only session is allowed and its
    provenance is `cpu`. The internal evidence adapter is injectable for unit
    seams, while real acceptance must preserve and inspect ORT evidence.
