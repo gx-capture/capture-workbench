@@ -366,8 +366,14 @@ function collect(repoRoot: string): string[] {
   ].sort();
 }
 
+// The listing names every untracked file, so it can pass Node's default 1 MiB
+// buffer; an overflow would make the hooks see a clean tree.
 function gitOutput(repoRoot: string, args: string[]): string {
-  const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
+  const result = spawnSync('git', args, {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
   return result.status === 0 ? result.stdout : '';
 }
 
