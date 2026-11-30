@@ -103,6 +103,7 @@ import {
   type OwnedDesktopSessionCleanup,
   type RunDataRoot,
 } from './packaged-workbench-session.ts';
+import { uiProbe, withDomEvaluation } from './bounded-wait.ts';
 import {
   readReviewRelease,
   resolveReviewReleaseDirectory,
@@ -466,7 +467,7 @@ export async function main(options: {
         app,
         teardownMode,
         runtimeSidecarPid,
-        sidecarObserved: runtimeSidecarPid !== undefined && isProcessAlive(runtimeSidecarPid),
+        sidecarObserved: runtimeSidecarPid !== undefined && await isProcessAlive(runtimeSidecarPid),
         browserClients,
         cdpPort,
         webViewData: sessionWebViewData,
@@ -528,7 +529,7 @@ function asrRow(page: Page, documentId: string): Locator {
 }
 
 async function navigateTo(page: Page, navTestId: string, pageTestId: string): Promise<void> {
-  if (!(await page.getByTestId(pageTestId).isVisible().catch(() => false))) {
+  if (!(await uiProbe(page.getByTestId(pageTestId).isVisible().catch(() => false), 'Packaged page visibility'))) {
     await page.getByTestId(navTestId).click();
     await page.getByTestId(pageTestId).waitFor({ state: 'visible', timeout: 30_000 });
   }
@@ -697,8 +698,8 @@ async function waitForRowStatus(row: Locator, statuses: readonly string[], timeo
 }
 
 /** Records every status and chip text one ASR row shows, however briefly. */
-async function watchRowStatus(page: Page, documentId: string): Promise<void> {
-  await page.evaluate(({ id, key }) => {
+export async function watchRowStatus(page: Page, documentId: string, timeoutMs?: number): Promise<void> {
+  await withDomEvaluation(page.evaluate(({ id, key }) => {
     const seen: Array<{ status: string; text: string }> = [];
     (globalThis as unknown as Record<string, unknown>)[key] = seen;
     const read = (): void => {
@@ -716,14 +717,17 @@ async function watchRowStatus(page: Page, documentId: string): Promise<void> {
       attributes: true,
       attributeFilter: ['data-user-status'],
     });
-  }, { id: documentId, key: rowStatusWatchKey });
+  }, { id: documentId, key: rowStatusWatchKey }), 'ASR row status watch', timeoutMs);
 }
 
-async function readWatchedRowStatus(page: Page): Promise<readonly RowStatusObservation[]> {
-  return page.evaluate((key) => {
+export async function readWatchedRowStatus(
+  page: Page,
+  timeoutMs?: number,
+): Promise<readonly RowStatusObservation[]> {
+  return withDomEvaluation(page.evaluate((key) => {
     const seen = (globalThis as unknown as Record<string, unknown>)[key];
     return Array.isArray(seen) ? seen as Array<{ status: string; text: string }> : [];
-  }, rowStatusWatchKey);
+  }, rowStatusWatchKey), 'ASR watched row status', timeoutMs);
 }
 
 /** The extraction provenance Settings › Diagnostics shows for one document, reached from its result. */

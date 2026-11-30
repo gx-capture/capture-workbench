@@ -127,3 +127,70 @@ test('a review runs only a packaged build whose runtime is the local release\'s'
   await writeFile(join(build, 'resources', 'capture-runtime-manifest.json'), JSON.stringify({ sha256: sha256('another runtime') }));
   await assert.rejects(readReviewRelease(executable, release), /does not start the local release's runtime/u);
 });
+
+function scriptedServer(mode: 'listen-hang' | 'close-hang') {
+  const calls = { close: 0, unref: 0 };
+  return {
+    calls,
+    server: {
+      once() {
+        return undefined;
+      },
+      on() {
+        return undefined;
+      },
+      listen(_port: number, _host: string, listening: () => void) {
+        if (mode !== 'listen-hang') listening();
+      },
+      address() {
+        return { port: 9, address: '127.0.0.1', family: 'IPv4' as const };
+      },
+      close(callback?: () => void) {
+        calls.close += 1;
+        if (mode === 'close-hang' && calls.close === 1) return;
+        callback?.();
+      },
+      unref() {
+        calls.unref += 1;
+      },
+      closeIdleConnections() {
+        return undefined;
+      },
+      closeAllConnections() {
+        return undefined;
+      },
+    },
+  };
+}
+
+test('a release worker mirror that never listens or never closes is stopped within its deadline', async () => {
+  const directory = await releaseDirectory();
+  const listening = scriptedServer('listen-hang');
+  const started = Date.now();
+  await assert.rejects(
+    () => startReleaseWorkerMirror({
+      releaseDirectory: directory,
+      requirementIds: ['text-recognition'],
+      listenTimeoutMs: 40,
+      openServer: () => listening.server,
+    }),
+    /Release worker mirror did not start listening within 40ms\./u,
+  );
+  assert.ok(listening.calls.close >= 1);
+  assert.ok(listening.calls.unref >= 1);
+
+  const closing = scriptedServer('close-hang');
+  const mirror = await startReleaseWorkerMirror({
+    releaseDirectory: directory,
+    requirementIds: ['text-recognition'],
+    closeTimeoutMs: 40,
+    openServer: () => closing.server,
+  });
+  await assert.rejects(
+    () => mirror.close(),
+    /Release worker mirror did not close within 40ms\./u,
+  );
+  assert.ok(closing.calls.close >= 2);
+  assert.ok(closing.calls.unref >= 1);
+  assert.ok(Date.now() - started < 2_000);
+});

@@ -2,16 +2,29 @@
 // (an import here would cross the Nx project boundary); these tests also remove
 // their own directories, so a direct `node --test` run leaves nothing behind.
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import test, { after } from 'node:test';
 
+import type { Page } from '@playwright/test';
+
+import { runBoundedProcess, type CommandChild } from './bounded-wait.ts';
 import {
   createdParents,
+  deleteCompletedDocument,
   desktopCdpArguments,
+  establishOwnedDesktopLaunch,
+  injectCheckpointPrivacyStyle,
+  invokeTauriCommand,
+  isProcessAlive,
   ownedProcessCleanupFailure,
+  pinViewportToWindow,
   prepareRunDataRoot,
+  readOwnedProcessInventory,
   removeRunDataRoot,
   runDataEnvironment,
   runDataRootMaxCharacters,
@@ -147,4 +160,157 @@ test('a wait fails on a probe slower than its budget and passes when the wait al
   const started = Date.now();
   await assert.rejects(waitUntil(unansweredProbe, 50, 'The install did not finish.', 60_000), probeTimedOut);
   assert.ok(Date.now() - started < 10_000, 'the probe budget exceeded the wait');
+});
+
+test('a Tauri command, viewport read, or privacy style that never returns fails within its deadline', async () => {
+  const page = {
+    evaluate: () => new Promise(() => undefined),
+    addStyleTag: () => new Promise(() => undefined),
+    setViewportSize: async () => undefined,
+  } as unknown as Page;
+  const started = Date.now();
+  await assert.rejects(
+    invokeTauriCommand(page, 'library_get', {}, 40),
+    { message: 'Tauri command library_get did not return within 40ms.' },
+  );
+  await assert.rejects(
+    pinViewportToWindow(page, 40),
+    { message: 'Pinning the viewport to the native window did not finish within 40ms.' },
+  );
+  await assert.rejects(
+    injectCheckpointPrivacyStyle(page, true, 40),
+    { message: 'Checkpoint privacy style injection did not finish within 40ms.' },
+  );
+  assert.ok(Date.now() - started < 2_000, 'a DOM call outlived its deadline');
+});
+
+test('history cleanup fails within its probe deadline when the page or the row count never answers', async () => {
+  const historyPage = (pageVisible: () => Promise<boolean>, rowCount: () => Promise<number>): Page => ({
+    getByTestId: (id: string) => ({
+      isVisible: id === 'page-history' ? pageVisible : async () => id === 'history-table',
+      waitFor: async () => undefined,
+      click: async () => undefined,
+    }),
+    locator: () => ({
+      getByText: () => ({}),
+      count: rowCount,
+    }),
+  }) as unknown as Page;
+  const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+  const started = Date.now();
+  await assert.rejects(
+    deleteCompletedDocument(historyPage(never, async () => 0), 'sample.pdf', 'document-1', ['done'], 40),
+    { message: 'History page visibility did not finish within 40ms.' },
+  );
+  await assert.rejects(
+    deleteCompletedDocument(historyPage(async () => true, never), 'sample.pdf', 'document-1', ['done'], 40),
+    { message: 'History cleanup document count did not finish within 40ms.' },
+  );
+  assert.equal(
+    await deleteCompletedDocument(historyPage(async () => true, async () => 0), 'sample.pdf', 'document-1', ['done'], 40),
+    false,
+  );
+  assert.ok(Date.now() - started < 2_000, 'a probe outlived its deadline');
+});
+
+/** A child process that never exits, recording how it was stopped. */
+function neverExitingChild(kill: () => boolean): CommandChild & EventEmitter & {
+  readonly stdout: PassThrough;
+  readonly stderr: PassThrough;
+  readonly stops: { killed: boolean; unrefd: boolean };
+} {
+  const stops = { killed: false, unrefd: false };
+  return Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    stops,
+    kill: () => {
+      stops.killed = true;
+      return kill();
+    },
+    unref: () => {
+      stops.unrefd = true;
+    },
+  });
+}
+
+/** A child that prints `stdout` and exits with `status` on the next turn of the event loop. */
+function exitingChild(status: number, stdout: string): CommandChild {
+  const child = neverExitingChild(() => true);
+  setImmediate(() => {
+    child.stdout.once('end', () => child.emit('close', status));
+    child.stdout.end(stdout);
+    child.stderr.end();
+  });
+  return child;
+}
+
+test('a process query that never exits is killed within its deadline, and a failed kill is named', async () => {
+  const started = Date.now();
+  const stalled = neverExitingChild(() => true);
+  await assert.rejects(
+    isProcessAlive(7, () => stalled, 40),
+    { message: 'Process liveness query for pid 7 did not finish within 40ms.' },
+  );
+  assert.deepEqual(stalled.stops, { killed: true, unrefd: true });
+  assert.equal(stalled.stdout.destroyed, true);
+
+  const refused = neverExitingChild(() => false);
+  await assert.rejects(
+    runBoundedProcess('tasklist.exe', [], 40, 'Process liveness query', () => refused),
+    { message: 'Process liveness query did not finish within 40ms. Stopping the child process failed: the process did not accept the signal.' },
+  );
+  const denied = neverExitingChild(() => {
+    throw new Error('access denied');
+  });
+  await assert.rejects(
+    runBoundedProcess('powershell.exe', [], 40, 'Owned process inventory', () => denied),
+    { message: 'Owned process inventory did not finish within 40ms. Stopping the child process failed: access denied.' },
+  );
+  assert.deepEqual(denied.stops, { killed: true, unrefd: true });
+  if (process.platform === 'win32') {
+    const inventory = neverExitingChild(() => true);
+    await assert.rejects(
+      readOwnedProcessInventory([7], () => inventory, 40),
+      { message: 'Owned process inventory did not finish within 40ms.' },
+    );
+    assert.equal(inventory.stops.killed, true);
+  }
+  assert.ok(Date.now() - started < 2_000, 'a process query outlived its deadline');
+});
+
+test('a process query keeps its answers: the whole output, and no process when tasklist cannot start', async () => {
+  const row = '"capture-workbench-desktop.exe","7","Console","1","10,000 K"';
+  assert.equal(await isProcessAlive(7, () => exitingChild(0, `${row}\r\n`), 1_000), true);
+  assert.equal(await isProcessAlive(8, () => exitingChild(0, `${row}\r\n`), 1_000), false);
+  const cannotStart = neverExitingChild(() => true);
+  setImmediate(() => cannotStart.emit('error', new Error('spawn tasklist.exe ENOENT')));
+  assert.equal(await isProcessAlive(7, () => cannotStart, 1_000), false);
+});
+
+test('a packaged app that never emits spawn fails within the spawn deadline and is closed', async () => {
+  let closeRequests = 0;
+  const fakeChild = Object.assign(new EventEmitter(), {
+    pid: undefined,
+    exitCode: null,
+    signalCode: null,
+    killed: false,
+    kill: () => {
+      closeRequests += 1;
+      setImmediate(() => fakeChild.emit('close', null, 'SIGTERM'));
+      return true;
+    },
+  });
+  const started = Date.now();
+  await assert.rejects(
+    establishOwnedDesktopLaunch({
+      spawnTimeoutMs: 40,
+      spawnChild: () => fakeChild as unknown as ChildProcess,
+    }),
+    { message: 'Packaged app spawn did not finish within 40ms.' },
+  );
+  assert.ok(Date.now() - started < 2_000, 'the launch outlived its spawn deadline');
+  assert.equal(closeRequests, 1);
+  // A spawn error after the deadline is absorbed instead of crashing the journey.
+  fakeChild.emit('error', new Error('spawn failed late'));
 });

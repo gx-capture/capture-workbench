@@ -146,13 +146,23 @@ import {
   visibleRuntimeError,
   waitForPortClosed,
   waitUntil,
-  withTimeout,
   type CdpBrowser,
   type DurableLibraryDetailRecord,
   type OwnedDesktopSessionCleanup,
   type OwnedProcessInventory,
   type RunDataRoot,
 } from './packaged-workbench-session.ts';
+import {
+  StageDeadlineError,
+  cdpTargetListTimeoutMs,
+  deadlineMessage,
+  diagnosticsCollectionTimeoutMs,
+  screencastTimeoutMs,
+  tauriCommandTimeoutMs,
+  uiProbe,
+  withDomEvaluation,
+  withTimeout,
+} from './bounded-wait.ts';
 import {
   openFilesystemAuthority,
   type FilesystemAuthority,
@@ -929,13 +939,13 @@ export async function main(options: {
   let importedDocumentId: string | undefined;
   let runData: RunDataRoot | undefined;
 
-  const observeOwnedSidecar = (): void => {
+  const observeOwnedSidecar = async (): Promise<void> => {
     if (!isolated) return;
     const pid = launchedApp?.pid;
     const known = new Set(earlierInventories.flatMap((inventory) => inventory?.descendants.map((child) => child.pid) ?? []));
     if (pid !== undefined) known.add(pid);
     if (runtimeSidecarPid !== undefined) known.add(runtimeSidecarPid);
-    const inventory = readOwnedProcessInventory([...known]);
+    const inventory = await readOwnedProcessInventory([...known]);
     earlierInventories.push(inventory);
     sidecarObserved ||= inventory?.descendants.some(isCaptureSidecarProcess) === true;
     void localScopeOwner?.refresh().catch(() => undefined);
@@ -946,7 +956,7 @@ export async function main(options: {
     const processId = await readRuntimeSidecarPid(runtimePage);
     if (processId === undefined) return;
     runtimeSidecarPid = processId;
-    sidecarObserved = isProcessAlive(runtimeSidecarPid);
+    sidecarObserved = await isProcessAlive(runtimeSidecarPid);
   };
 
   if (process.platform !== 'win32') {
@@ -1143,7 +1153,7 @@ export async function main(options: {
   if (!launchedApp) throw new Error('Packaged app launch did not produce a process.');
   const app = launchedApp;
   observeOcrAppLifecycle(app);
-  observeOwnedSidecar();
+  await observeOwnedSidecar();
 
   let browser: CdpBrowser | undefined;
   const browserClients: CdpBrowser[] = [];
@@ -1164,7 +1174,7 @@ export async function main(options: {
     page.on('pageerror', (error) => pageErrors.push(error.message));
     if (journeyRun?.recordVideo) {
       videoPath = join(journeyRun.artifactRoot, 'capture-workbench-golden-journey.webm');
-      await page.screencast.start({
+      await startPackagedScreencast(page, {
         path: videoPath,
         size: viewport,
       });
@@ -1179,8 +1189,8 @@ export async function main(options: {
       onConsentRequired: async (consentPage) => {
         await ocrCheckpoint(consentPage, '01-consent-required');
       },
-      onInstallStarted: () => {
-        observeOwnedSidecar();
+      onInstallStarted: async () => {
+        await observeOwnedSidecar();
         workerDownloadRequired = true;
       },
       onInstallProgress: async (enginesPage) => {
@@ -1197,7 +1207,7 @@ export async function main(options: {
         'Standalone desktop runtime did not publish a ready signal after first-run setup.',
       );
       const reattached = await reattachToPackagedPage(cdpPort);
-      observeOwnedSidecar();
+      await observeOwnedSidecar();
       browser = reattached.browser;
       browserClients.push(browser);
       page = reattached.page;
@@ -1279,7 +1289,7 @@ export async function main(options: {
       app.pid ?? 0,
       () => nativeClickWebViewElement(intake, app.pid ?? 0),
     );
-    observeOwnedSidecar();
+    await observeOwnedSidecar();
     acceptanceStage('after-native-picker');
     // A Windows brokered picker temporarily owns the native input boundary.
     // The original Playwright CDP page can remain attached to the pre-picker
@@ -1310,7 +1320,7 @@ export async function main(options: {
     await ocrCheckpoint(page, '02-document-processing');
 
     assert.equal(
-      await queueRow.count(),
+      await uiProbe(queueRow.count(), 'OCR queue row count'),
       1,
       'Standalone desktop smoke document row must identify exactly one document.',
     );
@@ -1319,8 +1329,8 @@ export async function main(options: {
       documentId: importedDocumentId,
       durableCompletion: isolated ? 'ocr-checkpoint' : 'ocr-checkpoint-or-completed',
       observeLiveness: async () => ({
-        appAlive: app.exitCode === null && app.signalCode === null && app.pid !== undefined && isProcessAlive(app.pid),
-        runtimeAlive: runtimeSidecarPid !== undefined && isProcessAlive(runtimeSidecarPid),
+        appAlive: app.exitCode === null && app.signalCode === null && app.pid !== undefined && await isProcessAlive(app.pid),
+        runtimeAlive: runtimeSidecarPid !== undefined && await isProcessAlive(runtimeSidecarPid),
         cdpOpen: await isLoopbackPortOpen(cdpPort),
         teardownRequested,
         appExitCode: app.exitCode,
@@ -1561,9 +1571,8 @@ export async function main(options: {
       });
     }
     if (videoStarted && page) {
-      await page.screencast.stop().catch((error: unknown) => {
-        acceptanceErrors.push(`video stop failed: ${error instanceof Error ? error.message : String(error)}`);
-      });
+      const stopFailure = await stopPackagedScreencast(page);
+      if (stopFailure !== undefined) acceptanceErrors.push(stopFailure);
     }
     if (journeyRun && videoPath && videoStarted) {
       try {
@@ -1776,20 +1785,21 @@ export const DESKTOP_OCR_CHECKPOINTS = [
 export type DesktopOcrCheckpointName =
   (typeof DESKTOP_OCR_CHECKPOINTS)[number]['name'];
 
-async function assertViewportDoesNotOverflow(
+export async function assertViewportDoesNotOverflow(
   page: Page,
   enabled: boolean,
+  timeoutMs?: number,
 ): Promise<void> {
   if (!enabled) return;
   // A packaged Tauri WebView is not a Playwright-owned browser context:
   // setViewportSize() emulates a CSS viewport and can block WebView2 instead
   // of resizing the native window. Keep the acceptance proof programmatic and
   // run responsive-window coverage in the dedicated browser E2E project.
-  const layout = await page.evaluate(() => ({
+  const layout = await withDomEvaluation(page.evaluate(() => ({
     documentWidth: document.documentElement.scrollWidth,
     bodyWidth: document.body.scrollWidth,
     viewportWidth: window.innerWidth,
-  }));
+  })), 'Packaged viewport overflow measurement', timeoutMs);
   assert.ok(
     layout.documentWidth <= layout.viewportWidth && layout.bodyWidth <= layout.viewportWidth,
     `Packaged desktop viewport overflowed at ${layout.viewportWidth}px.`,
@@ -2038,7 +2048,7 @@ export async function readOcrProvenance(
     element.getAttribute('data-model'),
     element.getAttribute('data-device'),
     element.getAttribute('data-digest'),
-    evidenceDigestElement.isVisible().catch(() => false),
+    uiProbe(evidenceDigestElement.isVisible().catch(() => false), 'OCR evidence digest visibility'),
   ]);
   const evidenceDigest = evidenceDigestVisible
     ? (await evidenceDigestElement.textContent().catch(() => undefined))?.trim() || undefined
@@ -2246,7 +2256,7 @@ export function isOwnedSmokeDocumentName(value: string): boolean {
 }
 
 async function navigateToOcrPage(page: Page): Promise<void> {
-  if (!(await page.getByTestId('page-ocr').isVisible().catch(() => false))) {
+  if (!(await uiProbe(page.getByTestId('page-ocr').isVisible().catch(() => false), 'OCR page visibility'))) {
     await page.getByTestId('nav-ocr').click();
     await page.getByTestId('page-ocr').waitFor({ state: 'visible', timeout: 30_000 });
   }
@@ -2256,10 +2266,10 @@ async function navigateToOcrPage(page: Page): Promise<void> {
 
 async function deleteCompletedOwnedSmokeDocuments(page: Page): Promise<void> {
   await navigateToHistoryPage(page);
-  const owned = await page.getByTestId('history-row').evaluateAll((elements) => elements.map((element) => ({
+  const owned = await withDomEvaluation(page.getByTestId('history-row').evaluateAll((elements) => elements.map((element) => ({
     documentId: element.getAttribute('data-document-id') ?? undefined,
     fileName: element.querySelector('td:nth-child(2) a')?.textContent?.trim() ?? '',
-  })));
+  }))), 'History cleanup row evaluation');
   for (const entry of owned) {
     if (isOwnedSmokeDocumentName(entry.fileName)) {
       await deleteCompletedDocument(page, entry.fileName, entry.documentId);
@@ -2283,6 +2293,16 @@ export async function waitForDesktopOcrCompletion(
   let reattachAttempted = false;
   const deadline = Date.now() + timeoutMs;
   const readDetail = recovery.readDurableDetail ?? readDurableLibraryDetail;
+  // One library query gets a Tauri command's budget, but never more than is
+  // left of this wait's own deadline.
+  const readBoundedDetail = (): Promise<DurableLibraryDetailRecord> => {
+    const queryBudget = Math.min(tauriCommandTimeoutMs, Math.max(1, deadline - Date.now()));
+    return withTimeout(
+      readDetail(currentPage, recovery.documentId),
+      queryBudget,
+      `Durable library detail during the OCR completion wait did not return within ${queryBudget}ms.`,
+    );
+  };
 
   while (Date.now() < deadline) {
     try {
@@ -2293,7 +2313,7 @@ export async function waitForDesktopOcrCompletion(
         'Standalone desktop OCR status probe timed out.',
       );
       if (userStatus === 'done') {
-        const detail = await readDetail(currentPage, recovery.documentId);
+        const detail = await readBoundedDetail();
         // persistOcrCheckpoint$ / persistTerminalData$ clear captureId as the
         // final durable commit step.
         if (detail.captureId === undefined || detail.captureId === null) {
@@ -2316,8 +2336,8 @@ export async function waitForDesktopOcrCompletion(
           throw new Error('Standalone desktop OCR did not reach an OCR checkpoint or completed state with durable raw capture.');
         }
       } else if (userStatus === 'needs-attention' || userStatus === 'cancelled') {
-        const detail = await readDetail(currentPage, recovery.documentId).catch((detailError: unknown) => {
-          if (isTauriBridgeClosedError(detailError)) throw detailError;
+        const detail = await readBoundedDetail().catch((detailError: unknown) => {
+          if (isTauriBridgeClosedError(detailError) || detailError instanceof StageDeadlineError) throw detailError;
           return undefined;
         });
         const status = typeof detail?.status === 'string' && detail.status.trim()
@@ -2332,14 +2352,17 @@ export async function waitForDesktopOcrCompletion(
       if (!isTauriBridgeClosedError(error)) throw error;
 
       recovery.recordDiagnostic?.('target-loss');
-      const liveness = await recovery.observeLiveness().catch(() => ({
-        appAlive: false,
-        runtimeAlive: false,
-        cdpOpen: false,
-        teardownRequested: false,
-        appExitCode: null,
-        appSignal: null,
-      } satisfies DesktopOcrPollingLiveness));
+      const liveness = await recovery.observeLiveness().catch((error: unknown) => {
+        if (error instanceof StageDeadlineError) throw error;
+        return {
+          appAlive: false,
+          runtimeAlive: false,
+          cdpOpen: false,
+          teardownRequested: false,
+          appExitCode: null,
+          appSignal: null,
+        } satisfies DesktopOcrPollingLiveness;
+      });
       recovery.recordDiagnostic?.('liveness', {
         appAlive: liveness.appAlive,
         runtimeAlive: liveness.runtimeAlive,
@@ -2369,7 +2392,11 @@ export async function waitForDesktopOcrCompletion(
           'Reattached desktop OCR queue row probe timed out.',
         );
         if (count !== 1) throw new Error('Reattached desktop OCR queue row was not unique.');
-        const nextDocumentId = await nextRow.getAttribute('data-document-id');
+        const nextDocumentId = await withTimeout(
+          nextRow.getAttribute('data-document-id'),
+          Math.min(5_000, Math.max(1, deadline - Date.now())),
+          'Reattached desktop OCR document identity probe timed out.',
+        );
         if (nextDocumentId !== recovery.documentId) {
           throw new Error('Reattached desktop OCR document identity changed.');
         }
@@ -2440,7 +2467,7 @@ interface OcrFirstRunSetupOptions {
   readonly installTimeoutMs?: number;
   readonly failIfAlreadyReady?: boolean;
   readonly onConsentRequired?: (page: Page) => Promise<void>;
-  readonly onInstallStarted?: () => void;
+  readonly onInstallStarted?: () => void | Promise<void>;
   readonly onInstallProgress?: (page: Page) => Promise<void>;
   readonly onInstallRetry?: (page: Page) => Promise<void>;
 }
@@ -2450,14 +2477,20 @@ interface OcrComputeSettingsObservation {
   readonly mode: 'gpu' | 'cpu-fallback' | null;
 }
 
-export async function queryPackagedUiState(cdpPort: number): Promise<PackagedUiState | undefined> {
-  const response = await withTimeout(
-    fetch(`http://127.0.0.1:${cdpPort}/json/list`),
-    3_000,
-    'Packaged WebView2 CDP target listing timed out.',
-  );
-  if (!response.ok) throw new Error(`Packaged WebView2 CDP target listing returned ${response.status}.`);
-  const targets = await response.json() as Array<{ type?: unknown; url?: unknown; webSocketDebuggerUrl?: unknown }>;
+export async function queryPackagedUiState(
+  cdpPort: number,
+  targetListTimeoutMs = cdpTargetListTimeoutMs,
+): Promise<PackagedUiState | undefined> {
+  // The response headers and the body read share one deadline and one abort
+  // signal: a target list whose body never ends is cancelled, not left open.
+  const controller = new AbortController();
+  const targets = await withTimeout((async () => {
+    const response = await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal: controller.signal });
+    if (!response.ok) throw new Error(`Packaged WebView2 CDP target listing returned ${response.status}.`);
+    return await response.json() as Array<{ type?: unknown; url?: unknown; webSocketDebuggerUrl?: unknown }>;
+  })(), targetListTimeoutMs, deadlineMessage('Packaged WebView2 CDP target listing', targetListTimeoutMs)).finally(() => {
+    controller.abort();
+  });
   const target = targets.find((candidate) => (
     candidate.type === 'page' &&
     typeof candidate.url === 'string' &&
@@ -2552,7 +2585,8 @@ const terminalEngineStatuses = new Set(['failed', 'cancelled', 'manual_action_re
 const activeOrFailedInstallationStatuses = new Set(['queued', 'running', 'failed', 'cancelled']);
 
 async function ensureCheckboxState(checkbox: Locator, checked: boolean, label: string): Promise<void> {
-  if ((await checkbox.count()) === 0 || !(await checkbox.isVisible().catch(() => false))) return;
+  const present = await uiProbe(checkbox.count(), 'First-run checkbox count');
+  if (present === 0 || !(await uiProbe(checkbox.isVisible().catch(() => false), 'First-run checkbox visibility'))) return;
   if (checked) {
     if (!(await checkbox.isChecked())) await checkbox.check();
     assert.equal(await checkbox.isChecked(), true, `${label} must be checked before installation.`);
@@ -2572,7 +2606,7 @@ async function waitForOcrInstallOnEnginesPage(
   installTimeoutMs: number,
   options: Pick<OcrFirstRunSetupOptions, 'onInstallStarted' | 'onInstallProgress' | 'onInstallRetry'>,
 ): Promise<void> {
-  if (!(await page.getByTestId('page-settings-engines').isVisible().catch(() => false))) {
+  if (!(await uiProbe(page.getByTestId('page-settings-engines').isVisible().catch(() => false), 'Engines page visibility'))) {
     await page.getByTestId('nav-settings').click();
     await page.getByTestId('page-settings-engines').waitFor({ state: 'visible', timeout: 30_000 });
   }
@@ -2580,7 +2614,8 @@ async function waitForOcrInstallOnEnginesPage(
   await ocrRow.waitFor({ state: 'visible', timeout: 30_000 });
   await options.onInstallProgress?.(page);
   let transientRetryCount = 0;
-  await waitUntil(
+  await waitUntilWithSetupDiagnostics(
+    page,
     async () => {
       const runtimeError = await visibleRuntimeError(page);
       if (runtimeError) throw new Error(runtimeError);
@@ -2602,7 +2637,7 @@ async function waitForOcrInstallOnEnginesPage(
             'Capture Workbench did not enable text recognition retry after a transient installation failure.',
           );
           await retry.click();
-          options.onInstallStarted?.();
+          await options.onInstallStarted?.();
           await options.onInstallRetry?.(page);
           return undefined;
         }
@@ -2619,7 +2654,7 @@ async function waitForOcrInstallOnEnginesPage(
       return undefined;
     },
     installTimeoutMs,
-    `Capture Workbench text recognition installation did not finish. ${await runtimeSetupDiagnostics(page)}`,
+    'Capture Workbench text recognition installation did not finish.',
   );
   await navigateToOcrPage(page);
 }
@@ -2632,7 +2667,8 @@ export async function runOcrFirstRunSetup(
   const firstRunCardTimeoutMs = options.firstRunCardTimeoutMs ?? 60_000;
   const installTimeoutMs = options.installTimeoutMs ?? realDesktopDependencyInstallTimeoutMs;
   await navigateToOcrPage(page);
-  await waitUntil(
+  await waitUntilWithSetupDiagnostics(
+    page,
     async () => {
       const runtimeError = await visibleRuntimeError(page);
       if (runtimeError) throw new Error(runtimeError);
@@ -2640,10 +2676,11 @@ export async function runOcrFirstRunSetup(
       return state === 'ready' || undefined;
     },
     readyTimeoutMs,
-    `Capture Workbench runtime did not reach ready state. ${await runtimeSetupDiagnostics(page)}`,
+    'Capture Workbench runtime did not reach ready state.',
   );
 
-  const requirementStatus = await waitUntil(
+  const requirementStatus = await waitUntilWithSetupDiagnostics(
+    page,
     async () => {
       const runtimeError = await visibleRuntimeError(page);
       if (runtimeError) throw new Error(runtimeError);
@@ -2651,7 +2688,7 @@ export async function runOcrFirstRunSetup(
       return status ?? undefined;
     },
     readyTimeoutMs,
-    `Capture Workbench did not publish runtime requirements for text-recognition. ${await runtimeSetupDiagnostics(page)}`,
+    'Capture Workbench did not publish runtime requirements for text-recognition.',
   );
   if (requirementStatus === 'ready') {
     if (options.failIfAlreadyReady) {
@@ -2683,13 +2720,14 @@ export async function runOcrFirstRunSetup(
     await ensureCheckboxState(page.getByTestId('first-run-checkbox-asr'), false, 'first-run speech recognition checkbox');
     await ensureCheckboxState(page.getByTestId('first-run-checkbox-speakers'), false, 'first-run speaker diarization checkbox');
     const installButton = page.getByTestId('first-run-install');
-    await waitUntil(
+    await waitUntilWithSetupDiagnostics(
+      page,
       () => installButton.isEnabled().then((enabled) => enabled || undefined),
       10_000,
-      `Capture Workbench first-run install button remained disabled. ${await runtimeSetupDiagnostics(page)}`,
+      'Capture Workbench first-run install button remained disabled.',
     );
     await installButton.click();
-    options.onInstallStarted?.();
+    await options.onInstallStarted?.();
     await waitForOcrInstallOnEnginesPage(page, installTimeoutMs, options);
     return { installRequired: true };
   }
@@ -2715,7 +2753,7 @@ export async function runOcrFirstRunSetup(
       'Capture Workbench engines page OCR install button remained disabled.',
     );
     await rowInstall.click();
-    options.onInstallStarted?.();
+    await options.onInstallStarted?.();
   }
   await waitForOcrInstallOnEnginesPage(page, installTimeoutMs, options);
   return { installRequired: true };
@@ -2863,7 +2901,8 @@ export async function readAndAssertVisibleOcrPages(
 
   if (expectedPages.length === 1) {
     const nextButton = page.getByTestId('result-page-next');
-    if ((await nextButton.count()) > 0 && (await nextButton.isVisible().catch(() => false))) {
+    const nextCount = await uiProbe(nextButton.count(), 'OCR result next-page count');
+    if (nextCount > 0 && (await uiProbe(nextButton.isVisible().catch(() => false), 'OCR result next-page visibility'))) {
       assert.equal(await nextButton.isEnabled(), false, 'Single-page OCR result must not leave next-page enabled.');
     }
   }
@@ -2878,7 +2917,39 @@ export async function readAndAssertVisibleOcrPages(
   };
 }
 
-export async function runtimeSetupDiagnostics(page: Page): Promise<string> {
+/**
+ * What the screen shows about the runtime's setup, read only after a wait has
+ * failed. The whole collection has its own deadline, so a stalled WebView2
+ * yields "diagnostics unavailable: <reason>" instead of hiding the timeout.
+ */
+export async function runtimeSetupDiagnostics(
+  page: Page,
+  timeoutMs = diagnosticsCollectionTimeoutMs,
+): Promise<string> {
+  return withTimeout(
+    collectRuntimeSetupDiagnostics(page),
+    timeoutMs,
+    deadlineMessage('Runtime setup diagnostics', timeoutMs),
+  ).catch((error: unknown) => `diagnostics unavailable: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+/** `waitUntil` whose own deadlines are reported with the runtime setup diagnostics. */
+export async function waitUntilWithSetupDiagnostics<T>(
+  page: Page,
+  check: () => Promise<T | undefined>,
+  timeoutMs: number,
+  message: string,
+  diagnosticsTimeoutMs = diagnosticsCollectionTimeoutMs,
+): Promise<T> {
+  try {
+    return await waitUntil(check, timeoutMs, message);
+  } catch (error) {
+    if (!(error instanceof StageDeadlineError)) throw error;
+    throw new StageDeadlineError(`${error.message} ${await runtimeSetupDiagnostics(page, diagnosticsTimeoutMs)}`);
+  }
+}
+
+async function collectRuntimeSetupDiagnostics(page: Page): Promise<string> {
   try {
     const runtimeState = await page.getByTestId('runtime-status').getAttribute('data-state').catch(() => undefined);
     const firstRunCardVisible = await page.getByTestId('first-run-card').isVisible().catch(() => false);
@@ -2889,8 +2960,8 @@ export async function runtimeSetupDiagnostics(page: Page): Promise<string> {
       status: element.getAttribute('data-status'),
       text: element.textContent?.trim(),
     }))).catch(() => []);
-    // The error element is normally absent, and the callers build their
-    // messages before they wait, so this read must be bounded.
+    // The error element is normally absent. textContent waits until it exists,
+    // so this read keeps a short timeout inside the collection's own deadline.
     const runtimeError = await page.getByTestId('diagnostics-runtime-error')
       .textContent({ timeout: diagnosticsTextTimeoutMs })
       .catch(() => undefined);
@@ -2911,6 +2982,39 @@ export async function runtimeSetupDiagnostics(page: Page): Promise<string> {
     });
   } catch {
     return 'diagnostics-unavailable';
+  }
+}
+
+/** Starts the journey recording. A stalled start fails the run. */
+export async function startPackagedScreencast(
+  page: Page,
+  options: { readonly path: string; readonly size: { readonly width: number; readonly height: number } },
+  timeoutMs = screencastTimeoutMs,
+): Promise<void> {
+  await withTimeout(
+    page.screencast.start(options),
+    timeoutMs,
+    `Screencast start did not finish within ${timeoutMs}ms.`,
+  );
+}
+
+/**
+ * Stops the journey recording. A stalled stop is reported and teardown
+ * continues; the recording itself is checked afterwards.
+ */
+export async function stopPackagedScreencast(
+  page: Page,
+  timeoutMs = screencastTimeoutMs,
+): Promise<string | undefined> {
+  try {
+    await withTimeout(
+      page.screencast.stop(),
+      timeoutMs,
+      `Screencast stop did not finish within ${timeoutMs}ms.`,
+    );
+    return undefined;
+  } catch (error) {
+    return `video stop failed: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 

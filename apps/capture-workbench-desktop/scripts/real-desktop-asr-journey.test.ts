@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { Page } from '@playwright/test';
+
 import {
   assertCancelSequence,
   expectedSpeechProvenance,
   readRecordingOutcome,
+  readWatchedRowStatus,
+  watchRowStatus,
 } from './real-desktop-asr-journey.ts';
 
 const digest = `sha256:${'d'.repeat(64)}`;
@@ -94,4 +98,20 @@ test('the structured result must carry the same speech provenance as the raw cap
     () => readRecordingOutcome(completedRecording({ raw: mismatchedRaw }), expected),
     /structured result and raw capture disagree/u,
   );
+});
+
+test('an ASR row status read that never returns fails within its deadline', async () => {
+  const page = {
+    evaluate: () => new Promise(() => undefined),
+  } as unknown as Page;
+  const started = Date.now();
+  await assert.rejects(
+    () => watchRowStatus(page, 'document-1', 40),
+    /ASR row status watch did not finish within 40ms\./u,
+  );
+  await assert.rejects(
+    () => readWatchedRowStatus(page, 40),
+    /ASR watched row status did not finish within 40ms\./u,
+  );
+  assert.ok(Date.now() - started < 2_000);
 });

@@ -7,7 +7,7 @@
 // kills a PID: the native host closes its window or terminates its own root,
 // and its Windows Job owns the runtime and the engine workers.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, rmdir, stat } from 'node:fs/promises';
 import net from 'node:net';
 import { dirname, join, resolve } from 'node:path';
@@ -15,6 +15,21 @@ import { dirname, join, resolve } from 'node:path';
 import { chromium, type Page } from '@playwright/test';
 
 import type { CaptureAcceptanceScopeOwner } from './acceptance-scope.ts';
+import {
+  StageDeadlineError,
+  childSpawnTimeoutMs,
+  deadlineMessage,
+  domEvaluationTimeoutMs,
+  processQueryTimeoutMs,
+  runBoundedProcess,
+  tauriCommandTimeoutMs,
+  uiProbe,
+  uiProbeTimeoutMs,
+  withDomEvaluation,
+  withTimeout,
+  type BoundedCommandResult,
+  type CommandSpawn,
+} from './bounded-wait.ts';
 import { isPackagedWorkbenchUrl } from './packaged-workbench-page.ts';
 
 export const realDesktopTeardownTimeoutMs = 15_000;
@@ -74,6 +89,8 @@ export interface OwnedDesktopLaunchOptions {
   readonly scopeOwner?: Pick<CaptureAcceptanceScopeOwner, 'recordLaunch'>;
   readonly checkpointJournal?: LaunchCheckpointJournal;
   readonly closeOwnedRoot?: (child: ReturnType<typeof spawn>) => Promise<boolean>;
+  /** How long the OS may take to emit `spawn`. Tests use a short value. */
+  readonly spawnTimeoutMs?: number;
 }
 export async function establishOwnedDesktopLaunch(
   options: OwnedDesktopLaunchOptions,
@@ -83,7 +100,7 @@ export async function establishOwnedDesktopLaunch(
     await options.checkpointJournal?.begin('launch', 'desktop-process');
     child = options.spawnChild();
     options.onChildSpawned?.(child);
-    await waitForChildSpawn(child);
+    await waitForChildSpawn(child, options.spawnTimeoutMs ?? childSpawnTimeoutMs);
     if (!Number.isSafeInteger(child.pid) || Number(child.pid) <= 0) throw new Error('Packaged app spawn did not expose a positive PID.');
     await options.scopeOwner?.recordLaunch(child.pid);
     await options.checkpointJournal?.complete('launch', 'desktop-process');
@@ -112,14 +129,27 @@ export async function finalizeDesktopTeardown(
     _report('Exact packaged-app root close was not proven; outer cleanup must retry.');
   }
 }
-function waitForChildSpawn(child: ReturnType<typeof spawn>): Promise<void> {
+/**
+ * Waits for the OS to report the packaged app's process. On timeout the
+ * caller (`establishOwnedDesktopLaunch`) closes the child it owns.
+ */
+function waitForChildSpawn(child: ReturnType<typeof spawn>, timeoutMs: number): Promise<void> {
   return new Promise((resolveSpawn, rejectSpawn) => {
+    const timer = setTimeout(() => {
+      child.removeListener('spawn', spawned);
+      child.removeListener('error', failed);
+      // A spawn error after the deadline must not crash the journey.
+      child.on('error', () => undefined);
+      rejectSpawn(new StageDeadlineError(deadlineMessage('Packaged app spawn', timeoutMs)));
+    }, timeoutMs);
     const spawned = (): void => {
+      clearTimeout(timer);
       child.removeListener('error', failed);
       if (!Number.isSafeInteger(child.pid) || Number(child.pid) <= 0) rejectSpawn(new Error('Packaged app spawn did not expose a positive PID.'));
       else resolveSpawn();
     };
     const failed = (error: Error): void => {
+      clearTimeout(timer);
       child.removeListener('spawn', spawned);
       rejectSpawn(error);
     };
@@ -169,9 +199,13 @@ export async function closeOwnedDesktopRoot(
  * screenshots: the elements the checkpoint masks cover for privacy (file
  * names, recognized text, transcripts, speaker names and the player).
  */
-export async function injectCheckpointPrivacyStyle(page: Page, enabled: boolean): Promise<void> {
+export async function injectCheckpointPrivacyStyle(
+  page: Page,
+  enabled: boolean,
+  timeoutMs = domEvaluationTimeoutMs,
+): Promise<void> {
   if (!enabled) return;
-  await page.addStyleTag({
+  await withDomEvaluation(page.addStyleTag({
     content: `
       [data-testid="result-source-pane"] > *,
       [data-testid="result-player"] {
@@ -201,7 +235,7 @@ export async function injectCheckpointPrivacyStyle(page: Page, enabled: boolean)
         caret-color: transparent !important;
       }
     `,
-  });
+  }), 'Checkpoint privacy style injection', timeoutMs);
 }
 
 /**
@@ -275,8 +309,13 @@ export function checkpointScreenshotMasks(page: Page) {
   ];
 }
 
-export async function navigateToHistoryPage(page: Page): Promise<void> {
-  if (!(await page.getByTestId('page-history').isVisible().catch(() => false))) {
+export async function navigateToHistoryPage(page: Page, probeTimeoutMs = uiProbeTimeoutMs): Promise<void> {
+  const historyVisible = await uiProbe(
+    page.getByTestId('page-history').isVisible().catch(() => false),
+    'History page visibility',
+    probeTimeoutMs,
+  );
+  if (!historyVisible) {
     await page.getByTestId('nav-history').click();
     await page.getByTestId('page-history').waitFor({ state: 'visible', timeout: 30_000 });
   }
@@ -287,6 +326,7 @@ export async function navigateToHistoryPage(page: Page): Promise<void> {
     ) || undefined,
     15_000,
     'History page did not finish loading documents.',
+    probeTimeoutMs,
   );
 }
 
@@ -295,15 +335,17 @@ export async function deleteCompletedDocument(
   fileName: string,
   documentId?: string,
   allowedUserStatuses: readonly string[] = ['done'],
+  probeTimeoutMs = uiProbeTimeoutMs,
 ): Promise<boolean> {
-  await navigateToHistoryPage(page);
+  await navigateToHistoryPage(page, probeTimeoutMs);
   const exactFileLink = page.locator('td:nth-child(2) a').getByText(fileName, { exact: true });
   const row = documentId !== undefined
     ? page.locator(`[data-testid="history-row"][data-document-id="${documentId}"]`)
     : page.getByTestId('history-row').filter({ has: exactFileLink });
-  if ((await row.count()) === 0) return false;
+  const rowCount = await uiProbe(row.count(), 'History cleanup document count', probeTimeoutMs);
+  if (rowCount === 0) return false;
   assert.equal(
-    await row.count(),
+    rowCount,
     1,
     'Standalone desktop cleanup must identify exactly one document.',
   );
@@ -362,10 +404,11 @@ export interface DurableLibraryDetailRecord {
 export async function readDurableLibraryDetail(
   page: Page,
   documentId: string,
+  timeoutMs = tauriCommandTimeoutMs,
 ): Promise<DurableLibraryDetailRecord> {
   const detail = await invokeTauriCommand(page, 'library_get', {
     request: { documentId },
-  });
+  }, timeoutMs);
   if (detail === null || typeof detail !== 'object' || Array.isArray(detail)) {
     throw new Error('Packaged durable library detail was invalid.');
   }
@@ -387,38 +430,26 @@ export function reservePort(): Promise<number> {
 /**
  * Polls `check` until it returns a value. Each probe gets at most
  * `probeBudgetMs` (5 s unless a wait needs more), so a wedged WebView or host
- * fails the wait instead of hanging it.
+ * fails the wait instead of hanging it. A probe slower than its budget fails
+ * the whole wait (#501 explains the one slow probe seen so far; the speech
+ * install wait gives its probes a minute). Both deadlines reject with a
+ * `StageDeadlineError`, so a caller can add diagnostics to them.
  */
 export async function waitUntil<T>(
   check: () => Promise<T | undefined>,
   timeoutMs: number,
   message: string,
-  probeBudgetMs = 5_000,
+  probeBudgetMs = uiProbeTimeoutMs,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const probeBudget = Math.min(probeBudgetMs, Math.max(1, deadline - Date.now()));
     const value = await withTimeout(check(), probeBudget, `${message} (single UI probe timed out)`);
-    if (value !== undefined) {
-      return value;
-    }
-    await delay(250);
+    if (value !== undefined) return value;
+    const remaining = deadline - Date.now();
+    if (remaining > 0) await delay(Math.min(250, remaining));
   }
-  throw new Error(message);
-}
-
-export async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+  throw new StageDeadlineError(message);
 }
 
 /**
@@ -429,24 +460,30 @@ export async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, mes
  * instead of the file button). Emulating the real size keeps the mapping exact
  * and still gives screenshots at device scale 1 on every display.
  */
-export async function pinViewportToWindow(page: Page): Promise<{ readonly width: number; readonly height: number }> {
-  const size = await page.evaluate(() => ({
-    width: Math.round(window.innerWidth),
-    height: Math.round(window.innerHeight),
-  }));
-  if (!Number.isSafeInteger(size.width) || size.width < 1 || !Number.isSafeInteger(size.height) || size.height < 1) {
-    throw new Error('Packaged desktop window reported an invalid viewport size.');
-  }
-  await page.setViewportSize(size);
-  return size;
+export async function pinViewportToWindow(
+  page: Page,
+  timeoutMs = domEvaluationTimeoutMs,
+): Promise<{ readonly width: number; readonly height: number }> {
+  return withDomEvaluation((async () => {
+    const size = await page.evaluate(() => ({
+      width: Math.round(window.innerWidth),
+      height: Math.round(window.innerHeight),
+    }));
+    if (!Number.isSafeInteger(size.width) || size.width < 1 || !Number.isSafeInteger(size.height) || size.height < 1) {
+      throw new Error('Packaged desktop window reported an invalid viewport size.');
+    }
+    await page.setViewportSize(size);
+    return size;
+  })(), 'Pinning the viewport to the native window', timeoutMs);
 }
 
 export async function invokeTauriCommand(
   page: Page,
   command: string,
   args: Readonly<Record<string, unknown>>,
+  timeoutMs = tauriCommandTimeoutMs,
 ): Promise<unknown> {
-  return page.evaluate(async ({ commandName, commandArgs }) => {
+  return withTimeout(page.evaluate(async ({ commandName, commandArgs }) => {
     const internals = (globalThis as typeof globalThis & {
       __TAURI_INTERNALS__?: {
         invoke?: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -456,7 +493,7 @@ export async function invokeTauriCommand(
       throw new Error('Packaged Tauri command bridge is unavailable.');
     }
     return internals.invoke(commandName, commandArgs);
-  }, { commandName: command, commandArgs: args });
+  }, { commandName: command, commandArgs: args }), timeoutMs, `Tauri command ${command} did not return within ${timeoutMs}ms.`);
 }
 
 export function isTauriBridgeClosedError(error: unknown): boolean {
@@ -537,10 +574,12 @@ export function delay(milliseconds: number): Promise<void> {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
 }
 
-async function waitForOwnedTreeGone(observe: () => boolean): Promise<void> {
+async function waitForOwnedTreeGone(observe: () => Promise<boolean>): Promise<void> {
   // A later inventory after CDP and data cleanup supplies the final verdict.
-  await waitUntil(async () => observe() || undefined, 30_000,
-    'Owned Capture Workbench process tree did not settle after native teardown.').catch(() => undefined);
+  // Each probe is a PowerShell inventory, so it gets that query's own budget.
+  await waitUntil(async () => (await observe()) || undefined, 30_000,
+    'Owned Capture Workbench process tree did not settle after native teardown.',
+    processQueryTimeoutMs).catch(() => undefined);
 }
 
 /** A requirement's status as the host's `runtime_requirements` reports it. */
@@ -609,7 +648,7 @@ export const diagnosticsTextTimeoutMs = 1_000;
 export async function visibleRuntimeError(page: Page): Promise<string | undefined> {
   try {
     const diagnosticsError = page.getByTestId('diagnostics-runtime-error');
-    if (await diagnosticsError.isVisible().catch(() => false)) {
+    if (await uiProbe(diagnosticsError.isVisible().catch(() => false), 'Runtime error visibility')) {
       const message = await diagnosticsError.textContent({ timeout: diagnosticsTextTimeoutMs }).catch(() => undefined);
       return `Capture Workbench runtime entered an error state: ${message?.trim() || 'no detail was rendered.'}`;
     }
@@ -619,20 +658,35 @@ export async function visibleRuntimeError(page: Page): Promise<string | undefine
     await diagnosticsError.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
     const message = await diagnosticsError.textContent({ timeout: diagnosticsTextTimeoutMs }).catch(() => undefined);
     return `Capture Workbench runtime entered an error state: ${message?.trim() || 'no detail was rendered.'}`;
-  } catch {
+  } catch (error) {
+    if (error instanceof StageDeadlineError) throw error;
     return undefined;
   }
 }
 
-export function isProcessAlive(pid: number): boolean {
-  const result = spawnSync('tasklist.exe', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
+export async function isProcessAlive(
+  pid: number,
+  spawnProcess?: CommandSpawn,
+  timeoutMs = processQueryTimeoutMs,
+): Promise<boolean> {
+  let result: BoundedCommandResult;
+  try {
+    result = await runBoundedProcess(
+      'tasklist.exe',
+      ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
+      timeoutMs,
+      `Process liveness query for pid ${pid}`,
+      spawnProcess,
+    );
+  } catch (error) {
+    // A tasklist that cannot start proves nothing alive, as before; a stalled one fails.
+    if (error instanceof StageDeadlineError) throw error;
+    return false;
+  }
   // tasklist's localized "no tasks" line is emitted in the host code page,
   // while CSV process rows remain structurally stable. Match the exact PID
   // field instead of decoding or comparing localized text.
-  return result.status === 0 && new RegExp(`^"[^"]+","${pid}",`, 'mu').test(String(result.stdout || ''));
+  return result.status === 0 && new RegExp(`^"[^"]+","${pid}",`, 'mu').test(result.stdout);
 }
 
 export interface OwnedChildProcess {
@@ -646,7 +700,11 @@ export interface OwnedProcessInventory {
   readonly descendants: readonly OwnedChildProcess[];
 }
 
-export function readOwnedProcessInventory(rootPids: readonly number[]): OwnedProcessInventory | undefined {
+export async function readOwnedProcessInventory(
+  rootPids: readonly number[],
+  spawnProcess?: CommandSpawn,
+  timeoutMs = processQueryTimeoutMs,
+): Promise<OwnedProcessInventory | undefined> {
   if (rootPids.length === 0 || process.platform !== 'win32') return undefined;
   const script = [
     "$ErrorActionPreference = 'Stop'",
@@ -669,13 +727,22 @@ export function readOwnedProcessInventory(rootPids: readonly number[]): OwnedPro
     '@{ livePids = @($all.ProcessId); descendants = @($found | Select-Object ProcessId, Name, CommandLine) } | ConvertTo-Json -Depth 4 -Compress',
   ].join('; ');
   for (const shell of ['pwsh.exe', 'powershell.exe']) {
-    const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    if (result.error || result.status !== 0 || result.stderr?.trim()) continue;
+    let result: BoundedCommandResult;
     try {
-      const parsed = JSON.parse(String(result.stdout)) as { livePids?: unknown; descendants?: unknown };
+      result = await runBoundedProcess(
+        shell,
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        timeoutMs,
+        'Owned process inventory',
+        spawnProcess,
+      );
+    } catch (error) {
+      if (error instanceof StageDeadlineError) throw error;
+      continue;
+    }
+    if (result.status !== 0 || result.stderr.trim()) continue;
+    try {
+      const parsed = JSON.parse(result.stdout) as { livePids?: unknown; descendants?: unknown };
       if (!Array.isArray(parsed?.livePids) || parsed.livePids.length === 0 || !Array.isArray(parsed.descendants)) continue;
       const livePids = parsed.livePids as unknown[];
       if (!livePids.every((pid): pid is number => typeof pid === 'number' && Number.isSafeInteger(pid) && pid >= 0)) continue;
@@ -961,16 +1028,22 @@ export async function finishOwnedDesktopSession(
     }
   };
   for (const inventory of options.earlierInventories ?? []) recordInventory(inventory);
-  const inventory = (): OwnedProcessInventory | undefined => {
-    const snapshot = readOwnedProcessInventory([...observedPids]);
+  const inventory = async (): Promise<OwnedProcessInventory | undefined> => {
+    // A stalled inventory is reported and counts as an incomplete one, so the
+    // teardown still closes the CDP clients, the mirror and the run's data.
+    const snapshot = await readOwnedProcessInventory([...observedPids]).catch((error: unknown) => {
+      if (!(error instanceof StageDeadlineError)) throw error;
+      options.report(error.message);
+      return undefined;
+    });
     recordInventory(snapshot);
     return snapshot;
   };
-  const processesGone = (): boolean => {
-    const snapshot = inventory();
+  const processesGone = async (): Promise<boolean> => {
+    const snapshot = await inventory();
     return ownedProcessCleanupFailure(observedPids, snapshot, false) === undefined;
   };
-  inventory();
+  await inventory();
   await finalizeDesktopTeardown(options.page, app, options.teardownMode, options.report);
   await waitForOwnedTreeGone(processesGone);
   for (const browserClient of [...options.browserClients].reverse()) {
@@ -998,7 +1071,7 @@ export async function finishOwnedDesktopSession(
   // cleanup is still running. Take one final inventory at this point so the
   // evidence describes the final state.
   await delay(250);
-  const finalInventory = inventory();
+  const finalInventory = await inventory();
   const processFailure = ownedProcessCleanupFailure(observedPids, finalInventory, inventoryFailed);
   if (processFailure) options.report(processFailure);
   return {
