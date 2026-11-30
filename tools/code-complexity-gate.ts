@@ -9,8 +9,10 @@ import tseslint from 'typescript-eslint';
 import {
   changedPaths,
   checkRatchet,
+  nulSeparatedPaths,
   type Ratchet,
   readHookPayload,
+  statusPaths,
   writeRatchetBaseline,
 } from './dead-code-gate.ts';
 import {
@@ -276,22 +278,6 @@ function git(root: string, args: string[]): string {
   return result.stdout;
 }
 
-// Staged, unstaged and untracked paths (every file of a new directory, both
-// sides of a rename, unquoted). The hook adds them to `changedPaths`, whose
-// `git status --porcelain` lines name a new directory only as `dir/`.
-function uncommittedPaths(root: string): string[] {
-  const entries = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']).split('\0');
-  const paths: string[] = [];
-  for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i];
-    if (entry.length < 4) continue;
-    paths.push(entry.slice(3));
-    // A rename or copy is followed by its source path.
-    if (/[RC]/u.test(entry.slice(0, 2))) paths.push(entries[(i += 1)]);
-  }
-  return paths;
-}
-
 /**
  * Whether a changed path can change a finding: a production source file of a
  * measured language, or an input of the Clippy findings (the gate's own files among them).
@@ -329,11 +315,6 @@ export function clippyBaseRef(argv: string[]): string | undefined {
   return ref;
 }
 
-/** The paths in NUL-separated `git diff --name-only -z` output, as git stores them (never quoted). */
-export function nulSeparatedPaths(output: string): string[] {
-  return output.split('\0').filter(Boolean);
-}
-
 /**
  * The Stop hook's exit code for a check that returns the gate's status: 2 for
  * findings, which the model sees and works on; 1 when the check itself fails
@@ -357,8 +338,12 @@ async function main(argv: string[]): Promise<number> {
     return stopHookExit(() => {
       const config = parseComplexityConfig(readSource(POLICY));
       // What the other Stop hooks see (uncommitted, or in commits not on the
-      // upstream), so a turn that committed its work is still checked.
-      const changed = [...changedPaths(root), ...uncommittedPaths(root)];
+      // upstream), so a turn that committed its work is still checked; the
+      // direct `git status` call ensures a git failure exits 1 via stopHookExit.
+      const changed = [
+        ...changedPaths(root),
+        ...statusPaths(git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])),
+      ];
       const run = stopHookRun(Boolean(payload.stop_hook_active), changed, config);
       if (!run) return 0;
       // Not --ci: a finding that went away must not block the turn.

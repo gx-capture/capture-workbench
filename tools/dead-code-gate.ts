@@ -366,10 +366,37 @@ function collect(repoRoot: string): string[] {
   ].sort();
 }
 
-function git(repoRoot: string, args: string[]): string[] {
+function gitOutput(repoRoot: string, args: string[]): string {
   const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
-  if (result.status !== 0) return [];
-  return result.stdout.split('\n').filter(Boolean);
+  return result.status === 0 ? result.stdout : '';
+}
+
+/**
+ * Parses `git status --porcelain=v1 -z --untracked-files=all` output into
+ * repo-relative paths, including both sides of renames and copies.
+ */
+export function statusPaths(output: string): string[] {
+  const entries = output.split('\0');
+  const paths: string[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (entry.length < 4) continue;
+    paths.push(entry.slice(3));
+    // A rename or copy is followed by its source path.
+    if (/[RC]/u.test(entry.slice(0, 2))) {
+      const source = entries[(i += 1)];
+      if (source) paths.push(source);
+    }
+  }
+  return paths;
+}
+
+/**
+ * Parses NUL-separated `git diff --name-only -z` output into repo-relative
+ * paths, as git stores them (never quoted).
+ */
+export function nulSeparatedPaths(output: string): string[] {
+  return output.split('\0').filter(Boolean);
 }
 
 /** One ratchet: a collector of stable keys and the baseline that freezes them. */
@@ -505,8 +532,23 @@ export async function readHookPayload(): Promise<{
 /** Paths this checkout changed: uncommitted, or in commits not on the upstream. */
 export function changedPaths(repoRoot: string): string[] {
   return [
-    ...git(repoRoot, ['status', '--porcelain']).map((line) => line.slice(3)),
-    ...git(repoRoot, ['diff', '--name-only', '@{upstream}...HEAD']),
+    ...statusPaths(
+      gitOutput(repoRoot, [
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--untracked-files=all',
+      ]),
+    ),
+    ...nulSeparatedPaths(
+      gitOutput(repoRoot, [
+        'diff',
+        '--name-only',
+        '-z',
+        '--no-renames',
+        '@{upstream}...HEAD',
+      ]),
+    ),
   ];
 }
 

@@ -1319,18 +1319,12 @@ function isUnder(path: string, directory: string): boolean {
 }
 
 /**
- * Repo-relative paths from `git status --porcelain` lines or names: both
- * sides of a rename, quotes and Windows separators removed.
+ * Repo-relative paths from `changedPaths`: trimmed, Windows separators
+ * normalized to `/`, and empty entries dropped.
  */
 function hookPaths(changed: string[]): string[] {
   return changed
-    .flatMap((entry) => entry.split(' -> '))
-    .map((path) =>
-      path
-        .trim()
-        .replace(/^"(.*)"$/u, '$1')
-        .replaceAll('\\', '/'),
-    )
+    .map((path) => path.trim().replaceAll('\\', '/'))
     .filter((path) => path !== '');
 }
 

@@ -6,9 +6,11 @@ import {
   flattenKnipReport,
   formatKey,
   mergeModes,
+  nulSeparatedPaths,
   parseHookPayload,
   parseRustAllows,
   parseVultureOutput,
+  statusPaths,
   touchesCode,
 } from './dead-code-gate.ts';
 
@@ -126,4 +128,35 @@ test('parseHookPayload reads stop_hook_active and treats bad input as a normal s
   assert.deepEqual(parseHookPayload(''), {});
   assert.deepEqual(parseHookPayload('not json'), {});
   assert.deepEqual(parseHookPayload('null'), {});
+});
+
+test('statusPaths parses NUL-separated git status entries including new dirs, special chars, renames and copies', () => {
+  assert.deepEqual(
+    statusPaths('?? docs/new/a.md\0?? docs/new/b.md\0'),
+    ['docs/new/a.md', 'docs/new/b.md'],
+  );
+  assert.deepEqual(
+    statusPaths('?? docs/新 資料夾/a "b".md\0'),
+    ['docs/新 資料夾/a "b".md'],
+  );
+  assert.deepEqual(
+    statusPaths(
+      'R  new/name.ts\0old/name.ts\0C  copy.ts\0source.ts\0M  after.ts\0',
+    ),
+    ['new/name.ts', 'old/name.ts', 'copy.ts', 'source.ts', 'after.ts'],
+  );
+  assert.deepEqual(
+    statusPaths('M  a.ts\0 M b.ts\0A  c.ts\0 D d.ts\0'),
+    ['a.ts', 'b.ts', 'c.ts', 'd.ts'],
+  );
+  assert.deepEqual(statusPaths(''), []);
+  assert.deepEqual(statusPaths('M  a.ts\0'), ['a.ts']);
+});
+
+test('nulSeparatedPaths splits NUL-separated diff paths and drops empty entries', () => {
+  assert.deepEqual(
+    nulSeparatedPaths('a.ts\0dir/b c.ts\0'),
+    ['a.ts', 'dir/b c.ts'],
+  );
+  assert.deepEqual(nulSeparatedPaths(''), []);
 });

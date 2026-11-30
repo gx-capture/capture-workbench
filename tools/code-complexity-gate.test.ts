@@ -7,12 +7,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   clippyBaseRef,
-  nulSeparatedPaths,
   runComplexityRatchet as runRatchet,
   stopHookExit,
   stopHookRun,
   toolsLeftOut,
 } from './code-complexity-gate.ts';
+import { nulSeparatedPaths } from './dead-code-gate.ts';
 import {
   compareFindings,
   parseComplexityConfig,
@@ -148,13 +148,14 @@ test('the Stop hook runs only for measured changes, and Clippy only for Rust cha
   assert.deepEqual(stopHookRun(false, ['tools/quality/code-complexity.json'], config), { leftOut: [] });
   assert.deepEqual(stopHookRun(false, ['.cargo/config.toml'], config), { leftOut: [] });
   assert.equal(stopHookRun(true, [typescript, rust], config), undefined);
-  // The hook's list joins `changedPaths` (porcelain lines, then the commits
-  // ahead of the upstream) with the unquoted uncommitted listing: a committed
-  // path counts on a clean tree, and the porcelain forms of a new directory
-  // and a rename neither start nor stop a run on their own.
+  // `changedPaths` provides unquoted paths with every file of a new directory
+  // and both sides of a rename as separate entries: a committed path counts on
+  // a clean tree, non-measured renames do not trigger a run, and a file in a
+  // new directory triggers the run.
   assert.deepEqual(stopHookRun(false, [rust], config), { leftOut: [] });
-  assert.equal(stopHookRun(false, ['packages/capture-workbench-ui/src/new-dir/', 'docs/a.md -> docs/b.md'], config), undefined);
-  assert.deepEqual(stopHookRun(false, ['packages/capture-workbench-ui/src/new-dir/', typescript], config), { leftOut: ['clippy'] });
+  assert.equal(stopHookRun(false, ['docs/a.md', 'docs/b.md'], config), undefined);
+  assert.deepEqual(stopHookRun(false, ['packages/capture-workbench-ui/src/new-dir/a.ts', typescript], config), { leftOut: ['clippy'] });
+  assert.deepEqual(stopHookRun(false, ['packages/capture-workbench-ui/src/new-dir/a.ts'], config), { leftOut: ['clippy'] });
 });
 
 test('the Stop hook exits 2 for findings and 1, with the error on stderr, when its check fails', (t) => {
