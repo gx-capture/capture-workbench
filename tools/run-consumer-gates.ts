@@ -5,22 +5,16 @@ import { pathToFileURL } from 'node:url';
 
 import {
   aggregateConsumerGateResults,
+  requiredConsumerGates,
   sha256File,
   verifyCandidateManifest,
   verifyConsumerGateResult,
   writeConsumerGateLedger,
+  type ConsumerGate,
   type ConsumerGateResult,
 } from './consumer-gate.ts';
 import { verifyContractImpact } from './classify-release-contract.ts';
 import { verifyCandidateVerificationSummary } from './release/candidate-verification-summary.ts';
-
-type GateConfig = {
-  readonly name: string;
-  readonly repository: string;
-  readonly workflowPath: string;
-  readonly ref: string;
-  readonly requiredWhen: 'always' | 'contract';
-};
 
 type WorkflowRun = {
   readonly id?: unknown;
@@ -85,47 +79,8 @@ function sleep(milliseconds: number): Promise<void> {
   );
 }
 
-function validateConfig(value: unknown): GateConfig[] {
-  if (!Array.isArray(value) || value.length === 0)
-    throw new Error('Consumer gate config must contain at least one gate.');
-  const names = new Set<string>();
-  return value.map((item) => {
-    if (!item || typeof item !== 'object' || Array.isArray(item))
-      throw new Error('Consumer gate config contains an invalid gate.');
-    const record = item as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    if (
-      keys.join(',') !== 'name,ref,repository,requiredWhen,workflowPath' ||
-      typeof record.name !== 'string' ||
-      typeof record.repository !== 'string' ||
-      typeof record.workflowPath !== 'string' ||
-      typeof record.ref !== 'string' ||
-      !['always', 'contract'].includes(String(record.requiredWhen))
-    ) {
-      throw new Error('Consumer gate config contains an invalid gate.');
-    }
-    if (names.has(record.name))
-      throw new Error(`Consumer gate name is duplicated: ${record.name}.`);
-    names.add(record.name);
-    if (
-      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(record.repository) ||
-      !/^\.github\/workflows\/[^/]+\.ya?ml$/u.test(record.workflowPath) ||
-      !/^[A-Za-z0-9_.-]+$/u.test(record.ref)
-    ) {
-      throw new Error('Consumer gate config contains an invalid gate.');
-    }
-    return {
-      name: record.name,
-      repository: record.repository,
-      workflowPath: record.workflowPath,
-      ref: record.ref,
-      requiredWhen: record.requiredWhen as GateConfig['requiredWhen'],
-    };
-  });
-}
-
 async function findRun(
-  gate: GateConfig,
+  gate: ConsumerGate,
   workflowId: number,
   ref: string,
   beforeIds: Set<number>,
@@ -164,7 +119,7 @@ async function findRun(
 }
 
 async function waitForRun(
-  gate: GateConfig,
+  gate: ConsumerGate,
   run: WorkflowRun,
 ): Promise<WorkflowRun> {
   const runId = run.id;
@@ -191,7 +146,7 @@ async function waitForRun(
 }
 
 async function downloadResult(
-  gate: GateConfig,
+  gate: ConsumerGate,
   runId: number,
   directory: string,
 ): Promise<string> {
@@ -270,12 +225,9 @@ async function main(): Promise<void> {
     },
   );
   const contractClassification = contractImpact.classification;
-  const config = validateConfig(
+  const gates = requiredConsumerGates(
     JSON.parse(await readFile(configPath, 'utf8')) as unknown,
-  );
-  const gates = config.filter(
-    (gate) =>
-      gate.requiredWhen === 'always' || contractClassification !== 'no-impact',
+    contractClassification,
   );
   const producerRun = ghJson(
     `repos/${producerRepository}/actions/runs/${producerRunId}`,

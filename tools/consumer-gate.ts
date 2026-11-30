@@ -7,6 +7,15 @@ import {
   requireSha256,
 } from './release/evidence-values.ts';
 
+/** One entry of `.github/consumer-gates.json`. */
+export type ConsumerGate = {
+  readonly name: string;
+  readonly repository: string;
+  readonly workflowPath: string;
+  readonly ref: string;
+  readonly requiredWhen: 'contract';
+};
+
 export type ConsumerGateExpectation = {
   readonly repository: string;
   readonly workflowPath: string;
@@ -156,6 +165,62 @@ export async function verifyCandidateManifest(
   return manifest;
 }
 
+function parseConsumerGateConfig(value: unknown): ConsumerGate[] {
+  if (!Array.isArray(value) || value.length === 0)
+    throw new Error('Consumer gate config must contain at least one gate.');
+  const names = new Set<string>();
+  return value.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item))
+      throw new Error('Consumer gate config contains an invalid gate.');
+    const record = item as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    if (
+      keys.join(',') !== 'name,ref,repository,requiredWhen,workflowPath' ||
+      typeof record.name !== 'string' ||
+      typeof record.repository !== 'string' ||
+      typeof record.workflowPath !== 'string' ||
+      typeof record.ref !== 'string'
+    ) {
+      throw new Error('Consumer gate config contains an invalid gate.');
+    }
+    if (record.requiredWhen !== 'contract') {
+      throw new Error(
+        `Consumer gate ${record.name} has unsupported requiredWhen value: ${String(record.requiredWhen)}.`,
+      );
+    }
+    if (names.has(record.name))
+      throw new Error(`Consumer gate name is duplicated: ${record.name}.`);
+    names.add(record.name);
+    if (
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(record.repository) ||
+      !/^\.github\/workflows\/[^/]+\.ya?ml$/u.test(record.workflowPath) ||
+      !/^[A-Za-z0-9_.-]+$/u.test(record.ref)
+    ) {
+      throw new Error('Consumer gate config contains an invalid gate.');
+    }
+    return {
+      name: record.name,
+      repository: record.repository,
+      workflowPath: record.workflowPath,
+      ref: record.ref,
+      requiredWhen: record.requiredWhen,
+    };
+  });
+}
+
+/**
+ * The gates a release must pass: every configured gate when the contract
+ * changed, none for a `no-impact` release. The gate run and the promotion
+ * check both read the answer here.
+ */
+export function requiredConsumerGates(
+  config: unknown,
+  contractClassification: string,
+): readonly ConsumerGate[] {
+  const gates = parseConsumerGateConfig(config);
+  return contractClassification === 'no-impact' ? [] : gates;
+}
+
 export function aggregateConsumerGateResults(
   results: readonly ConsumerGateResult[],
   candidateId: string,
@@ -165,7 +230,7 @@ export function aggregateConsumerGateResults(
 ): ConsumerGateLedger {
   requireSha256(candidateId, 'Candidate ID');
   requireSha256(candidateManifestSha256, 'Candidate manifest digest');
-  if (results.length === 0)
+  if (results.length === 0 && contractClassification !== 'no-impact')
     throw new Error('At least one consumer gate is required.');
   if (resultDigests.length !== results.length)
     throw new Error(

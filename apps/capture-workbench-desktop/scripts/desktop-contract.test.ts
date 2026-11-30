@@ -575,7 +575,7 @@ test('consumer gate workflow dispatches exact candidates and records independent
       repository: 'WodenWang820118/cert-prep',
       workflowPath: '.github/workflows/capture-candidate-gate.yml',
       ref: 'main',
-      requiredWhen: 'always',
+      requiredWhen: 'contract',
     },
     {
       name: 'gx-law-prep',

@@ -61,7 +61,7 @@ test('release manifest is immutable, candidate-bound, and records registry and g
         schemaVersion: '1',
         candidateId,
         candidateSnapshotSha256: digest(snapshot),
-        classification: 'no-impact',
+        classification: 'additive',
         baselineRelease: '0.3.9',
         changes: [],
       }),
@@ -81,7 +81,7 @@ test('release manifest is immutable, candidate-bound, and records registry and g
       schemaVersion: '1',
       candidateId,
       candidateManifestSha256: digest(candidateManifest),
-      contractClassification: 'no-impact',
+      contractClassification: 'additive',
       verdict: 'passed',
       gates: [gate],
       resultDigests: [
@@ -101,7 +101,7 @@ test('release manifest is immutable, candidate-bound, and records registry and g
         candidateManifestSha256: digest(candidateManifest),
         sourceCommit,
         releaseVersion: RELEASE_VERSION,
-        contractClassification: 'no-impact',
+        contractClassification: 'additive',
       }),
     );
     await writeFile(gatePath, JSON.stringify(gateLedger));
