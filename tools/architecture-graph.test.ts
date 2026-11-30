@@ -930,7 +930,7 @@ test("runHook adds a python level's contracts for its sources or importLinterCon
   for (const changed of [
     ['packages/capture-runtime/src/capture_runtime/config.py'],
     ['packages\\capture-runtime\\importlinter.toml'],
-    ['old.py -> packages/capture-runtime/src/capture_runtime/new.py'],
+    ['old.py', 'packages/capture-runtime/src/capture_runtime/new.py'],
   ]) {
     const { ran, checks } = hookChecks();
     assert.equal(runHook(false, changed, hookConfig, checks), 0);
