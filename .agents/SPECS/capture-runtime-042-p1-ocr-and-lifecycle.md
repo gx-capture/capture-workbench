@@ -86,7 +86,9 @@ changed identity fails closed.
 The adapter enables ONNX Runtime execution profiling for that DML-first
 session and attempts graph-assignment evidence when the installed ORT exposes
 it. The internal execution-evidence adapter counts actual `provider`/EP node
-assignments only after the first prediction: graph-assignment evidence is used
+assignments only after the first prediction that ran the recognition models
+(pages on which nothing was detected are held back until then; decision
+capture-runtime-042 item 9 has the rule): graph-assignment evidence is used
 when exposed and recording is enabled by the installed ORT, while the
 profile's `Node` events are the fallback when that API is absent or reports
 that its recording option is unavailable. Missing or unreadable evidence, or zero

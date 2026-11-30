@@ -38,6 +38,10 @@ class OcrTextResult:
     layout_evidence: OcrLayoutEvidence | None = None
     # Internal: which reader produced the page and why. Absent when no reader is installed.
     page_route: PageRoute | None = None
+    # Internal: the page had no text, so its recognition models did not run and this
+    # run's DirectML execution evidence is still open. Such a result has no provenance;
+    # the worker holds the page back until a later page closes the evidence.
+    execution_evidence_pending: bool = False
 
 
 # Backwards compatibility alias for domain PageRegion

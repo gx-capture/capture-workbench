@@ -27,7 +27,13 @@ from capture_runtime.capture.infrastructure.capture_extraction import (
 from capture_runtime.clock import SystemClock
 from capture_runtime.config import ExtractionRuntimeConfig, OllamaRuntimeConfig, RuntimeSettings
 from capture_runtime.constants import RUNTIME_VERSION
-from capture_runtime.contracts import CaptureSource, OcrAdapterClass, OcrProvenance
+from capture_runtime.contracts import (
+    CaptureSource,
+    OcrAdapterClass,
+    OcrProvenance,
+    PageLocator,
+    TimeLocator,
+)
 from capture_runtime.ocr.infrastructure.image_normalization import normalize_image_png
 from capture_runtime.ocr.infrastructure.ocr_execution_evidence import OcrExecutionEvidence
 from capture_runtime.ocr.infrastructure.ocr_offline_stubs import install_offline_huggingface_stubs
@@ -4391,9 +4397,11 @@ def test_worker_backed_pdf_dispatches_every_page_to_ocr(tmp_path: Path) -> None:
 
 
 def _pdf_extractor_with_worker_pages(
-    tmp_path: Path, statuses: tuple[str, ...]
+    tmp_path: Path,
+    pages_and_statuses: tuple[tuple[int, str], ...],
+    source_page_count: int,
 ) -> StandaloneRuntimeCaptureExtractor:
-    """A PDF extractor whose OCR worker reports pages 1..n with these statuses."""
+    """A PDF extractor whose OCR worker reports these source pages with these statuses."""
 
     pages = tuple(
         WorkerOcrPage(
@@ -4407,7 +4415,7 @@ def _pdf_extractor_with_worker_pages(
             raster_height=80,
             raster_scale=1,
         )
-        for number, status in enumerate(statuses, start=1)
+        for number, status in pages_and_statuses
     )
 
     class WorkerClient:
@@ -4447,52 +4455,71 @@ def _pdf_extractor_with_worker_pages(
     )
     page_png = BytesIO()
     Image.new("RGB", (120, 80), "white").save(page_png, format="PNG")
-    extractor._pdf_page_count = lambda _content: len(statuses)  # type: ignore[method-assign]
+    extractor._pdf_page_count = lambda _content: source_page_count  # type: ignore[method-assign]
     extractor._render_pdf_page = lambda _content, _index: page_png.getvalue()  # type: ignore[method-assign]
     return extractor
 
 
 @pytest.mark.parametrize(
-    "statuses",
+    ("statuses", "selection"),
     [
-        ("empty", "recognized"),
-        ("recognized", "empty", "recognized"),
-        ("recognized", "empty", "empty", "recognized"),
-        ("recognized", "empty"),
-        ("empty", "recognized", "empty", "recognized"),
+        (("empty", "recognized"), None),
+        (("recognized", "empty", "recognized"), None),
+        (("recognized", "empty", "empty", "recognized"), None),
+        (("recognized", "empty"), None),
+        (("empty", "recognized", "empty", "recognized"), None),
+        # The reported shape: a page selection of a longer PDF with a blank middle page.
+        (("recognized", "empty", "recognized"), (12, 13, 14)),
     ],
-    ids=["empty-first", "empty-middle", "two-empty-in-a-row", "empty-last", "alternating"],
+    ids=[
+        "empty-first",
+        "empty-middle",
+        "two-empty-in-a-row",
+        "empty-last",
+        "alternating",
+        "selected-pages-with-a-blank-middle-page",
+    ],
 )
 def test_worker_backed_pdf_with_empty_pages_keeps_the_recognized_pages_in_order(
-    tmp_path: Path, statuses: tuple[str, ...]
+    tmp_path: Path, statuses: tuple[str, ...], selection: tuple[int, ...] | None
 ) -> None:
     # An empty page has no raw segment, so the segments that follow it must still be
     # numbered 0, 1, 2, ... in list order, as RawCapture requires (#518).
-    extractor = _pdf_extractor_with_worker_pages(tmp_path, statuses)
+    numbers = selection or tuple(range(1, len(statuses) + 1))
+    extractor = _pdf_extractor_with_worker_pages(
+        tmp_path, tuple(zip(numbers, statuses, strict=True)), 30 if selection else len(statuses)
+    )
     content = b"%PDF-1.7 embedded text must not be inspected"
 
     extraction = asyncio.run(
         extractor.extract(
-            content, _source(content, "source.pdf", "application/pdf"), asyncio.Event()
+            content,
+            _source(content, "source.pdf", "application/pdf"),
+            asyncio.Event(),
+            pdf_page_numbers=selection,
         )
     )
 
     recognized = [
-        number for number, status in enumerate(statuses, start=1) if status == "recognized"
+        number for number, status in zip(numbers, statuses, strict=True) if status == "recognized"
     ]
     assert [segment.order for segment in extraction.raw.segments] == list(range(len(recognized)))
     assert [segment.segment_id for segment in extraction.raw.segments] == [
         f"page-{number}" for number in recognized
     ]
+    assert [segment.locator for segment in extraction.raw.segments] == [
+        PageLocator(page=number) for number in recognized
+    ]
     assert [segment.text for segment in extraction.raw.segments] == [
         f"Rendered page {number}" for number in recognized
     ]
     assert extraction.ocr_projection is not None
+    assert [page.page for page in extraction.ocr_projection.pages] == list(numbers)
     assert [page.status.value for page in extraction.ocr_projection.pages] == list(statuses)
 
 
 def test_worker_backed_pdf_with_only_empty_pages_ends_without_text(tmp_path: Path) -> None:
-    extractor = _pdf_extractor_with_worker_pages(tmp_path, ("empty", "empty"))
+    extractor = _pdf_extractor_with_worker_pages(tmp_path, ((1, "empty"), (2, "empty")), 2)
     content = b"%PDF-1.7 embedded text must not be inspected"
 
     with pytest.raises(OcrExtractionFailure) as raised:
@@ -4505,6 +4532,33 @@ def test_worker_backed_pdf_with_only_empty_pages_ends_without_text(tmp_path: Pat
     assert raised.value.failure.code == "ocr_no_text"
     assert raised.value.projection is not None
     assert [page.status.value for page in raised.value.projection.pages] == ["empty", "empty"]
+
+
+def test_recording_segments_without_times_leave_no_gap_in_the_order() -> None:
+    result = WorkerRunResult(
+        segments=(
+            WorkerSegment(0, "located by page", page=1),
+            WorkerSegment(1, "first timed", start_ms=0, end_ms=900),
+            WorkerSegment(2, "second timed", start_ms=900, end_ms=1800),
+        ),
+        engine="speech-recognition",
+        model="test-model",
+        digest=f"sha256:{'1' * 64}",
+        device="cpu",
+        warnings=(),
+    )
+
+    segments = StandaloneRuntimeCaptureExtractor._time_segments(result)
+
+    assert [(segment.segment_id, segment.order) for segment in segments] == [
+        ("segment-1", 0),
+        ("segment-2", 1),
+    ]
+    assert [segment.locator for segment in segments] == [
+        TimeLocator(start_ms=0, end_ms=900),
+        TimeLocator(start_ms=900, end_ms=1800),
+    ]
+    assert [segment.text for segment in segments] == ["first timed", "second timed"]
 
 
 def test_worker_backed_pdf_page_scope_dispatches_only_page_one_and_records_scope(
