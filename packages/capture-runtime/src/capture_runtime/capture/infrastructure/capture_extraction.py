@@ -1575,6 +1575,11 @@ def _unique_warnings(warnings: list[str]) -> list[str]:
 
 
 def _projection_segments(projection: CaptureOcrProjection) -> list[RawCaptureSegment]:
+    # Only recognized pages become segments, and segment order counts segments, not
+    # pages: an empty page before a recognized one leaves no gap in the order.
+    recognized = [
+        page for page in projection.pages if page.status is OcrPageStatus.RECOGNIZED and page.text
+    ]
     return [
         RawCaptureSegment(
             segment_id=f"page-{page.page}",
@@ -1582,8 +1587,7 @@ def _projection_segments(projection: CaptureOcrProjection) -> list[RawCaptureSeg
             locator=PageLocator(page=page.page),
             text=page.text,
         )
-        for index, page in enumerate(projection.pages)
-        if page.status is OcrPageStatus.RECOGNIZED and page.text
+        for index, page in enumerate(recognized)
     ]
 
 

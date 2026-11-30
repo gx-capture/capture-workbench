@@ -4390,6 +4390,123 @@ def test_worker_backed_pdf_dispatches_every_page_to_ocr(tmp_path: Path) -> None:
     assert extraction.ocr_projection.pages[0].boxes[0].width == 40
 
 
+def _pdf_extractor_with_worker_pages(
+    tmp_path: Path, statuses: tuple[str, ...]
+) -> StandaloneRuntimeCaptureExtractor:
+    """A PDF extractor whose OCR worker reports pages 1..n with these statuses."""
+
+    pages = tuple(
+        WorkerOcrPage(
+            page=number,
+            status=status,
+            text=f"Rendered page {number}" if status == "recognized" else "",
+            boxes=((2, 3, 40, 20),) if status == "recognized" else (),
+            confidence=0.97 if status == "recognized" else None,
+            region_confidences=(0.83,) if status == "recognized" else (),
+            raster_width=120,
+            raster_height=80,
+            raster_scale=1,
+        )
+        for number, status in enumerate(statuses, start=1)
+    )
+
+    class WorkerClient:
+        async def run_ocr(self, _engine: InstalledEngine, **_kwargs: object) -> OcrWorkerRunResult:
+            return OcrWorkerRunResult(
+                segments=tuple(
+                    WorkerSegment(order, page.text, page=page.page)
+                    for order, page in enumerate(p for p in pages if p.status == "recognized")
+                ),
+                engine="text-recognition",
+                model="pp-ocrv6-medium",
+                digest=f"sha256:{'1' * 64}",
+                device="directml",
+                warnings=(),
+                pages=pages,
+            )
+
+    class EngineManager:
+        worker_client = WorkerClient()
+
+        async def ocr_compute_selection(self, *, contract_set_sha256: str) -> object:
+            del contract_set_sha256
+            return _worker_ocr_plan_selection()
+
+        async def resolve_active_engine(self, _requirement_id: str) -> InstalledEngine:
+            return InstalledEngine(
+                requirement_id="text-recognition",
+                artifact_version=RUNTIME_VERSION,
+                executable=tmp_path / "ocr.exe",
+                model_dir=tmp_path / "models",
+            )
+
+    extractor = StandaloneRuntimeCaptureExtractor(
+        SystemClock(),
+        _config(tmp_path),
+        engine_manager=EngineManager(),  # type: ignore[arg-type]
+    )
+    page_png = BytesIO()
+    Image.new("RGB", (120, 80), "white").save(page_png, format="PNG")
+    extractor._pdf_page_count = lambda _content: len(statuses)  # type: ignore[method-assign]
+    extractor._render_pdf_page = lambda _content, _index: page_png.getvalue()  # type: ignore[method-assign]
+    return extractor
+
+
+@pytest.mark.parametrize(
+    "statuses",
+    [
+        ("empty", "recognized"),
+        ("recognized", "empty", "recognized"),
+        ("recognized", "empty", "empty", "recognized"),
+        ("recognized", "empty"),
+        ("empty", "recognized", "empty", "recognized"),
+    ],
+    ids=["empty-first", "empty-middle", "two-empty-in-a-row", "empty-last", "alternating"],
+)
+def test_worker_backed_pdf_with_empty_pages_keeps_the_recognized_pages_in_order(
+    tmp_path: Path, statuses: tuple[str, ...]
+) -> None:
+    # An empty page has no raw segment, so the segments that follow it must still be
+    # numbered 0, 1, 2, ... in list order, as RawCapture requires (#518).
+    extractor = _pdf_extractor_with_worker_pages(tmp_path, statuses)
+    content = b"%PDF-1.7 embedded text must not be inspected"
+
+    extraction = asyncio.run(
+        extractor.extract(
+            content, _source(content, "source.pdf", "application/pdf"), asyncio.Event()
+        )
+    )
+
+    recognized = [
+        number for number, status in enumerate(statuses, start=1) if status == "recognized"
+    ]
+    assert [segment.order for segment in extraction.raw.segments] == list(range(len(recognized)))
+    assert [segment.segment_id for segment in extraction.raw.segments] == [
+        f"page-{number}" for number in recognized
+    ]
+    assert [segment.text for segment in extraction.raw.segments] == [
+        f"Rendered page {number}" for number in recognized
+    ]
+    assert extraction.ocr_projection is not None
+    assert [page.status.value for page in extraction.ocr_projection.pages] == list(statuses)
+
+
+def test_worker_backed_pdf_with_only_empty_pages_ends_without_text(tmp_path: Path) -> None:
+    extractor = _pdf_extractor_with_worker_pages(tmp_path, ("empty", "empty"))
+    content = b"%PDF-1.7 embedded text must not be inspected"
+
+    with pytest.raises(OcrExtractionFailure) as raised:
+        asyncio.run(
+            extractor.extract(
+                content, _source(content, "source.pdf", "application/pdf"), asyncio.Event()
+            )
+        )
+
+    assert raised.value.failure.code == "ocr_no_text"
+    assert raised.value.projection is not None
+    assert [page.status.value for page in raised.value.projection.pages] == ["empty", "empty"]
+
+
 def test_worker_backed_pdf_page_scope_dispatches_only_page_one_and_records_scope(
     tmp_path: Path,
 ) -> None:
