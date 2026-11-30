@@ -11,6 +11,14 @@ import net from 'node:net';
 import { basename, join } from 'node:path';
 
 import {
+  closeOwnedServer,
+  listenOnLoopback,
+  serverCloseTimeoutMs,
+  serverListenTimeoutMs,
+  type OwnedLoopbackServer,
+} from './bounded-wait.ts';
+
+import {
   openFilesystemAuthority,
   type FilesystemAuthority,
 } from './filesystem-authority.ts';
@@ -26,6 +34,11 @@ export interface StartLocalCandidateWorkerMirrorOptions {
   readonly candidateRoot: string;
   readonly candidateId: string;
   readonly requirementId: 'text-recognition';
+  /** Tests bound a listen that never completes. Binding a loopback port normally takes a millisecond. */
+  readonly listenTimeoutMs?: number;
+  readonly closeTimeoutMs?: number;
+  /** Tests supply a server that never listens or never closes. */
+  readonly openServer?: () => OwnedLoopbackServer;
 }
 
 export interface LocalCandidateWorkerMirrorIdentity {
@@ -99,7 +112,7 @@ export async function startLocalCandidateWorkerMirror(
   const candidate = await verifyCandidateWorker(options);
   let requestCount = 0;
   const sockets = new Set<net.Socket>();
-  const server = createServer((request, response) => {
+  const server: OwnedLoopbackServer = options.openServer?.() ?? createServer((request, response) => {
     if (request.method !== 'GET' || request.url === undefined) {
       response.writeHead(405).end();
       return;
@@ -137,16 +150,22 @@ export async function startLocalCandidateWorkerMirror(
     socket.once('close', () => sockets.delete(socket));
   });
 
-  await new Promise<void>((resolvePromise, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolvePromise());
-  });
+  await listenOnLoopback(
+    server,
+    'Local candidate worker mirror',
+    options.listenTimeoutMs ?? serverListenTimeoutMs,
+  );
   const address = server.address();
   const port = typeof address === 'object' && address !== null
     ? address.port
     : undefined;
   if (!port) {
-    server.close();
+    await closeOwnedServer(
+      server,
+      sockets,
+      'Local candidate worker mirror',
+      options.closeTimeoutMs ?? serverCloseTimeoutMs,
+    );
     throw new Error('Local candidate worker mirror did not expose a loopback port.');
   }
 
@@ -173,13 +192,12 @@ export async function startLocalCandidateWorkerMirror(
       workerExecutableSha256: candidate.workerExecutableSha256,
     },
     close: () => {
-      if (closePromise) return closePromise;
-      closePromise = new Promise<void>((resolvePromise) => {
-        for (const socket of sockets) socket.destroy();
-        server.closeIdleConnections();
-        server.closeAllConnections();
-        server.close(() => resolvePromise());
-      });
+      closePromise ??= closeOwnedServer(
+        server,
+        sockets,
+        'Local candidate worker mirror',
+        options.closeTimeoutMs ?? serverCloseTimeoutMs,
+      );
       return closePromise;
     },
   };

@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 // eslint-disable-next-line @nx/enforce-module-boundaries -- acceptance scope is a workspace-level evidence contract.
 import type { AcceptanceProcessIdentity } from '../../../tools/three-project-acceptance.ts';
 // eslint-disable-next-line @nx/enforce-module-boundaries -- acceptance scope is a workspace-level evidence contract.
@@ -6,6 +5,13 @@ import {
   resolveWindowsBuiltInPowerShell,
   type WindowsBuiltInProcessFileAdapter,
 } from '../../../tools/windows-built-in-process-resolver.ts';
+import {
+  processQueryTimeoutMs,
+  runBoundedProcess,
+  StageDeadlineError,
+  type BoundedCommandResult,
+  type CommandSpawn,
+} from './bounded-wait.ts';
 
 /**
  * Windows acceptance-harness observation. The production adapter is the
@@ -39,28 +45,15 @@ export interface AcceptanceScopeProbe {
 export type WindowsAcceptanceScopeProbeFileAdapter =
   WindowsBuiltInProcessFileAdapter;
 
-export interface WindowsAcceptanceScopeProbeSpawnResult {
-  readonly status: number | null;
-  readonly stdout?: string | Buffer;
-  readonly error?: unknown;
-}
-
-export interface WindowsAcceptanceScopeProbeSpawnOptions {
-  readonly encoding: 'utf8';
-  readonly shell: false;
-  readonly windowsHide: true;
-}
-
 export interface WindowsAcceptanceScopeProbeAdapter {
   readonly platform?: NodeJS.Platform;
   readonly expectedRootPid?: number;
   readonly environment?: Readonly<Record<string, string | undefined>>;
   readonly files?: Partial<WindowsAcceptanceScopeProbeFileAdapter>;
-  readonly spawnSync?: (
-    command: string,
-    args: readonly string[],
-    options: WindowsAcceptanceScopeProbeSpawnOptions,
-  ) => WindowsAcceptanceScopeProbeSpawnResult;
+  /** Starts the PowerShell probe; tests supply a scripted child. */
+  readonly spawnProcess?: CommandSpawn;
+  /** How long the probe may run before it is killed (default `processQueryTimeoutMs`). */
+  readonly processTimeoutMs?: number;
 }
 
 export interface WindowsAcceptanceScopeProbeOptions {
@@ -92,18 +85,18 @@ const WINDOWS_DATE_CREATION_PATTERN = /^\/Date\(([0-9]+)\)\/$/u;
 const defaultAdapter: Required<
   Pick<
     WindowsAcceptanceScopeProbeAdapter,
-    'platform' | 'expectedRootPid' | 'environment' | 'spawnSync'
+    'platform' | 'expectedRootPid' | 'environment'
   >
 > = {
   platform: process.platform,
   expectedRootPid: process.pid,
   environment: process.env,
-  spawnSync: (command, args, options) =>
-    spawnSync(command, args, options) as WindowsAcceptanceScopeProbeSpawnResult,
 };
 
 type ResolvedWindowsAcceptanceScopeProbeAdapter = typeof defaultAdapter & {
   readonly files: Partial<WindowsAcceptanceScopeProbeFileAdapter>;
+  readonly spawnProcess?: CommandSpawn;
+  readonly processTimeoutMs: number;
 };
 
 function mergeAdapter(
@@ -114,7 +107,8 @@ function mergeAdapter(
     platform: adapter?.platform ?? defaultAdapter.platform,
     expectedRootPid: adapter?.expectedRootPid ?? defaultAdapter.expectedRootPid,
     environment: adapter?.environment ?? defaultAdapter.environment,
-    spawnSync: adapter?.spawnSync ?? defaultAdapter.spawnSync,
+    spawnProcess: adapter?.spawnProcess,
+    processTimeoutMs: adapter?.processTimeoutMs ?? processQueryTimeoutMs,
     files: adapter?.files ?? {},
   };
 }
@@ -300,12 +294,6 @@ function parseWindowsSnapshot(
   return { processes, listeners };
 }
 
-function probeStdout(value: string | Buffer | undefined): string {
-  if (typeof value === 'string') return value;
-  if (Buffer.isBuffer(value)) return value.toString('utf8');
-  return '';
-}
-
 export function assertWindowsAcceptanceScopeSnapshot(
   value: unknown,
   expectedRootPid: number,
@@ -366,26 +354,27 @@ export function createWindowsAcceptanceScopeProbe(
       if (!executable) {
         throw new Error('capture_acceptance_scope_probe_unavailable');
       }
-      let result: WindowsAcceptanceScopeProbeSpawnResult;
+      let result: BoundedCommandResult;
       try {
-        result = adapter.spawnSync(
+        // Asynchronous, so a stalled PowerShell cannot block Node's timers;
+        // a probe past its deadline is killed and named instead of hanging.
+        result = await runBoundedProcess(
           executable,
           [...WINDOWS_SCOPE_PROBE_ARGS, WINDOWS_SCOPE_PROBE_SCRIPT],
-          {
-            encoding: 'utf8',
-            shell: false,
-            windowsHide: true,
-          },
+          adapter.processTimeoutMs,
+          'Windows acceptance scope probe',
+          adapter.spawnProcess,
         );
-      } catch {
+      } catch (error) {
+        if (error instanceof StageDeadlineError) throw error;
         throw new Error('capture_acceptance_scope_probe_unavailable');
       }
-      if (!result || result.error || result.status !== 0) {
+      if (result.status !== 0) {
         throw new Error('capture_acceptance_scope_probe_unavailable');
       }
       try {
         return parseWindowsSnapshot(
-          JSON.parse(probeStdout(result.stdout)) as unknown,
+          JSON.parse(result.stdout) as unknown,
           adapter.expectedRootPid,
         );
       } catch {

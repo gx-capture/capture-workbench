@@ -15,6 +15,14 @@ import { createServer } from 'node:http';
 import net from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 
+import {
+  closeOwnedServer,
+  listenOnLoopback,
+  serverCloseTimeoutMs,
+  serverListenTimeoutMs,
+  type OwnedLoopbackServer,
+} from './bounded-wait.ts';
+
 export interface ReleaseWorkerFile {
   readonly fileName: string;
   readonly bytes: number;
@@ -26,6 +34,11 @@ export interface ReleaseWorkerMirrorOptions {
   readonly requirementIds: readonly string[];
   /** When set, the directory's catalog must have exactly this SHA-256 (a candidate's verified catalog). */
   readonly catalogSha256?: string;
+  /** Tests bound a listen that never completes. Binding a loopback port normally takes a millisecond. */
+  readonly listenTimeoutMs?: number;
+  readonly closeTimeoutMs?: number;
+  /** Tests supply a server that never listens or never closes. */
+  readonly openServer?: () => OwnedLoopbackServer;
 }
 
 export interface ReleaseWorkerMirror {
@@ -113,7 +126,7 @@ export async function startReleaseWorkerMirror(
 
   let requestCount = 0;
   const sockets = new Set<net.Socket>();
-  const server = createServer((request, response) => {
+  const server: OwnedLoopbackServer = options.openServer?.() ?? createServer((request, response) => {
     if (request.method !== 'GET' || request.url === undefined) {
       response.writeHead(405).end();
       return;
@@ -146,14 +159,15 @@ export async function startReleaseWorkerMirror(
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
   });
-  await new Promise<void>((resolveListen, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolveListen());
-  });
+  await listenOnLoopback(
+    server,
+    'Release worker mirror',
+    options.listenTimeoutMs ?? serverListenTimeoutMs,
+  );
   const address = server.address();
   const port = typeof address === 'object' && address !== null ? address.port : undefined;
   if (!port) {
-    server.close();
+    await closeOwnedServer(server, sockets, 'Release worker mirror', options.closeTimeoutMs ?? serverCloseTimeoutMs);
     throw new Error('Release worker mirror did not expose a loopback port.');
   }
 
@@ -166,12 +180,12 @@ export async function startReleaseWorkerMirror(
     catalogSha256,
     files,
     close: () => {
-      closing ??= new Promise<void>((resolveClose) => {
-        for (const socket of sockets) socket.destroy();
-        server.closeIdleConnections();
-        server.closeAllConnections();
-        server.close(() => resolveClose());
-      });
+      closing ??= closeOwnedServer(
+        server,
+        sockets,
+        'Release worker mirror',
+        options.closeTimeoutMs ?? serverCloseTimeoutMs,
+      );
       return closing;
     },
   };

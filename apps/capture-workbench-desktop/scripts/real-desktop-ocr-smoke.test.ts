@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { createServer, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +20,7 @@ import {
   assertExpectedOcrDevice,
   assertOcrExecutionProofMatchesInstalledJourney,
   assertRealDesktopSmokeEvidence,
+  assertViewportDoesNotOverflow,
   DesktopOcrTerminalFailure,
   DesktopOcrLifecycleFailure,
   emitAcceptanceSemanticEvidence,
@@ -25,6 +28,7 @@ import {
   isRealOcrWorkerFailure,
   isOwnedSmokeDocumentName,
   parseOcrProvenance,
+  queryPackagedUiState,
   readAndAssertVisibleOcrPages,
   readDurableOcrProvenance,
   readOcrComputeModeFromSettings,
@@ -37,8 +41,11 @@ import {
   runOcrFirstRunSetup,
   runtimeSetupDiagnostics,
   safeTerminalDesktopOcrFailure,
+  startPackagedScreencast,
+  stopPackagedScreencast,
   verifyInstalledOcrExecutionProof,
   waitForDesktopOcrCompletion,
+  waitUntilWithSetupDiagnostics,
 } from './real-desktop-ocr-smoke.ts';
 import {
   checkpointScreenshot,
@@ -54,6 +61,7 @@ import {
   scrubLocalModelEnvironment,
   visibleRuntimeError,
 } from './packaged-workbench-session.ts';
+import { StageDeadlineError } from './bounded-wait.ts';
 
 import type { OcrSemanticEvidenceV1 } from './ocr-semantic-evidence.ts';
 // eslint-disable-next-line @nx/enforce-module-boundaries -- test crosses the workspace journal seam.
@@ -2542,4 +2550,169 @@ test('the viewport is pinned to the size the native window really has', async ()
     },
   } as unknown as Page;
   await assert.rejects(pinViewportToWindow(unusable), /invalid viewport size/u);
+});
+
+test('an OCR library detail that never returns fails with the time left in the completion deadline and leaves no timer', async () => {
+  const row = {
+    getAttribute: async (name: string) => name === 'data-user-status' ? 'done' : 'document-1',
+  } as unknown as ReturnType<Page['locator']>;
+  // The real library_get path: a Tauri command whose page.evaluate never returns.
+  const page = { evaluate: () => new Promise(() => undefined) } as unknown as Page;
+  const pendingTimers = (): number => process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length;
+  const before = pendingTimers();
+  const started = Date.now();
+  await assert.rejects(
+    () => waitForDesktopOcrCompletion(page, row, 80, {
+      documentId: 'document-1',
+      durableCompletion: 'ocr-checkpoint',
+      observeLiveness: async () => ({
+        appAlive: true,
+        runtimeAlive: true,
+        cdpOpen: true,
+        teardownRequested: false,
+        appExitCode: null,
+        appSignal: null,
+      }),
+      reattach: async () => ({ browser: {} as Browser, page }),
+      exactOcrQueueRow: () => row,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^Durable library detail during the OCR completion wait did not return within \d+ms\.$/u);
+      const waited = Number(/within (\d+)ms/u.exec(error.message)?.[1]);
+      assert.ok(waited >= 1 && waited <= 80);
+      return true;
+    },
+  );
+  assert.ok(Date.now() - started < 2_000, 'the library query outlived the completion deadline');
+  // The Tauri command's own 120 s bound ended with the wait.
+  assert.equal(pendingTimers(), before, 'the Tauri command left its timer running');
+});
+
+test('a stalled process query during OCR polling is not reported as the host exiting', async () => {
+  const row = {
+    getAttribute: async () => {
+      throw new Error('Target page, context or browser has been closed');
+    },
+  } as unknown as ReturnType<Page['locator']>;
+  const deadline = new StageDeadlineError('Process liveness query for pid 4 did not finish within 40ms.');
+  await assert.rejects(
+    () => waitForDesktopOcrCompletion({} as Page, row, 1_000, {
+      documentId: 'document-1',
+      durableCompletion: 'ocr-checkpoint',
+      observeLiveness: () => Promise.reject(deadline),
+      reattach: () => Promise.reject(new Error('must not reattach')),
+      exactOcrQueueRow: () => row,
+    }),
+    (error: unknown) => error === deadline,
+  );
+});
+
+test('runtime setup diagnostics are read only after a wait fails, and a stalled read is named', async () => {
+  let reads = 0;
+  const never = (): Promise<never> => new Promise<never>(() => undefined);
+  const hanging = {
+    url: () => 'http://tauri.localhost/ocr',
+    getByTestId: () => {
+      reads += 1;
+      return { getAttribute: never, isVisible: never, evaluateAll: never, textContent: never };
+    },
+  } as unknown as Page;
+  assert.equal(
+    await runtimeSetupDiagnostics(hanging, 40),
+    'diagnostics unavailable: Runtime setup diagnostics did not finish within 40ms.',
+  );
+
+  reads = 0;
+  assert.equal(
+    await waitUntilWithSetupDiagnostics(hanging, async () => true, 200, 'Capture Workbench runtime did not reach ready state.', 40),
+    true,
+  );
+  assert.equal(reads, 0, 'diagnostics were read before the wait failed');
+
+  const started = Date.now();
+  await assert.rejects(
+    waitUntilWithSetupDiagnostics(hanging, async () => undefined, 30, 'Capture Workbench runtime did not reach ready state.', 40),
+    {
+      name: 'StageDeadlineError',
+      message: 'Capture Workbench runtime did not reach ready state. diagnostics unavailable: Runtime setup diagnostics did not finish within 40ms.',
+    },
+  );
+  assert.ok(Date.now() - started < 2_000, 'the diagnostics outlived their deadline');
+  assert.ok(reads > 0);
+
+  // A failure the check itself reports is passed on without diagnostics.
+  await assert.rejects(
+    waitUntilWithSetupDiagnostics(hanging, async () => {
+      throw new Error('Capture Workbench runtime entered an error state: offline');
+    }, 1_000, 'Capture Workbench runtime did not reach ready state.', 40),
+    { message: 'Capture Workbench runtime entered an error state: offline' },
+  );
+});
+
+test('a packaged viewport measurement that never returns fails within its deadline', async () => {
+  const started = Date.now();
+  await assert.rejects(
+    assertViewportDoesNotOverflow({
+      evaluate: () => new Promise(() => undefined),
+    } as unknown as Page, true, 40),
+    { message: 'Packaged viewport overflow measurement did not finish within 40ms.' },
+  );
+  assert.ok(Date.now() - started < 2_000, 'the measurement outlived its deadline');
+});
+
+test('a screencast start that never returns fails, and a stuck stop is reported without blocking the teardown', async () => {
+  const started = Date.now();
+  await assert.rejects(
+    startPackagedScreencast({
+      screencast: { start: () => new Promise(() => undefined), stop: async () => undefined },
+    } as unknown as Page, { path: 'journey.webm', size: { width: 8, height: 8 } }, 40),
+    { message: 'Screencast start did not finish within 40ms.' },
+  );
+  assert.equal(
+    await stopPackagedScreencast({
+      screencast: { start: async () => undefined, stop: () => new Promise(() => undefined) },
+    } as unknown as Page, 40),
+    'video stop failed: Screencast stop did not finish within 40ms.',
+  );
+  assert.equal(
+    await stopPackagedScreencast({ screencast: { stop: async () => undefined } } as unknown as Page, 40),
+    undefined,
+  );
+  assert.ok(Date.now() - started < 2_000, 'the screencast outlived its deadline');
+});
+
+test('the CDP target list bounds the response headers and the body with one deadline and cancels the request', async () => {
+  const requests = new Set<IncomingMessage>();
+  const closedRequests: string[] = [];
+  const server = createServer((request, response) => {
+    requests.add(request);
+    response.once('close', () => closedRequests.push(request.url ?? ''));
+    // The first request gets no answer; the second gets headers and a body
+    // that never ends, like a WebView2 that stalls mid-response.
+    if (requests.size === 2) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.write('[');
+    }
+  });
+  await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  const { port } = server.address() as AddressInfo;
+  try {
+    for (const stall of ['headers', 'body']) {
+      const started = Date.now();
+      await assert.rejects(
+        queryPackagedUiState(port, 60),
+        { message: 'Packaged WebView2 CDP target listing did not finish within 60ms.' },
+      );
+      assert.ok(Date.now() - started < 2_000, `the ${stall} read outlived its deadline`);
+    }
+    // The shared abort signal closes each stalled request instead of leaving it open.
+    const deadline = Date.now() + 2_000;
+    while (closedRequests.length < 2 && Date.now() < deadline) await new Promise((resolveTick) => setTimeout(resolveTick, 10));
+    assert.deepEqual(closedRequests, ['/json/list', '/json/list']);
+  } finally {
+    for (const request of requests) request.socket.destroy();
+    server.closeAllConnections();
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+  }
 });

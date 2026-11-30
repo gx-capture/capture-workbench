@@ -706,3 +706,81 @@ test('streaming candidate archive verification has bounded external memory', asy
     await rm(fixture.root, { recursive: true, force: true });
   }
 });
+
+test('a local candidate mirror that never listens is closed, and a close that fails is reported', async () => {
+  const fixture = await createFixture();
+  try {
+    const calls = { close: 0, unref: 0 };
+    const hangOnListen = {
+      once() {
+        return undefined;
+      },
+      on() {
+        return undefined;
+      },
+      listen() {
+        return undefined;
+      },
+      address() {
+        return { port: 9, address: '127.0.0.1', family: 'IPv4' as const };
+      },
+      close() {
+        calls.close += 1;
+      },
+      unref() {
+        calls.unref += 1;
+      },
+      closeIdleConnections() {
+        return undefined;
+      },
+      closeAllConnections() {
+        return undefined;
+      },
+    };
+    const started = Date.now();
+    await assert.rejects(
+      () => startLocalCandidateWorkerMirror({
+        candidateRoot: fixture.candidateRoot,
+        candidateId: fixture.candidateId,
+        requirementId: 'text-recognition',
+        listenTimeoutMs: 40,
+        openServer: () => hangOnListen,
+      }),
+      /Local candidate worker mirror did not start listening within 40ms\./u,
+    );
+    assert.ok(calls.close >= 1);
+    assert.ok(calls.unref >= 1);
+
+    let closeCalls = 0;
+    let unrefs = 0;
+    const hangOnClose = {
+      ...hangOnListen,
+      listen(_port: number, _host: string, listening: () => void) {
+        listening();
+      },
+      close() {
+        closeCalls += 1;
+        if (closeCalls > 1) throw new Error('close refused');
+      },
+      unref() {
+        unrefs += 1;
+      },
+    };
+    const mirror = await startLocalCandidateWorkerMirror({
+      candidateRoot: fixture.candidateRoot,
+      candidateId: fixture.candidateId,
+      requirementId: 'text-recognition',
+      closeTimeoutMs: 40,
+      openServer: () => hangOnClose,
+    });
+    await assert.rejects(
+      () => mirror.close(),
+      /Local candidate worker mirror did not close within 40ms\. Stopping the server failed: close refused\./u,
+    );
+    assert.ok(closeCalls >= 2);
+    assert.ok(unrefs >= 1);
+    assert.ok(Date.now() - started < 2_000);
+  } finally {
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});

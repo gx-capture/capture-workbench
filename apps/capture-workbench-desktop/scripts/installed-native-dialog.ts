@@ -4,6 +4,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Locator } from '@playwright/test';
 
+import { withTimeout } from './bounded-wait.ts';
 import { appRoot } from './stage-runtime.ts';
 
 const workspaceRoot = resolve(appRoot, '..', '..');
@@ -1490,20 +1491,6 @@ class NativePickerAutomationError extends Error {
     super(`Native source picker automation failed.${inputRefused ? ' Picker input refused because the foreground is not owned by the picker.' : ''}${diagnostics === 'none' ? '' : ` diagnostics=${diagnostics}`}`);
     this.name = 'NativePickerAutomationError';
     this.diagnostics = diagnostics;
-  }
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

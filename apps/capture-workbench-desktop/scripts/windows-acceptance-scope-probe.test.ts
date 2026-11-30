@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
+import type { CommandChild, CommandSpawnOptions } from './bounded-wait.ts';
 import {
   createWindowsAcceptanceScopeProbe,
   type WindowsAcceptanceScopeProbeAdapter,
-  type WindowsAcceptanceScopeProbeSpawnOptions,
-  type WindowsAcceptanceScopeProbeSpawnResult,
 } from './windows-acceptance-scope-probe.ts';
 
 const ROOT = 'C:\\Windows';
@@ -48,11 +49,41 @@ interface FixtureOptions {
     }
   >;
   readonly realpathOverrides?: ReadonlyMap<string, string>;
-  readonly spawnSync?: (
+  readonly runProbe?: (
     command: string,
     args: readonly string[],
-    options: WindowsAcceptanceScopeProbeSpawnOptions,
-  ) => WindowsAcceptanceScopeProbeSpawnResult;
+    options: CommandSpawnOptions,
+  ) => ProbeOutcome;
+}
+
+/** How the scripted PowerShell probe ends: its exit status and output, or a spawn error. */
+interface ProbeOutcome {
+  readonly status: number | null;
+  readonly stdout?: string;
+  readonly error?: Error;
+}
+
+/** A child that ends as `outcome` says on the next turn of the event loop. */
+function scriptedChild(outcome: ProbeOutcome): CommandChild {
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const child = Object.assign(new EventEmitter(), {
+    stdout,
+    stderr,
+    kill: () => true,
+    unref: () => undefined,
+  });
+  setImmediate(() => {
+    if (outcome.error) {
+      child.emit('error', outcome.error);
+      return;
+    }
+    stdout.end(outcome.stdout ?? '');
+    stderr.end();
+    stdout.once('end', () => child.emit('close', outcome.status));
+    stdout.resume();
+  });
+  return child;
 }
 
 function fixture(
@@ -93,15 +124,10 @@ function fixture(
       realpath: async (path: string) =>
         options.realpathOverrides?.get(path) ?? path,
     },
-    spawnSync: (command, args, spawnOptions) => {
-      if (options.spawnSync) {
-        return options.spawnSync(command, args, spawnOptions);
-      }
-      return {
-        status: 0,
-        stdout: JSON.stringify(validPayload()),
-      };
-    },
+    spawnProcess: (command, args, spawnOptions) => scriptedChild(
+      options.runProbe?.(command, args, spawnOptions)
+        ?? { status: 0, stdout: JSON.stringify(validPayload()) },
+    ),
   };
 }
 
@@ -126,7 +152,7 @@ test('uses only the verified built-in shell when PATH and ProgramFiles are attac
         CAPTURE_POWERSHELL: ATTACKER_SHELL,
         SystemRoot: ROOT,
       },
-      spawnSync: (command, args, options) => {
+      runProbe: (command, args, options) => {
         calls.push(command);
         assert.equal(options.shell, false);
         assert.deepEqual(args.slice(0, 3), [
@@ -160,7 +186,7 @@ test('accepts either trusted OS root spelling and requires equal canonical roots
 test('canonicalizes PowerShell date wrappers for root, baseline, and listener-owner identities', async () => {
   const probe = createWindowsAcceptanceScopeProbe({
     adapter: fixture({
-      spawnSync: () => ({
+      runProbe: () => ({
         status: 0,
         stdout: JSON.stringify(
           validPayload({
@@ -223,7 +249,7 @@ test('preserves the existing canonical ISO and DMTF identity forms', async () =>
   const dmtfCreation = '20260830000000.000000+000';
   const probe = createWindowsAcceptanceScopeProbe({
     adapter: fixture({
-      spawnSync: () => ({
+      runProbe: () => ({
         status: 0,
         stdout: JSON.stringify(
           validPayload({
@@ -272,7 +298,7 @@ test('fails closed when the built-in trusted root is missing, unsafe, or disagre
     const probe = createWindowsAcceptanceScopeProbe({
       adapter: fixture({
         ...options,
-        spawnSync: (command) => {
+        runProbe: (command) => {
           calls.push(command);
           return { status: 0, stdout: JSON.stringify(validPayload()) };
         },
@@ -315,7 +341,7 @@ test('rejects missing, non-regular, linked, or escaped built-in candidates befor
     const probe = createWindowsAcceptanceScopeProbe({
       adapter: fixture({
         ...options,
-        spawnSync: () => {
+        runProbe: () => {
           spawnCount += 1;
           return { status: 0, stdout: JSON.stringify(validPayload()) };
         },
@@ -347,7 +373,7 @@ test('requires explicit arrays, a valid root identity, and zero-loss listener in
   for (const payload of malformedPayloads) {
     const probe = createWindowsAcceptanceScopeProbe({
       adapter: fixture({
-        spawnSync: () => ({ status: 0, stdout: JSON.stringify(payload) }),
+        runProbe: () => ({ status: 0, stdout: JSON.stringify(payload) }),
       }),
     });
     await assertUnavailable(probe);
@@ -355,7 +381,7 @@ test('requires explicit arrays, a valid root identity, and zero-loss listener in
 
   const validWithProtectedRow = createWindowsAcceptanceScopeProbe({
     adapter: fixture({
-      spawnSync: () => ({
+      runProbe: () => ({
         status: 0,
         stdout: JSON.stringify(
           validPayload({
@@ -414,7 +440,7 @@ test('fails closed for malformed Windows date wrappers, including non-root rows'
     for (const payload of payloads) {
       const probe = createWindowsAcceptanceScopeProbe({
         adapter: fixture({
-          spawnSync: () => ({ status: 0, stdout: JSON.stringify(payload) }),
+          runProbe: () => ({ status: 0, stdout: JSON.stringify(payload) }),
         }),
       });
       await assertUnavailable(probe);
@@ -427,7 +453,7 @@ test('uses the injected root PID only as a test seam and keeps probe failures st
   const probe = createWindowsAcceptanceScopeProbe({
     adapter: fixture({
       expectedRootPid: rootPid,
-      spawnSync: () => ({
+      runProbe: () => ({
         status: 0,
         stdout: JSON.stringify({
           processes: [{ ...validRootRow, ProcessId: rootPid }],
@@ -438,15 +464,54 @@ test('uses the injected root PID only as a test seam and keeps probe failures st
   });
   assert.equal((await probe.snapshot()).processes[0]?.pid, rootPid);
 
-  const failures: readonly WindowsAcceptanceScopeProbeSpawnResult[] = [
+  const failures: readonly ProbeOutcome[] = [
     { status: 0, stdout: '{not-json' },
     { status: 7, stdout: '{}' },
     { status: null, error: new Error('spawn failed') },
   ];
   for (const failure of failures) {
     const failureProbe = createWindowsAcceptanceScopeProbe({
-      adapter: fixture({ spawnSync: () => failure }),
+      adapter: fixture({ runProbe: () => failure }),
     });
     await assertUnavailable(failureProbe);
+  }
+});
+
+test('a scope probe process that never exits is killed within its deadline, and a failed kill is named', async () => {
+  for (const scenario of [
+    { kill: (): boolean => true, failure: '' },
+    { kill: (): boolean => false, failure: ' Stopping the child process failed: the process did not accept the signal.' },
+    {
+      kill: (): boolean => {
+        throw new Error('access denied');
+      },
+      failure: ' Stopping the child process failed: access denied.',
+    },
+  ]) {
+    let killed = false;
+    let unrefd = false;
+    const neverExits = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: () => {
+        killed = true;
+        return scenario.kill();
+      },
+      unref: () => {
+        unrefd = true;
+      },
+    });
+    const started = Date.now();
+    await assert.rejects(
+      createWindowsAcceptanceScopeProbe({
+        adapter: { ...fixture(), processTimeoutMs: 40, spawnProcess: () => neverExits },
+      }).snapshot(),
+      (error: unknown) => error instanceof Error
+        && error.message === `Windows acceptance scope probe did not finish within 40ms.${scenario.failure}`,
+    );
+    assert.ok(Date.now() - started < 2_000, 'the probe outlived its deadline');
+    assert.equal(killed, true);
+    assert.equal(unrefd, true);
+    assert.equal(neverExits.stdout.destroyed, true);
   }
 });

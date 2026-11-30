@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { after } from 'node:test';
 
-import { captureMissingCheckpointBaseline } from './packaged-checkpoint-comparison.ts';
+import type { Page, TestInfo } from '@playwright/test';
+
+import { captureMissingCheckpointBaseline, compareJourneyCheckpoints } from './packaged-checkpoint-comparison.ts';
 import {
   checkpointsToReview,
   journeysEnvironment,
@@ -113,4 +115,24 @@ test('the approval list includes Playwright diffs and actual images captured for
   assert.equal(await readFile(outputPath('asr-result-actual.png'), 'utf8'), 'masked png');
   await assert.rejects(readFile(missingBaseline), { code: 'ENOENT' });
   assert.deepEqual(await checkpointsToReview(join(results, 'absent')), []);
+});
+
+test('a checkpoint comparison that never returns fails within its deadline', async () => {
+  const comparison = compareJourneyCheckpoints(
+    [{ name: '01-runtime-ready', compared: true }],
+    {
+      snapshotPath: () => 'missing-baseline.png',
+      outputPath: (file: string) => file,
+      errors: [],
+    } as unknown as TestInfo,
+    40,
+  );
+  const started = Date.now();
+  await assert.rejects(
+    () => comparison.capture({
+      addStyleTag: () => new Promise(() => undefined),
+    } as unknown as Page, '01-runtime-ready'),
+    /Checkpoint comparison 01-runtime-ready did not finish within 40ms\./u,
+  );
+  assert.ok(Date.now() - started < 2_000);
 });

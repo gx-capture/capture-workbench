@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
+import { checkpointComparisonTimeoutMs, withTimeout } from './bounded-wait.ts';
 import type { PackagedCheckpointComparison } from './packaged-journey-run.ts';
 import { checkpointScreenshotMasks } from './packaged-workbench-session.ts';
 
@@ -38,6 +39,7 @@ export interface JourneyCheckpointComparison {
 export function compareJourneyCheckpoints(
   checkpoints: readonly JourneyCheckpoint[],
   testInfo: TestInfo,
+  timeoutMs = checkpointComparisonTimeoutMs,
 ): JourneyCheckpointComparison {
   const known = new Map(checkpoints.map((checkpoint) => [checkpoint.name, checkpoint.compared]));
   const outcomes: PackagedCheckpointComparison[] = [];
@@ -45,39 +47,41 @@ export function compareJourneyCheckpoints(
     const compared = known.get(name);
     if (compared === undefined) throw new Error(`Unknown journey checkpoint: ${name}`);
     if (!compared) return;
-    await page.addStyleTag({
-      content: `
-        *, *::before, *::after {
-          animation: none !important;
-          transition: none !important;
-          caret-color: transparent !important;
-        }
-      `,
-    });
-    const screenshotOptions = {
-      animations: 'disabled',
-      caret: 'hide',
-      fullPage: false,
-      mask: checkpointScreenshotMasks(page),
-      scale: 'css',
-    } as const;
-    const filename = `${name}.png`;
-    const baseline = testInfo.snapshotPath(filename, { kind: 'screenshot' });
-    const missing = await captureMissingCheckpointBaseline(
-      baseline,
-      name,
-      (file) => testInfo.outputPath(file),
-      (path) => page.screenshot({ ...screenshotOptions, path }),
-    );
-    if (missing) {
-      outcomes.push(missing);
-      return;
-    }
+    await withTimeout((async () => {
+      await page.addStyleTag({
+        content: `
+          *, *::before, *::after {
+            animation: none !important;
+            transition: none !important;
+            caret-color: transparent !important;
+          }
+        `,
+      });
+      const screenshotOptions = {
+        animations: 'disabled',
+        caret: 'hide',
+        fullPage: false,
+        mask: checkpointScreenshotMasks(page),
+        scale: 'css',
+      } as const;
+      const filename = `${name}.png`;
+      const baseline = testInfo.snapshotPath(filename, { kind: 'screenshot' });
+      const missing = await captureMissingCheckpointBaseline(
+        baseline,
+        name,
+        (file) => testInfo.outputPath(file),
+        (path) => page.screenshot({ ...screenshotOptions, path }),
+      );
+      if (missing) {
+        outcomes.push(missing);
+        return;
+      }
 
-    const errorsBefore = testInfo.errors.length;
-    await expect.soft(page).toHaveScreenshot(filename, screenshotOptions);
-    const differed = testInfo.errors.length > errorsBefore;
-    outcomes.push({ name, outcome: differed ? 'differed' : 'matched' });
+      const errorsBefore = testInfo.errors.length;
+      await expect.soft(page).toHaveScreenshot(filename, screenshotOptions);
+      const differed = testInfo.errors.length > errorsBefore;
+      outcomes.push({ name, outcome: differed ? 'differed' : 'matched' });
+    })(), timeoutMs, `Checkpoint comparison ${name} did not finish within ${timeoutMs}ms.`);
   };
   return { capture, outcomes };
 }
