@@ -504,7 +504,7 @@ source of truth for inputs.
 | Runtime candidate | `runtime-candidate.yml`                           | runtime exe, engine zips, catalog                                   |
 | Route A publish   | `package-promote.yml`, then `runtime-promote.yml` | registries, runtime seed GitHub release                             |
 | Release candidate | `release-candidate.yml`                           | desktop installer + full candidate                                  |
-| Consumer gates    | `consumer-gates.yml`                              | dispatches Cert/LAW gates, gate ledger                              |
+| Consumer gates    | `consumer-gates.yml`                              | gate ledger; dispatches Cert/LAW gates unless `no-impact`           |
 | Full publish      | `release-promote.yml`                             | re-verified registries, tag, desktop assets, stable pointer, ledger |
 
 Route A alone publishes the libraries and runtime. A runtime candidate built
@@ -519,8 +519,9 @@ missing ones.
 - Contract impact: the release candidate classifies its contracts against the
   stable release (`tools/contract-impact.ts`): `no-impact`, `additive`,
   `breaking` or `manual-review`, the last for any change it cannot place.
-  `.github/consumer-gates.json` lists the gates: Cert Prep is required always,
-  LAW whenever the classification is not `no-impact`.
+  `.github/consumer-gates.json` lists the gates: Cert Prep and LAW are both
+  required whenever the classification is not `no-impact` (and neither when it
+  is `no-impact`).
 - `release-tag-audit.yml` audits every pushed `v*` tag against its candidate, release and
   registries. `release-supersede.yml` marks a defective tag superseded in
   `release-index/releases.json` and moves the stable pointer to a known-good
@@ -685,9 +686,11 @@ Candidate checksums stay inside the candidate artifact and are not release asset
    the head of `main` is still the release-source commit (the release
    promotion checks the candidate run's head commit), so `main` can take other
    changes while the consumers migrate; its artifacts are kept 14 days.
-6. Pre-run both consumer gates locally against the downloaded release
-   candidate before dispatching (see below), then dispatch
-   `consumer-gates.yml`.
+6. Read `classification` in the release candidate's `contract-impact.json`.
+   Unless it is `no-impact`, pre-run both consumer gates locally against the
+   downloaded release candidate (see below). Then dispatch
+   `consumer-gates.yml` in every case: for `no-impact` it dispatches no gate
+   and still writes the ledger that `release-promote.yml` requires.
 7. Dispatch `release-promote.yml` with `publication_scope=all`, the release
    candidate, Route A candidates, the consumer gate run ID, and the contract-set
    hash. Verify `gh release view v<version>` and `release-index/stable.json`.
@@ -732,8 +735,10 @@ Open a draft PR when `contract_classification` is `breaking` or
 
 ## Consumer gate pre-run
 
-The gates run rarely and drift with toolchain upgrades; each CI round-trip
-costs about 20 minutes. From each consumer checkout on `main`:
+Only when the release candidate's contract classification is not `no-impact`;
+otherwise no gate runs. The gates run rarely and drift with toolchain upgrades;
+each CI round-trip costs about 20 minutes. From each consumer checkout on
+`main`:
 
 ```sh
 # Cert Prep (use a scratch worktree: the full check installs the candidate)

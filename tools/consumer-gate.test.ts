@@ -5,6 +5,7 @@ import test from 'node:test';
 
 import {
   aggregateConsumerGateResults,
+  requiredConsumerGates,
   verifyConsumerGateResult,
   verifyCandidateManifest,
 } from './consumer-gate.ts';
@@ -78,6 +79,89 @@ test('aggregate ledger requires a digest for every verified consumer run', () =>
       ),
     /downloaded result digest/u,
   );
+});
+
+test('aggregate ledger allows zero gates only for no-impact releases', () => {
+  const ledger = aggregateConsumerGateResults(
+    [],
+    candidateId,
+    manifestSha256,
+    'no-impact',
+    [],
+  );
+  assert.equal(ledger.verdict, 'passed');
+  assert.deepEqual(ledger.gates, []);
+  assert.deepEqual(ledger.resultDigests, []);
+  for (const classification of ['additive', 'breaking', 'manual-review']) {
+    assert.throws(
+      () =>
+        aggregateConsumerGateResults(
+          [],
+          candidateId,
+          manifestSha256,
+          classification,
+          [],
+        ),
+      /At least one consumer gate is required/u,
+    );
+  }
+});
+
+test('a release requires every configured gate unless its contract is unchanged', () => {
+  const config = [
+    {
+      name: 'cert-prep',
+      repository: expectation.repository,
+      workflowPath: expectation.workflowPath,
+      ref: 'main',
+      requiredWhen: 'contract',
+    },
+    {
+      name: 'gx-law-prep',
+      repository: 'example/law-prep',
+      workflowPath: '.github/workflows/capture-contract-gate.yml',
+      ref: 'main',
+      requiredWhen: 'contract',
+    },
+  ];
+  assert.deepEqual(requiredConsumerGates(config, 'no-impact'), []);
+  for (const classification of ['additive', 'breaking', 'manual-review']) {
+    assert.deepEqual(requiredConsumerGates(config, classification), config);
+  }
+});
+
+test('the consumer gate config is validated for every classification', () => {
+  const gate = {
+    name: 'cert-prep',
+    repository: expectation.repository,
+    workflowPath: expectation.workflowPath,
+    ref: 'main',
+    requiredWhen: 'contract',
+  };
+  for (const classification of ['no-impact', 'breaking']) {
+    for (const requiredWhen of ['always', 'never']) {
+      assert.throws(
+        () =>
+          requiredConsumerGates([{ ...gate, requiredWhen }], classification),
+        new RegExp(
+          `Consumer gate cert-prep has unsupported requiredWhen value: ${requiredWhen}`,
+          'u',
+        ),
+      );
+    }
+    assert.throws(
+      () => requiredConsumerGates([], classification),
+      /at least one gate/u,
+    );
+    assert.throws(
+      () => requiredConsumerGates([gate, gate], classification),
+      /duplicated: cert-prep/u,
+    );
+    assert.throws(
+      () => requiredConsumerGates([{ ...gate, extra: true }], classification),
+      /invalid gate/u,
+    );
+  }
 });
 
 test('consumer gate result rejects candidate mismatch and extra fields', () => {

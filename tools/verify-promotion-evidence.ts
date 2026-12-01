@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
+  requiredConsumerGates,
   verifyCandidateManifest,
   verifyConsumerGateResult,
   type ConsumerGateResult,
@@ -30,12 +31,6 @@ export type PromotionMetadata = {
   readonly releaseVersion: string;
   readonly releaseMode: ReleaseMode;
   readonly contractClassification: ContractClassification;
-};
-
-type ConsumerGateConfig = {
-  readonly repository: string;
-  readonly workflowPath: string;
-  readonly requiredWhen: 'always' | 'contract';
 };
 
 type JsonRecord = Record<string, unknown>;
@@ -215,32 +210,10 @@ function verifyCandidateVerificationReports(
   }
 }
 
-function parseConsumerGateConfig(value: unknown): ConsumerGateConfig[] {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error('Consumer gate config is empty.');
-  }
-  return value.map((item) => {
-    if (!isRecord(item))
-      throw new Error('Consumer gate config contains an invalid gate.');
-    if (
-      typeof item.repository !== 'string' ||
-      typeof item.workflowPath !== 'string' ||
-      !['always', 'contract'].includes(String(item.requiredWhen))
-    ) {
-      throw new Error('Consumer gate config contains an invalid gate.');
-    }
-    return {
-      repository: item.repository,
-      workflowPath: item.workflowPath,
-      requiredWhen: item.requiredWhen as ConsumerGateConfig['requiredWhen'],
-    };
-  });
-}
-
 function verifyConsumerLedger(
   value: unknown,
   expected: PromotionMetadata,
-  config: readonly ConsumerGateConfig[],
+  consumerGateConfig: unknown,
 ): ContractClassification {
   if (!isRecord(value))
     throw new Error('Consumer gate ledger must be an object.');
@@ -271,9 +244,7 @@ function verifyConsumerLedger(
     );
   }
   const classification = requireClassification(value.contractClassification);
-  const required = config.filter(
-    (gate) => gate.requiredWhen === 'always' || classification !== 'no-impact',
-  );
+  const required = requiredConsumerGates(consumerGateConfig, classification);
   const gates = value.gates as readonly unknown[];
   const expectedGates = new Map(
     required.map((gate) => [gate.repository, gate] as const),
@@ -404,7 +375,7 @@ export function verifyPromotionEvidence(input: {
   const contractClassification = verifyConsumerLedger(
     input.consumerGateLedger,
     metadata,
-    parseConsumerGateConfig(input.consumerGateConfig),
+    input.consumerGateConfig,
   );
   return { ...metadata, contractClassification };
 }
