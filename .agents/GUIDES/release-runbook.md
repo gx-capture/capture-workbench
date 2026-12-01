@@ -1,21 +1,18 @@
 # Capture Workbench release runbook
 
-Current as of 2026-11-25. This is the operational procedure for publishing a
+Current as of 2026-12-01. This is the operational procedure for publishing a
 Capture Workbench release and moving its consumers. Workflow files remain the
 source of truth for inputs.
 
 ## Current state
 
-- **0.11.0** (minor, changes the contract) is published through Route A
-  (2026-11-25): npm, PyPI, crates.io and the `v0.11.0` runtime release carry
-  it. The full route is under way: its release candidate passed (run
-  45521214727), and the consumer gates and the release promotion follow once
-  both consumers have adopted 0.11.0 (LAW's gate runs in its private repository
-  after its Actions quota renews on 2026-12-01). Until then the stable pointer
-  still names 0.9.0. Remaining steps are tracked in
-  [#491](https://github.com/gx-capture/capture-workbench/issues/491).
-- **0.9.0** (2026-11-03) is the last release that took the full route and the
-  one the stable pointer names: Route A first, then the full route (release
+- **0.11.0** (minor, changes the contract) is published through the full route:
+  Route A on 2026-11-25, then the consumer gates (run 46545614120: Cert Prep and
+  LAW) and the release promotion (run 46549548742) on 2026-12-01. `v0.11.0`
+  carries the 19 assets (desktop installer and
+  `capture-release-manifest-v2.json` included) and the stable pointer names it
+  (manifest SHA-256 `47ed6eb9…`). Details are in "Published: 0.11.0" below.
+- **0.9.0** (2026-11-03) took the full route before 0.11.0 (release
   candidate 41649253900, consumer gates 41659676388, release promotion
   41666190542), so `v0.9.0` carries `capture-release-manifest-v1.json` and the
   desktop installer. Route A publishes npm (`@gx-capture/capture-workbench-ui`,
@@ -26,16 +23,17 @@ source of truth for inputs.
   manifest need the full route.
 - **0.10.0** is published through Route A only (2026-11-15): the registries
   and the `v0.10.0` runtime release carry it, and consumers pin it. It has no
-  desktop installer, no `capture-release-manifest-v1.json` and the stable
-  pointer still names 0.9.0, because its release candidate cannot pass
-  `verify-windows-install` (see "Published through Route A: 0.10.0" below).
-  0.11.0 takes the full route.
+  desktop installer and no `capture-release-manifest-v1.json`, because its
+  release candidate cannot pass `verify-windows-install` (see "Published through
+  Route A: 0.10.0" below).
 - Releases after 0.8.0 publish no Java SDK. Maven publication was removed on
   2026-10-31 (no consumer used it); versions through 0.8.0 stay on GitHub
   Packages.
-- Cert Prep's `main` pins 0.11.0 (`WodenWang820118/cert-prep#159` and
-  `WodenWang820118/cert-prep#160`, merged 2026-11-25). LAW still pins 0.10.0 on its `main` branch; its adoption
-  follows after 2026-12-01.
+- Both consumers' `main` branches pin 0.11.0: Cert Prep
+  (`WodenWang820118/cert-prep#159` and `WodenWang820118/cert-prep#160`, merged
+  2026-11-25) and LAW (`WodenWang820118/gx.law-prep#405`, merged 2026-11-26; its
+  remaining naming work is tracked in
+  [#477](https://github.com/gx-capture/capture-workbench/issues/477)).
 - The workspace runs Nx 24 with task-based affected. The pull request `checks`
   job and `pnpm run verify:affected` lint, type-check, and unit-test only the
   projects a change affects. Push CI on `main` still verifies every project.
@@ -60,9 +58,10 @@ source of truth for inputs.
   Push CI on `main` builds and probes it too. Size budgets still cover only
   the runtime executable and the NSIS installer.
 
-## Published through Route A: 0.11.0 (minor, changes the contract)
+## Published: 0.11.0 (minor, changes the contract)
 
-- Published on 2026-11-25 through Route A. Runs: package candidate 45410358031
+- Published on 2026-11-25 through Route A, and through the full route on
+  2026-12-01. Runs: package candidate 45410358031
   (candidate `c47dba7e…`, manifest `e2f712a8…`), runtime candidate 45410943505
   (`model-enabled`; candidate `a3412ba6…`, manifest `71c094bb…`), package promote
   45518586680, runtime promote 45518938013 (`registries`). Source commit
@@ -71,9 +70,19 @@ source of truth for inputs.
 - Full route: release candidate 45521214727 (candidate `163a11d0…`, manifest
   `8d70d92d…`) passed every job, `verify-windows-install` included. It was
   dispatched right after Route A, while `main` still pointed at the source
-  commit, so `main` could take other changes again; its artifacts expire on
-  2026-12-09, which bounds when the consumer gates and `release-promote.yml`
-  must run.
+  commit, so `main` could take other changes again. On 2026-12-01 the consumer
+  gates (run 46545614120) ran against it: Cert Prep (`d23d2e44`, run
+  46545716217) and LAW (`d5eef311`, run 46547298325; the classification is
+  `breaking`, so LAW's gate is required) both passed. Both gates had been
+  pre-run locally with `--skip-checks` on the candidate's files before the
+  dispatch, without the CUDA archive. LAW's `main` passed its GitHub CI the same
+  day, the first run since its Actions quota renewed. The release promotion (run
+  46549548742) then verified the registries, uploaded the assets and the release
+  manifest, and moved the stable pointer to `v0.11.0`.
+- The gate pre-run needs only part of the candidate artifact (3.9 GB): the
+  manifest, the summary, the contracts, the packages, the runtime executable and
+  the OCR archive. Copy those members with range requests instead of the whole
+  artifact; the two CUDA parts (2.9 GB) are not read by either gate.
 - Compatibility: the contract set changes (`7802e8b8…`, was `91ff5ff5…`), so
   `resolve-capture-release` in `route-a` mode reports `manual-review` and
   consumers migrate by hand; see the 0.11.0 entry of `CHANGELOG.md` for the
@@ -103,8 +112,10 @@ source of truth for inputs.
   layers then passed: the dev-server journey (OCR on DirectML, speech
   `tea-asr-1.1-mini` / `cuda`, questions on the Cert-owned Ollama on CUDA) and
   the packaged Capture Workbench smoke on an installed Cert Prep (OCR on
-  DirectML, uninstall clean); #476 is closed. LAW after
-  2026-12-01.
+  DirectML, uninstall clean); #476 is closed. LAW adopted 0.11.0
+  on 2026-11-26 (`WodenWang820118/gx.law-prep#405`); its installed layer was
+  verified on 2026-11-30 (`WodenWang820118/gx.law-prep#435`). Its remaining
+  naming work is tracked in #477.
 
 ## Published through Route A: 0.10.0 (minor)
 
