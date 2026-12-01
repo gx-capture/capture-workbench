@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import ctypes
 import os
 import subprocess
 import time
@@ -18,13 +17,13 @@ from capture_runtime.ocr.infrastructure.ocr_worker_result import OcrWorkerFailur
 from capture_runtime.worker_client import InstalledEngine
 from capture_runtime.worker_contracts import WorkerProtocolError, WorkerResponse
 from capture_runtime.worker_process import (
-    WORKER_CANCEL_GRACE_SECONDS,
+    WORKER_TERMINATE_GRACE_SECONDS,
     WorkerCancelledError,
     WorkerExecutionError,
     _stage_suffix,
     subprocess_path,
 )
-from tests.support.worker_process import WorkerProcess
+from tests.support.worker_process import WorkerProcess, pid_is_live
 
 WORKER = Path(__file__).parents[1] / "fixtures" / "deterministic_worker.py"
 SERVER_WORKER = Path(__file__).parents[1] / "fixtures" / "server_worker.py"
@@ -1432,9 +1431,9 @@ os._exit(0)
         time.sleep(0.01)
     assert child_pid is not None
     try:
-        assert not _windows_pid_is_live(child_pid)
+        assert not pid_is_live(child_pid)
     finally:
-        if _windows_pid_is_live(child_pid):
+        if pid_is_live(child_pid):
             subprocess.run(
                 ["taskkill", "/PID", str(child_pid), "/T", "/F"],
                 stdin=subprocess.DEVNULL,
@@ -1497,7 +1496,7 @@ os._exit(0)
     finally:
         if pid_file.is_file():
             child_pid = int(pid_file.read_text(encoding="ascii").strip())
-            if _windows_pid_is_live(child_pid):
+            if pid_is_live(child_pid):
                 subprocess.run(
                     ["taskkill", "/PID", str(child_pid), "/T", "/F"],
                     stdin=subprocess.DEVNULL,
@@ -1508,23 +1507,6 @@ os._exit(0)
                     timeout=15,
                     creationflags=subprocess.CREATE_NO_WINDOW,
                 )
-
-
-def _windows_pid_is_live(pid: int) -> bool:
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
-    kernel32.OpenProcess.restype = ctypes.c_void_p
-    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-    kernel32.WaitForSingleObject.restype = ctypes.c_ulong
-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel32.CloseHandle.restype = ctypes.c_int
-    handle = kernel32.OpenProcess(0x00100000, False, pid)
-    if not handle:
-        return False
-    try:
-        return kernel32.WaitForSingleObject(handle, 0) == 0x00000102
-    finally:
-        kernel32.CloseHandle(handle)
 
 
 def test_worker_failure_retains_last_stage_after_large_stderr(tmp_path: Path) -> None:
@@ -1687,7 +1669,7 @@ def test_worker_server_still_cancels_cooperatively() -> None:
         with pytest.raises(WorkerCancelledError):
             await task
         # The worker saw the cancel line; it was not stopped after the grace period.
-        assert loop.time() - started < WORKER_CANCEL_GRACE_SECONDS
+        assert loop.time() - started < WORKER_TERMINATE_GRACE_SECONDS
         assert owner.active_process_count == 0
 
     asyncio.run(run())

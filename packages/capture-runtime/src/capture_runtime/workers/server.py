@@ -27,6 +27,7 @@ WorkerProgressReporter = Callable[[dict[str, Any]], None]
 WorkerHandler = Callable[[WorkerRequest, threading.Event, WorkerProgressReporter], dict[str, Any]]
 WorkerPreparer = Callable[[WorkerRequest], None]
 INPUT_POLL_SECONDS = 0.05
+INPUT_CHUNK_BYTES = 64 * 1024
 
 
 def _write(response: WorkerResponse) -> None:
@@ -92,6 +93,33 @@ def _failure(request_id: str, code: str, message: str, *, retryable: bool) -> No
     )
 
 
+class _InputLines:
+    """The lines of stdin, read past Python's own buffer.
+
+    `_wait_for_input` asks the pipe. A buffered read takes every line that has
+    arrived, and the pipe would then look empty while the next line, such as the
+    cancel of the run just read, waits in the buffer.
+    """
+
+    def __init__(self) -> None:
+        self._pending = bytearray()
+
+    def next(self, *, wait: Callable[[], bool]) -> bytes:
+        """One line, its first bytes when it is too long, or b"" once stdin has closed."""
+
+        limit = MAX_WORKER_INPUT_BYTES + 2
+        while (end := self._pending.find(b"\n") + 1) == 0 and len(self._pending) < limit:
+            chunk = os.read(sys.stdin.fileno(), INPUT_CHUNK_BYTES) if wait() else b""
+            if not chunk:
+                end = len(self._pending)
+                break
+            self._pending += chunk
+        size = min(end or limit, limit)
+        line = bytes(self._pending[:size])
+        del self._pending[:size]
+        return line
+
+
 def _wait_for_input() -> bool:
     """Wait until stdin has data without a pending read; False once the pipe is closed.
 
@@ -131,7 +159,9 @@ def serve(
     if persistent:
         _serve_persistent(handler, prepare)
         return
-    first = sys.stdin.buffer.readline(MAX_WORKER_INPUT_BYTES + 2)
+    lines = _InputLines()
+    # Nothing else runs yet, so this read may block on stdin.
+    first = lines.next(wait=lambda: True)
     if not first or len(first) > MAX_WORKER_INPUT_BYTES or not first.endswith(b"\n"):
         _failure(
             "invalid",
@@ -187,12 +217,7 @@ def serve(
             return
 
     def listen_for_cancellation() -> None:
-        while True:
-            if not _wait_for_input():
-                return
-            line = sys.stdin.buffer.readline(MAX_WORKER_INPUT_BYTES + 2)
-            if not line:
-                return
+        while line := lines.next(wait=_wait_for_input):
             try:
                 message = WorkerRequest.from_dict(json.loads(line.decode("utf-8")))
             except (UnicodeDecodeError, json.JSONDecodeError, WorkerProtocolError):
@@ -241,26 +266,39 @@ _MALFORMED = object()
 
 
 class _Inbox:
-    """Reads stdin on one thread: cancel frames reach the active run, requests queue.
+    """Reads stdin on one thread: cancel frames reach their run, requests queue.
 
-    Like the one-run listener it waits with PeekNamedPipe before each read, so
-    no read is pending while a run's native libraries touch stdin.
+    A run can be cancelled from the moment its request is read, so a cancel that
+    arrives while the run waits or the worker prepares for it is not lost. Like the
+    one-run listener it waits with PeekNamedPipe before each read, so no read is
+    pending while a run's native libraries touch stdin.
     """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._active: tuple[str, threading.Event] | None = None
+        self._cancellations: dict[str, threading.Event] = {}
         self._requests: queue.Queue[object] = queue.Queue()
 
-    def activate(self, request_id: str) -> threading.Event:
-        cancellation = threading.Event()
+    def cancellation(self, run: WorkerRequest) -> threading.Event:
         with self._lock:
-            self._active = (request_id, cancellation)
-        return cancellation
+            return self._cancellations[run.request_id]
 
-    def deactivate(self) -> None:
+    def finished(self, run: WorkerRequest) -> None:
         with self._lock:
-            self._active = None
+            del self._cancellations[run.request_id]
+
+    def _cancel(self, *, named_by: dict[str, Any] | None) -> bool:
+        """Cancel the unfinished run a cancel's payload names, or without one every run."""
+
+        with self._lock:
+            runs = [
+                cancellation
+                for run_id, cancellation in self._cancellations.items()
+                if named_by is None or named_by == {"requestId": run_id}
+            ]
+        for cancellation in runs:
+            cancellation.set()
+        return bool(runs)
 
     def next(self) -> object:
         """The next request, _MALFORMED, or None once stdin has closed."""
@@ -268,29 +306,23 @@ class _Inbox:
         return self._requests.get()
 
     def read(self) -> None:
-        while _wait_for_input():
-            line = sys.stdin.buffer.readline(MAX_WORKER_INPUT_BYTES + 2)
-            if not line:
-                break
+        lines = _InputLines()
+        while line := lines.next(wait=_wait_for_input):
             try:
                 if len(line) > MAX_WORKER_INPUT_BYTES or not line.endswith(b"\n"):
                     raise WorkerProtocolError("worker request framing is invalid")
                 message = WorkerRequest.from_dict(json.loads(line.decode("utf-8")))
             except (UnicodeDecodeError, json.JSONDecodeError, WorkerProtocolError):
-                with self._lock:
-                    active = self._active
-                if active is not None:
-                    active[1].set()
-                else:
+                if not self._cancel(named_by=None):
                     self._requests.put(_MALFORMED)
                 continue
             if message.operation == "cancel":
-                with self._lock:
-                    active = self._active
                 # A cancel that arrives after its run finished is stale.
-                if active is not None and message.payload == {"requestId": active[0]}:
-                    active[1].set()
+                self._cancel(named_by=message.payload)
                 continue
+            if message.operation == "run":
+                with self._lock:
+                    self._cancellations[message.request_id] = threading.Event()
             self._requests.put(message)
         self._requests.put(None)
 
@@ -322,7 +354,8 @@ def _serve_persistent(handler: WorkerHandler, prepare: WorkerPreparer | None) ->
             else:
                 _write(WorkerResponse(request.request_id, True, result, None))
             continue
-        if prepare is not None and not prepared:
+        cancellation = inbox.cancellation(request)
+        if prepare is not None and not prepared and not cancellation.is_set():
             try:
                 prepare(request)
             except Exception as error:
@@ -335,8 +368,9 @@ def _serve_persistent(handler: WorkerHandler, prepare: WorkerPreparer | None) ->
                 )
                 os._exit(0)
             prepared = True
-        cancellation = inbox.activate(request.request_id)
         try:
+            if cancellation.is_set():
+                raise InterruptedError
             result = handler(
                 request,
                 cancellation,
@@ -359,7 +393,7 @@ def _serve_persistent(handler: WorkerHandler, prepare: WorkerPreparer | None) ->
                 retryable=True,
             )
             os._exit(1)
-        inbox.deactivate()
+        inbox.finished(request)
         _write(WorkerResponse(request.request_id, True, result, None))
 
 

@@ -44,6 +44,31 @@ error's message. Capture failures and the public contract are unchanged.
 Workers built before this release write neither value, and their lines show
 `none` for both.
 
+### Deleting a running OCR capture stops its worker
+
+Deleting (or cancelling) an OCR capture in progress closed the worker's input,
+which a warm worker takes as "finish this run, then exit": it went on
+recognizing pages and was killed after 3 seconds, so `DELETE` answered after
+about 3.2 seconds, and the killed worker left ONNX Runtime profile files
+(`capture-runtime-ocr-*`) and the image of the page in progress (`ocr-*.png`)
+in the temporary folder. An OCR worker of its own, used for large pages, was
+killed at once and left the same files. The runtime now sends the cancel
+before it closes the input. The worker finishes the page in progress
+(loading its models included), removes its files and exits, and `DELETE` answers when it
+has: 0.2 to 0.9 seconds after the first page, up to 2.5 seconds while the
+models load (measured on a dedicated GPU). A worker that has not ended after 3
+seconds is still killed.
+
+Workers now also honour a cancel that arrives before their run has started: a
+warm worker dropped one that came while it was still importing its engine, and
+every worker could lose one that came together with the run's request. A
+buffered speech or speaker identification worker that does not answer the
+cancel now gets the same 3 seconds before it is killed, instead of 2. The
+public contract and the worker protocol are unchanged.
+
+Workers built before this release can still lose an early cancel; they are
+killed after 3 seconds as before.
+
 ## 0.11.0
 
 Capture now calls OCR text recognition and uses `recording` for audio and

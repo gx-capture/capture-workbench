@@ -22,7 +22,9 @@
 | 讀取事件 | `PollCaptureEvents` | 從序號游標讀取有界的事件重播。 |
 | 啟動擷取 | `StartCapture` | 建立作業，來源就緒時才排程。 |
 
-`POST /v2/captures/{id}/cancel` 只請求停止，記下 `cancelled` 後立即回覆；worker 可能還要數秒才結束（OCR 約 3 秒），因此 `cancelled` 不表示 worker 已結束。新的擷取在啟動擷取引擎前，由 runtime 等候已請求取消的擷取結束工作並釋放 worker，最多等 15 秒。逾時會記錄診斷訊息並繼續啟動引擎。`DELETE /v2/captures/{id}` 仍會等該擷取的工作與其 worker 行程都結束後，才移除擷取並回覆。呼叫端也可以刪除擷取並等待回覆，再啟動下一筆。
+`POST /v2/captures/{id}/cancel` 只請求停止，記下 `cancelled` 後立即回覆；worker 可能還要一段時間才結束，因此 `cancelled` 不表示 worker 已結束。新的擷取在啟動擷取引擎前，由 runtime 等候已請求取消的擷取結束工作並釋放 worker，最多等 15 秒。逾時會記錄診斷訊息並繼續啟動引擎。`DELETE /v2/captures/{id}` 仍會等該擷取的工作與其 worker 行程都結束後，才移除擷取並回覆。呼叫端也可以刪除擷取並等待回覆，再啟動下一筆。
+
+取消或刪除執行中的擷取時，runtime 先對 worker 送出 `cancel` 再關閉其 stdin，兩者都不等待 worker 讀取。文字辨識的 worker 完成進行中的載入或目前這一頁後自行結束並清除暫存檔，不再處理後續頁面；3 秒內沒有結束的 worker 由 runtime 強制終止。單獨關閉 stdin 的意義不變：persistent worker 完成這一次執行後結束。探測與運算裝置預檢沒有可取消的執行，直接終止。
 
 ## 聚合與不變條件
 
