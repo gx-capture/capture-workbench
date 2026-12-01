@@ -21,6 +21,65 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+## 0.11.1
+
+A patch release that fixes PDFs with blank pages, downloads during a network
+outage, requirements reads beside an installation, the overlap of a cancelled
+capture's worker with the next capture's, the deletion of a running OCR
+capture, and the runtime's diagnostic log.
+
+The contract set (`7802e8b8…`) and capture document schema (`7d2262f1…`) are
+unchanged from 0.11.0. The text recognition sources are pinned to the snapshot
+for `capture-runtime-model-sources-v0.11.1` (OCR profile
+`ocr-6ba17809b5992e46`, since the profile carries the release version). The
+external model pins and private speech fixture are unchanged.
+
+### Consumers
+
+- Pin the runtime, the Web Component (`@gx-capture/capture-workbench-ui`),
+  `@gx-capture/capture-runtime-client`, Python's `capture-runtime-client` and
+  `capture-sidecar-launcher` to 0.11.1 wherever used. The Web Component
+  defaults to matching the runtime's major and minor, and its required minor
+  stays 11. The Python SDK checks the exact runtime version. No decoder,
+  request or digest of the contract set changes.
+
+### A PDF with blank pages is read
+
+- An OCR capture with a page that has text after a blank one ended with
+  `extraction_output_invalid`, because the dropped pages left gaps in the
+  segment order. Only pages with text are numbered now, and only segments
+  with times in recordings (#518).
+- An OCR capture whose new OCR session read a blank page first ended with
+  `ocr_worker_failed`, because the session's DirectML evidence was read before
+  the recognition models had run. The evidence is now read after
+  the first prediction that ran them; blank pages before it are held back and
+  reported in order once it passed. A run with only blank pages still ends
+  with `ocr_no_text` (#518).
+
+### Captures, installation and requirements reads
+
+- A capture started right after `POST /v2/captures/{capture_id}/cancel`
+  replied ran beside the cancelled capture's worker for about 2.6 seconds
+  (measured with OCR). A new capture now waits, before its engine work, until
+  captures whose cancellation was requested have ended their work, for at most
+  15 seconds. When the wait expires it starts anyway and the diagnostic log
+  records `cancelled-capture-wait-expired`. The cancel reply stays immediate
+  (#489).
+- A short network outage failed an engine installation: a worker archive's
+  download did not retry and reported `installation_unexpected`, and a model
+  file's download gave up after about three seconds. Both now wait 1, 2, 4, 8,
+  16 and 32 seconds while nothing new arrives and resume from the stored bytes.
+  When the waits are used up the installation reports `installation_io_failed`.
+  `direct_model_retries_exhausted` stays in the contract and is no longer
+  reported (#494).
+- A requirements read right after an engine version became active verified the
+  whole engine inside the request (13.8 seconds measured for speech
+  recognition). The verification record and the verified cache now exist
+  before the version becomes active (#501).
+- Each requirements read compares the installed engine's file snapshot with
+  the verified one. For the 5,560-file speech engine that took a median of
+  339 ms and now takes 88 ms. Records written before stay valid (#501).
+
 ### The diagnostic log records while the runtime serves
 
 In 0.11.0 the runtime's diagnostic log
@@ -29,7 +88,7 @@ line: the server's logging setup closed the log's handler right after it was
 attached. A worker failure or a capture's end left no line, so a failed
 capture could not be traced afterwards. The log is now attached after the
 server has configured logging, and records worker failures, capture ends and
-expired waits for cancelled captures for as long as the runtime runs.
+expired waits for cancelled captures for as long as the runtime runs (#493).
 
 ### The diagnostic log names a worker's operating system error
 
@@ -42,7 +101,7 @@ inferred. The worker writes both values on stderr beside its response, and
 the runtime keeps only an allowlisted type name and an integer, never the
 error's message. Capture failures and the public contract are unchanged.
 Workers built before this release write neither value, and their lines show
-`none` for both.
+`none` for both (#493).
 
 ### Deleting a running OCR capture stops its worker
 
@@ -67,7 +126,26 @@ cancel now gets the same 3 seconds before it is killed, instead of 2. The
 public contract and the worker protocol are unchanged.
 
 Workers built before this release can still lose an early cancel; they are
-killed after 3 seconds as before.
+killed after 3 seconds as before (#524).
+
+### For maintainers
+
+- Cert Prep's consumer gate, like LAW Prep's, is required only when the
+  release's contract classification is not `no-impact`, and the gate ledger
+  accepts zero gates for a `no-impact` release. The gate run is still
+  dispatched, because the promotion requires its ledger (#520).
+- `pnpm run code-complexity:check` measures function and file size and
+  complexity with ESLint, Ruff and Clippy as a ratchet, and the pull-request
+  `checks` job runs it. The capture route registration is split by route
+  family; its routes and OpenAPI document are unchanged (#439).
+- Every wait of the packaged real-engine journeys has its own deadline, and a
+  deadline that passes leaves no timer, child process or server running
+  (#496). Their checkpoint screenshots mask download sizes (#497).
+- `capture-workbench-desktop:check-real-engine-devices` takes
+  `--observe-runtime-data` for a runtime that another host or a test starts
+  directly, and `observation.json` has `sampleCountsByWorker` (#513).
+- The Stop hooks see every file of a new folder, both sides of a rename and
+  paths with non-ASCII characters, spaces or quotes (PR #517).
 
 ## 0.11.0
 
