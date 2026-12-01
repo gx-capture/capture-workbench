@@ -45,6 +45,11 @@
       "status": "released",
       "manifestSha256": "a5e9a77fb57cb0c0ff01bc3e39010222fa8a2b192dafaea6fc5fc11077c06540",
       "candidateId": "bc3a03efb718b1731b7ed1932a11229256bc0571dc4d87f09e80dbd2a96461ba"
+    },
+    "v0.11.0": {
+      "status": "released",
+      "manifestSha256": "47ed6eb9c4a12b42d1db831481b137de71b586f9f1b996a46297f05871ee65ca",
+      "candidateId": "163a11d05b00921bbfb95e55b731727a6b213dacc3fdbf3c80ea0c558437651b"
     }
   }
 }
