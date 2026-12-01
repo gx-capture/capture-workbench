@@ -43,7 +43,6 @@ from capture_runtime.worker_stage_policy import (
 
 DEFAULT_PROBE_TIMEOUT_SECONDS = 30.0
 DEFAULT_RUN_TIMEOUT_SECONDS = 15 * 60.0
-WORKER_CANCEL_GRACE_SECONDS = 2.0
 WORKER_TERMINATE_GRACE_SECONDS = 3.0
 MAX_WORKER_STDERR_BYTES = 64 * 1024
 # A warm worker is retired after this many requests, bounding what it gathers
@@ -151,6 +150,39 @@ def _frame(request: WorkerRequest) -> bytes:
     return encoded
 
 
+def _end_input(process: asyncio.subprocess.Process, *, unfinished_run: str | None) -> None:
+    """Cancel the worker's unfinished run, if it has one, and end its input.
+
+    A persistent worker takes the end of input alone as "exit after this run". The
+    cancel that stops the run goes first, so the run ends and cleans up by itself.
+    Nothing waits here: the transport delivers what the worker reads, and the Job
+    ends a worker that has not exited when the caller's grace period is over. For
+    the same reason an input that fails is not reported: the error would replace the
+    cancellation, or keep the caller from stopping the process.
+    """
+
+    stdin = process.stdin
+    if process.returncode is not None or stdin is None:
+        return
+    with suppress(Exception):
+        if unfinished_run is not None:
+            cancel = WorkerRequest(_request_id(), "cancel", {"requestId": unfinished_run})
+            stdin.write(_frame(cancel))
+        stdin.close()
+
+
+def _interrupt(
+    process: asyncio.subprocess.Process, request: WorkerRequest, error: BaseException | None
+) -> float:
+    """Cancel the run that `error` interrupts; the seconds its worker has to exit."""
+
+    # Only a run listens for a cancel; a probe or preflight is stopped at once.
+    if request.operation != "run" or not isinstance(error, asyncio.CancelledError):
+        return 0.0
+    _end_input(process, unfinished_run=request.request_id)
+    return WORKER_TERMINATE_GRACE_SECONDS
+
+
 def subprocess_path(path: Path) -> str:
     """Pass Win32 paths to native children, while keeping extended paths for checks."""
 
@@ -193,6 +225,8 @@ class _WarmWorker:
     stderr_task: asyncio.Task[None]
     expiry: asyncio.Task[None] | None = None
     requests: int = 0
+    # The run it was sent and has not answered; None while it idles or probes.
+    unfinished_run: str | None = None
 
 
 async def complete_worker_cleanup[T](pending: asyncio.Task[T]) -> T:
@@ -265,21 +299,7 @@ class WorkerProcess:
             response: WorkerResponse | None = None
             while response is None:
                 done, _pending = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-                if (
-                    cancel_task is not None
-                    and cancel_task in done
-                    and cancel_event is not None
-                    and cancel_event.is_set()
-                ):
-                    cancel = WorkerRequest(
-                        _request_id(),
-                        "cancel",
-                        {"requestId": request.request_id},
-                    )
-                    with suppress(BrokenPipeError, ConnectionResetError):
-                        process.stdin.write(_frame(cancel))
-                        await process.stdin.drain()
-                    await self._stop(process, initial_grace=WORKER_CANCEL_GRACE_SECONDS)
+                if cancel_task is not None and cancel_task in done:
                     raise WorkerCancelledError
                 if timeout_task in done:
                     await self._stop(process, initial_grace=0)
@@ -437,6 +457,7 @@ class WorkerProcess:
                 )
             return response
         finally:
+            exit_grace = _interrupt(process, request, sys.exception())
             owned_tasks = locals().copy()
 
             async def cleanup() -> None:
@@ -447,7 +468,7 @@ class WorkerProcess:
                         with suppress(asyncio.CancelledError):
                             await task
                 if process.returncode is None or process.pid in self._windows_job_handles:
-                    await self._stop(process, initial_grace=0)
+                    await self._stop(process, initial_grace=exit_grace)
                 stderr_drain = owned_tasks.get("stderr_task")
                 if isinstance(stderr_drain, asyncio.Task) and not stderr_drain.done():
                     stderr_drain.cancel()
@@ -499,7 +520,8 @@ class WorkerProcess:
         """One request to a persistent worker, kept for the next while it idles.
 
         The worker serves until its input closes. A failure, timeout or
-        cancellation ends it, so the next request starts a fresh worker.
+        cancellation ends it, so the next request starts a fresh worker. However a
+        run is interrupted, `_retire` cancels it in the worker before it is stopped.
         """
 
         if not executable.is_file():
@@ -517,7 +539,7 @@ class WorkerProcess:
         warm = self._take_warm(key)
         if warm is not None and warm.process.returncode is not None:
             # It ended while idle; a fresh worker serves this request.
-            await self._retire(warm)
+            await self._retire_joined(warm)
             warm = None
         if warm is None:
             process = await self._spawn(executable)
@@ -527,11 +549,13 @@ class WorkerProcess:
                 key, process, stderr, asyncio.create_task(stderr.drain(process.stderr))
             )
         warm.stderr.clear()
+        warm.unfinished_run = request.request_id if operation == "run" else None
         keep = False
         try:
             response = await self._exchange(
                 warm, request, cancel_event, progress_handler, timeout_seconds
             )
+            warm.unfinished_run = None
             if not response.ok:
                 assert response.error is not None
                 with suppress(TimeoutError):
@@ -560,7 +584,7 @@ class WorkerProcess:
             if keep:
                 await self._park(warm, idle_seconds)
             else:
-                await complete_worker_cleanup(asyncio.create_task(self._retire(warm)))
+                await self._retire_joined(warm)
 
     async def _exchange(
         self,
@@ -599,13 +623,6 @@ class WorkerProcess:
                     waiters.add(cancel_task)
                 done, _pending = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
                 if cancel_task is not None and cancel_task in done:
-                    cancel = WorkerRequest(
-                        _request_id(), "cancel", {"requestId": request.request_id}
-                    )
-                    with suppress(BrokenPipeError, ConnectionResetError):
-                        process.stdin.write(_frame(cancel))
-                        await process.stdin.drain()
-                    await self._stop(process, initial_grace=WORKER_CANCEL_GRACE_SECONDS)
                     raise WorkerCancelledError
                 if timeout_task in done:
                     await self._stop(process, initial_grace=0)
@@ -703,10 +720,10 @@ class WorkerProcess:
 
     async def _park(self, warm: _WarmWorker, idle_seconds: float) -> None:
         previous = self._take_warm(warm.key)
-        if previous is not None:
-            await self._retire(previous)
         warm.expiry = asyncio.create_task(self._expire(warm, idle_seconds))
         self._warm[warm.key] = warm
+        if previous is not None:
+            await self._retire_joined(previous)
 
     async def _expire(self, warm: _WarmWorker, idle_seconds: float) -> None:
         await asyncio.sleep(idle_seconds)
@@ -715,11 +732,12 @@ class WorkerProcess:
             warm.expiry = None
             await self._retire(warm)
 
+    async def _retire_joined(self, warm: _WarmWorker) -> None:
+        await complete_worker_cleanup(asyncio.create_task(self._retire(warm)))
+
     async def _retire(self, warm: _WarmWorker) -> None:
         process = warm.process
-        if process.stdin is not None and process.returncode is None:
-            # End of input asks a persistent worker to exit; the Job ensures it.
-            process.stdin.close()
+        _end_input(process, unfinished_run=warm.unfinished_run)
         await self._stop(process, initial_grace=WORKER_TERMINATE_GRACE_SECONDS)
         if not warm.stderr_task.done():
             warm.stderr_task.cancel()
@@ -732,10 +750,14 @@ class WorkerProcess:
         """Close idle persistent workers, freeing what they hold for another engine."""
 
         idle = [self._take_warm(key) for key in list(self._warm)]
-        await asyncio.gather(
-            *(self._retire(warm) for warm in idle if warm is not None),
-            return_exceptions=True,
-        )
+
+        async def retire_idle() -> None:
+            await asyncio.gather(
+                *(self._retire(warm) for warm in idle if warm is not None),
+                return_exceptions=True,
+            )
+
+        await complete_worker_cleanup(asyncio.create_task(retire_idle()))
 
     async def shutdown(self) -> None:
         await self.release_warm()
