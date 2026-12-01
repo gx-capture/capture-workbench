@@ -836,13 +836,6 @@
     "tool": "ruff",
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_onnx_adapter.py",
-    "symbol": "OnnxOcrAdapter._extract_png_locked",
-    "value": 19
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_onnx_adapter.py",
     "symbol": "OnnxOcrAdapter._get_pipeline",
     "value": 20
   },
@@ -984,7 +977,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/workers/ocr_main.py",
     "symbol": "_PaddlePageOcrEngine.recognize",
-    "value": 20
+    "value": 18
   },
   {
     "tool": "ruff",
@@ -992,13 +985,6 @@
     "file": "packages/capture-runtime/src/capture_runtime/workers/ocr_main.py",
     "symbol": "_run",
     "value": 27
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/workers/server.py",
-    "symbol": "serve",
-    "value": 17
   },
   {
     "tool": "ruff",
@@ -1516,7 +1502,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_onnx_adapter.py",
     "symbol": "OnnxOcrAdapter._extract_png_locked",
-    "value": 86
+    "value": 72
   },
   {
     "tool": "ruff",
@@ -1593,21 +1579,14 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
     "symbol": "WorkerProcess._exchange",
-    "value": 67
+    "value": 62
   },
   {
     "tool": "ruff",
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
     "symbol": "WorkerProcess.request",
-    "value": 116
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR0915",
-    "file": "packages/capture-runtime/src/capture_runtime/workers/ocr_main.py",
-    "symbol": "_PaddlePageOcrEngine.recognize",
-    "value": 63
+    "value": 112
   },
   {
     "tool": "ruff",
@@ -2573,20 +2552,6 @@
     "rule": "PLR1702",
     "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
     "symbol": "WorkerProcess._exchange",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
-    "symbol": "WorkerProcess._exchange",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
-    "symbol": "WorkerProcess.request",
     "value": 4
   },
   {

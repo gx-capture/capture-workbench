@@ -153,11 +153,15 @@ session for one recording (`workers/speech_session_server.py`). Core never sends
 API bearer token in worker argv, environment, stdin, source file, or model
 path.
 
-Default probe timeout is 30 seconds and run timeout is 15 minutes. On user
-cancellation core writes a cancel frame, waits up to two seconds, then
-terminates; after a further three seconds it kills. Runtime shutdown applies
-the same bounded terminate/kill cleanup to all owned workers. No executable
-name-wide process termination is permitted.
+Default probe timeout is 30 seconds and run timeout is 15 minutes. When a run
+is cancelled, through its cancel event or by cancelling the task that awaits
+it, core writes a cancel frame, closes stdin, waits up to three seconds, then
+terminates; after a further three seconds it kills. Neither the frame nor the
+close waits for the worker to read. Closing stdin alone does not stop a run: a
+persistent worker finishes it, then exits. A worker honours a cancel from the
+moment it has read the run's request, also while it prepares. A cancelled probe or preflight is terminated at once. Runtime shutdown
+applies the same bounded terminate/kill cleanup to all owned workers. No
+executable name-wide process termination is permitted.
 
 ## Safe Download and ZIP Rules
 

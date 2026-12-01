@@ -48,6 +48,7 @@ from capture_runtime.ocr.infrastructure.ocr_paddle_normalization import (
     PaddleResultNormalizationError,
     compose_aligned_regions,
     normalize_paddle_results,
+    paddle_results_found_no_text,
     paddle_results_sequence,
 )
 from capture_runtime.ocr.infrastructure.ocr_page_result import (
@@ -312,6 +313,9 @@ class OnnxOcrAdapter:
         self._model_digest: str | None = None
         self._execution_evidence: OcrExecutionEvidence | None = None
         self._execution_evidence_finalized = False
+        # The evidence was closed by a run without text, so the recognition sessions
+        # never ran and are unproven; such a pipeline is not reused.
+        self._recognition_unproven = False
         self._execution_proof: OcrExecutionDeviceProofV1 | None = None
         self._construction_proof: OcrPipelineConstructionProofV1 | None = None
         self._selection_proof = selection_proof
@@ -342,6 +346,7 @@ class OnnxOcrAdapter:
             self._pipeline is None
             or self._cleanup_pending
             or self._execution_proof_context is not None
+            or self._recognition_unproven
             or (
                 self._device != "cpu"
                 and (not self._execution_evidence_finalized or self._execution_evidence is None)
@@ -468,6 +473,10 @@ class OnnxOcrAdapter:
 
     def extract_png(self, image_png: bytes) -> OcrTextResult:
         with self._lock:
+            if self._recognition_unproven:
+                raise EngineRuntimeUnavailableError(
+                    "The OCR session ended without running its recognition models."
+                )
             self._retry_pending_cleanup()
             return self._extract_png_locked(image_png)
 
@@ -563,6 +572,106 @@ class OnnxOcrAdapter:
             ) from error
         self._execution_proof = proof
 
+    def finish_without_recognition(self) -> OcrProvenance:
+        """Close the evidence of a run in which no page had text, and return its provenance.
+
+        No page ran the recognition models, so only the sessions that ran (text
+        detection) can be evidenced, and each of them must show DirectML execution on
+        the selected device. The pipeline is not kept for reuse: its recognition
+        sessions are still unproven. A run that records an execution proof still
+        requires evidence from every session.
+        """
+
+        with self._lock:
+            if self._device != "cpu" and not self._execution_evidence_finalized:
+                self._finish_evidence_without_recognition()
+            return self.provenance()
+
+    def discard_open_evidence(self) -> None:
+        """End the profiling of a run that stopped before its evidence was closed.
+
+        Between pages without text the evidence stays open, so a cancellation or a
+        failure outside this adapter would leave its profile files behind. The run
+        already ends with its own error; a failed cleanup does not replace it.
+        """
+
+        with self._lock:
+            if (
+                self._pipeline is not None
+                and self._device != "cpu"
+                and not self._execution_evidence_finalized
+            ):
+                self._abort_provider_evidence(self._pipeline)
+
+    def _finish_evidence_without_recognition(self) -> None:
+        pipeline = self._pipeline
+        ran_sessions_only = self._execution_proof_context is None
+        try:
+            self._finalize_provider_evidence(pipeline, ran_sessions_only=ran_sessions_only)
+        except Exception as error:
+            replacement = self._inference_failure(error, pipeline, "provider-evidence")
+            if replacement is error:
+                raise
+            raise replacement from error
+        self._recognition_unproven = ran_sessions_only
+
+    def _finalize_provider_evidence(
+        self, pipeline: Any, *, ran_sessions_only: bool = False
+    ) -> None:
+        self._report_stage("ocr-provider-evidence-start")
+        finalize = getattr(self._provider_evidence_adapter, "finalize", None)
+        if not callable(finalize):
+            raise EngineRuntimeUnavailableError(
+                "DML execution evidence finalization is unavailable."
+            )
+        evidence = (
+            finalize(pipeline, ran_sessions_only=True) if ran_sessions_only else finalize(pipeline)
+        )
+        if not self._verify_evidence.execute(evidence):
+            raise EngineRuntimeUnavailableError(
+                "DML execution evidence contained zero assigned DML nodes."
+            )
+        self._execution_evidence = evidence
+        self._execution_evidence_finalized = True
+        if self._model_digest is None:
+            self._model_digest = directory_digest(
+                self.model_dir, TEXT_RECOGNITION_REQUIRED_MODEL_FILES
+            )
+        self._finalize_execution_proof()
+        self._report_stage(
+            ocr_provider_evidence_stage(
+                self._execution_evidence.dml_node_count,
+                self._execution_evidence.cpu_node_count,
+            )
+        )
+
+    def _inference_failure(
+        self, error: Exception, pipeline: Any | None, failure_stage: str
+    ) -> Exception:
+        """The exception to raise for a failure before the page result is built.
+
+        Returns ``error`` itself when it is raised unchanged.
+        """
+
+        self._report_stage(ocr_stage_failure(failure_stage, error))
+        if self._device == "cpu":
+            return error
+        cleanup_error = self._abort_provider_evidence(pipeline)
+        primary_code = {
+            "pipeline-create": "ocr_pipeline_init_failed",
+            "predict": "ocr_prediction_failed",
+            "provider-evidence": "ocr_execution_evidence_failed",
+        }.get(failure_stage, "ocr_inference_failed")
+        if cleanup_error is not None:
+            return OcrInferenceCleanupError(primary_code=primary_code, cleanup_error=cleanup_error)
+        if isinstance(error, OcrExecutionEvidenceError):
+            return error
+        return EngineRuntimeUnavailableError(
+            "DirectML OCR execution failed while a GPU provider was available; "
+            "a separate CPU-only pipeline retry is disabled: "
+            f"{type(error).__name__}: {error}"
+        )
+
     def _extract_png_locked(self, image_png: bytes) -> OcrTextResult:
         self._report_stage("ocr-probe-start")
         probe = self.probe()
@@ -585,54 +694,21 @@ class OnnxOcrAdapter:
                     results = self._predict(pipeline, image_png)
                 alignment_records = collector.records
             self._report_stage("ocr-predict-complete")
+            evidence_pending = False
             if self._device != "cpu" and not self._execution_evidence_finalized:
-                failure_stage = "provider-evidence"
-                self._report_stage("ocr-provider-evidence-start")
-                finalize = getattr(self._provider_evidence_adapter, "finalize", None)
-                if not callable(finalize):
-                    raise EngineRuntimeUnavailableError(
-                        "DML execution evidence finalization is unavailable."
-                    )
-                evidence = finalize(pipeline)
-                if not self._verify_evidence.execute(evidence):
-                    raise EngineRuntimeUnavailableError(
-                        "DML execution evidence contained zero assigned DML nodes."
-                    )
-                self._execution_evidence = evidence
-                self._execution_evidence_finalized = True
-                if self._model_digest is None:
-                    self._model_digest = directory_digest(
-                        self.model_dir, TEXT_RECOGNITION_REQUIRED_MODEL_FILES
-                    )
-                self._finalize_execution_proof()
-                self._report_stage(
-                    ocr_provider_evidence_stage(
-                        self._execution_evidence.dml_node_count,
-                        self._execution_evidence.cpu_node_count,
-                    )
-                )
+                if paddle_results_found_no_text(results):
+                    # Nothing was detected, so the recognition models did not run and
+                    # their evidence cannot be read yet; the first page that runs them
+                    # closes the evidence for this page too.
+                    evidence_pending = True
+                else:
+                    failure_stage = "provider-evidence"
+                    self._finalize_provider_evidence(pipeline)
         except Exception as error:
-            self._report_stage(ocr_stage_failure(failure_stage, error))
-            if self._device == "cpu":
+            replacement = self._inference_failure(error, pipeline, failure_stage)
+            if replacement is error:
                 raise
-            cleanup_error = self._abort_provider_evidence(pipeline)
-            primary_code = {
-                "pipeline-create": "ocr_pipeline_init_failed",
-                "predict": "ocr_prediction_failed",
-                "provider-evidence": "ocr_execution_evidence_failed",
-            }.get(failure_stage, "ocr_inference_failed")
-            if cleanup_error is not None:
-                raise OcrInferenceCleanupError(
-                    primary_code=primary_code,
-                    cleanup_error=cleanup_error,
-                ) from error
-            if isinstance(error, OcrExecutionEvidenceError):
-                raise
-            raise EngineRuntimeUnavailableError(
-                "DirectML OCR execution failed while a GPU provider was available; "
-                "a separate CPU-only pipeline retry is disabled: "
-                f"{type(error).__name__}: {error}"
-            ) from error
+            raise replacement from error
         result_failure_code = "ocr_provenance_failed"
         try:
             if self._model_digest is None:
@@ -698,7 +774,9 @@ class OnnxOcrAdapter:
                 profile_spec_sha256=self._profile.profile_spec_sha256,
                 layout_evidence=layout_evidence,
                 page_route=page_route,
-                provenance=OcrProvenance(
+                provenance=None
+                if evidence_pending
+                else OcrProvenance(
                     status="resolved",
                     engine="text-recognition",
                     model=self._profile.model,
@@ -707,6 +785,7 @@ class OnnxOcrAdapter:
                     profile_id=self._profile.profile_id,
                     profile_spec_sha256=self._profile.profile_spec_sha256,
                 ),
+                execution_evidence_pending=evidence_pending,
             )
         except PaddleResultNormalizationError as error:
             self._report_stage(ocr_stage_failure("normalize", error))

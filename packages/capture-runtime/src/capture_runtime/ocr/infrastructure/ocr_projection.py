@@ -884,6 +884,8 @@ class _OcrProjectionBuilder:
         return self.default_provenance
 
     def observation_provenance(self, observation: object) -> OcrProvenance:
+        if getattr(observation, "execution_evidence_pending", False):
+            raise OcrProjectionError("OCR observation execution evidence is still open")
         model = getattr(observation, "model", None)
         digest = getattr(observation, "digest", None)
         device = getattr(observation, "device", None)

@@ -1289,15 +1289,21 @@ class StandaloneRuntimeCaptureExtractor:
 
     @staticmethod
     def _time_segments(result: WorkerRunResult) -> list[RawCaptureSegment]:
+        # Only timed segments become raw segments, numbered after the filter so that a
+        # segment without times leaves no gap in the order.
+        timed = [
+            (item.text, item.start_ms, item.end_ms)
+            for item in result.segments
+            if item.start_ms is not None and item.end_ms is not None
+        ]
         return [
             RawCaptureSegment(
                 segment_id=f"segment-{index + 1}",
                 order=index,
-                locator=TimeLocator(start_ms=item.start_ms, end_ms=item.end_ms),
-                text=item.text,
+                locator=TimeLocator(start_ms=start_ms, end_ms=end_ms),
+                text=text,
             )
-            for index, item in enumerate(result.segments)
-            if item.start_ms is not None and item.end_ms is not None
+            for index, (text, start_ms, end_ms) in enumerate(timed)
         ]
 
     def _extract_sync(
@@ -1575,6 +1581,11 @@ def _unique_warnings(warnings: list[str]) -> list[str]:
 
 
 def _projection_segments(projection: CaptureOcrProjection) -> list[RawCaptureSegment]:
+    # Only recognized pages become segments, and segment order counts segments, not
+    # pages: an empty page before a recognized one leaves no gap in the order.
+    recognized = [
+        page for page in projection.pages if page.status is OcrPageStatus.RECOGNIZED and page.text
+    ]
     return [
         RawCaptureSegment(
             segment_id=f"page-{page.page}",
@@ -1582,8 +1593,7 @@ def _projection_segments(projection: CaptureOcrProjection) -> list[RawCaptureSeg
             locator=PageLocator(page=page.page),
             text=page.text,
         )
-        for index, page in enumerate(projection.pages)
-        if page.status is OcrPageStatus.RECOGNIZED and page.text
+        for index, page in enumerate(recognized)
     ]
 
 
