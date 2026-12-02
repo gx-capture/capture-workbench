@@ -35,7 +35,7 @@ from capture_runtime.contracts import (
     TimeLocator,
     project_source_text,
 )
-from capture_runtime.problem_registry import DEFAULT_FAILURE_CODE_REGISTRY
+from capture_runtime.problem_registry import reported_retryable
 from capture_runtime.processing_error import CaptureProcessingError
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_model_not_installed_message,
@@ -424,7 +424,7 @@ class ProgressiveCaptureProcessor:
                 raise CaptureProcessingError(
                     failure.message,
                     code=failure.code,
-                    retryable=_reported_retryable(failure),
+                    retryable=reported_retryable(failure.code, failure.retryable),
                     stage=failure.stage or "extraction",
                 )
             if not any(event.event_type is CaptureEventType.COMPLETED for event in events):
@@ -907,19 +907,6 @@ def _checkpoint_event(payload: bytes) -> ProgressiveSessionEvent:
         partial_revision=int(value["partialRevision"]),
         covered_until_ms=int(value["coveredUntilMs"]),
     )
-
-
-def _reported_retryable(failure: OperationFailure) -> bool:
-    """The registered value of the worker's failure code, else the worker's own.
-
-    The runtime's registry decides what the host reads, whichever worker build
-    is installed; a code the registry does not fix keeps the worker's value.
-    """
-
-    definition = DEFAULT_FAILURE_CODE_REGISTRY.get(failure.code)
-    if definition is None or definition.retryable is None:
-        return failure.retryable
-    return definition.retryable
 
 
 def _failure_event(payload: bytes) -> ProgressiveSessionEvent:

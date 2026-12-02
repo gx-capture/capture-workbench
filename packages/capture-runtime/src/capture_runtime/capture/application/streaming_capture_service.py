@@ -1101,9 +1101,9 @@ def _find_ocr_worker_failure(error: BaseException) -> OcrWorkerFailure | None:
 def _requirement_unavailable_retryable(error: BaseException) -> bool:
     """Only an engine check that timed out can pass the next time.
 
-    An engine, speech model or OCR compute plan that is not installed and ready
-    needs an installation, and an unavailable structuring provider has causes
-    of both kinds, so neither is retryable (see `requirement_unavailable` in the
+    An engine or speech model that is not installed and ready needs an
+    installation, and an unavailable structuring provider has causes of both
+    kinds, so neither is retryable (see `requirement_unavailable` in the
     failure code registry).
     """
 

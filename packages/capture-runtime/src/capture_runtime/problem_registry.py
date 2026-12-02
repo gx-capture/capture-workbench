@@ -388,9 +388,10 @@ DEFAULT_FAILURE_CODE_REGISTRY = FailureCodeRegistry(
             "requirement_unavailable",
             "A runtime requirement the capture needs is unavailable.",
             # Per failure: an engine check that timed out can pass the next
-            # time; an engine, speech model or OCR compute plan that is not
-            # installed and ready needs an installation; an unavailable
-            # structuring provider has causes of both kinds and is not.
+            # time; an engine or speech model that is not installed and ready
+            # needs an installation; an unavailable structuring provider has
+            # causes of both kinds and is not. An OCR capture reports its
+            # engine causes as ocr_runtime_unavailable.
             retryable=None,
         ),
         _failure(
@@ -438,9 +439,10 @@ DEFAULT_FAILURE_CODE_REGISTRY = FailureCodeRegistry(
         _failure(
             "ocr_runtime_unavailable",
             "The OCR runtime was unavailable before completing all pages.",
-            # One code for an engine that is not installed, a compute plan
-            # that is gone, an engine check that timed out and an engine
-            # runtime error: the cause cannot be told.
+            # One code for an engine that is not installed and ready, a
+            # compute plan that is unavailable or no longer valid, an engine
+            # check that timed out and an engine runtime error: the cause
+            # cannot be told.
             retryable=False,
         ),
         # Capture: progressive transcription of a recording. A worker that
@@ -628,6 +630,21 @@ def failure_retryable(code: str) -> bool:
     return DEFAULT_FAILURE_CODE_REGISTRY.retryable(code)
 
 
+def reported_retryable(code: str, worker_value: bool) -> bool:
+    """The value a host reads for a failure a worker process reported.
+
+    The registered value of a code whose failures are all alike, whichever
+    worker build is installed, so an older worker cannot report a stale value;
+    a code the registry leaves to the call site, or does not know, keeps the
+    worker's value.
+    """
+
+    definition = DEFAULT_FAILURE_CODE_REGISTRY.get(code)
+    if definition is None or definition.retryable is None:
+        return worker_value
+    return definition.retryable
+
+
 __all__ = [
     "DEFAULT_FAILURE_CODE_REGISTRY",
     "DEFAULT_PROBLEM_REGISTRY",
@@ -637,4 +654,5 @@ __all__ = [
     "ProblemRegistry",
     "ProblemRegistryError",
     "failure_retryable",
+    "reported_retryable",
 ]
