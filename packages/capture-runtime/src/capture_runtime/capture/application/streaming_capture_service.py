@@ -76,6 +76,7 @@ from capture_runtime.ocr.infrastructure.ocr_execution_proof import (
 )
 from capture_runtime.ocr.infrastructure.ocr_projection import OcrPipeline
 from capture_runtime.ocr.infrastructure.ocr_worker_result import OcrWorkerFailure
+from capture_runtime.problem_registry import failure_retryable
 from capture_runtime.processing_error import CaptureProcessingError
 from capture_runtime.provisioning.infrastructure.engine_installation import (
     ExtractionRuntimeUnavailableError,
@@ -538,23 +539,23 @@ class StreamingCaptureService:
             if operation.status is CaptureStatus.CANCELLED:
                 return
             if operation.source is None:
-                raise CaptureProcessingError("finalized streaming source is unavailable")
+                raise CaptureProcessingError.from_registry(
+                    "finalized streaming source is unavailable", code="extraction_failed"
+                )
             source_path = self.repository.source_path(operation.ingestion_id)
             processor = self._processor
             request = self.repository.capture_request(capture_id)
             identify_speakers = request.identify_speakers
             if identify_speakers and operation.kind is not CaptureSourceKind.RECORDING:
-                raise CaptureProcessingError(
+                raise CaptureProcessingError.from_registry(
                     "Speaker identification is only valid for recordings.",
                     code="invalid_speaker_identification",
-                    retryable=False,
                 )
             spoken_language = request.spoken_language
             if spoken_language is not None and operation.kind is not CaptureSourceKind.RECORDING:
-                raise CaptureProcessingError(
+                raise CaptureProcessingError.from_registry(
                     "A spoken language is only valid for recordings.",
                     code="invalid_spoken_language",
-                    retryable=False,
                 )
             if operation.kind is CaptureSourceKind.RECORDING:
                 await self._retire(self._release_warm_ocr_worker())
@@ -594,10 +595,9 @@ class StreamingCaptureService:
                 )
             else:
                 # No extractor for this kind is configured, so a retry fails too.
-                raise CaptureProcessingError(
+                raise CaptureProcessingError.from_registry(
                     "The selected capture kind is unavailable in this runtime.",
                     code="extraction_runtime_unavailable",
-                    retryable=False,
                 )
             raw = extraction.raw
             self.repository.write_raw(capture_id, raw)
@@ -625,7 +625,7 @@ class StreamingCaptureService:
                     self._publish_execution_proof(capture_id, operation.kind.value, extraction)
         except asyncio.CancelledError:
             if not cancellation.is_set() and not self._shutting_down:
-                self._fail(
+                self._fail_as_registered(
                     capture_id,
                     "capture_interrupted",
                     "The capture was interrupted.",
@@ -654,12 +654,11 @@ class StreamingCaptureService:
                 ocr_projection=error.projection,
             )
         except OcrSourcePreflightError:
-            self._fail(
+            self._fail_as_registered(
                 capture_id,
                 "ocr_source_preflight_failed",
                 "OCR source preflight failed.",
                 stage="extraction",
-                retryable=False,
             )
         except RecordingWorkerFailure as error:
             diagnostics = error.diagnostics
@@ -675,24 +674,22 @@ class StreamingCaptureService:
                     cause=error.__cause__,
                     elapsed_ms=capture_elapsed_ms(operation.created_at, self._clock.now()),
                 )
-            self._fail(
+            self._fail_as_registered(
                 capture_id,
                 error.code,
                 _RECORDING_WORKER_FAILED[error.code],
                 stage="extraction",
-                retryable=False,
             )
         except PdfPageSelectionError as error:
             # The source and the page limit decide this, so a retry fails the same way.
-            self._fail(
+            self._fail_as_registered(
                 capture_id,
                 "invalid_pdf_page_selection",
                 str(error)[:500] or "PDF page selection is invalid.",
                 stage="extraction",
-                retryable=False,
             )
         except StructuringValidationError:
-            self._fail(
+            self._fail_as_registered(
                 capture_id,
                 "structuring_invalid_output" if raw_written else "extraction_failed",
                 (
@@ -702,31 +699,23 @@ class StreamingCaptureService:
                 ),
                 stage="structuring" if raw_written else "extraction",
             )
-        except SpeechModelNotInstalledError as error:
-            # The generic requirement handler below drops the message and retries.
-            self._fail(
-                capture_id,
-                "requirement_unavailable",
-                _safe_failure_message(error),
-                stage="extraction",
-                retryable=False,
-            )
         except (RuntimeUnavailableError, ExtractionRuntimeUnavailableError) as error:
             self._fail(
                 capture_id,
                 "requirement_unavailable",
                 _safe_failure_message(error),
                 stage="structuring" if raw_written else "extraction",
+                retryable=_requirement_unavailable_retryable(error),
             )
         except ProgressiveDecoderError as error:
-            self._fail(
+            self._fail_as_registered(
                 capture_id,
                 "progressive_decode_failed",
                 _safe_failure_message(error),
                 stage="extraction",
             )
         except ValidationError:
-            self._fail(
+            self._fail_as_registered(
                 capture_id,
                 "structuring_invalid_output" if raw_written else "extraction_output_invalid",
                 (
@@ -737,14 +726,14 @@ class StreamingCaptureService:
                 stage="structuring" if raw_written else "extraction",
             )
         except ProgressiveAudioError as error:
-            self._fail(
+            self._fail_as_registered(
                 capture_id,
                 "progressive_session_failed",
                 _safe_failure_message(error),
                 stage="extraction",
             )
         except StreamingTransitionError as error:
-            self._fail(
+            self._fail_as_registered(
                 capture_id,
                 "structuring_failed" if raw_written else "extraction_failed",
                 _safe_failure_message(error),
@@ -758,7 +747,7 @@ class StreamingCaptureService:
                 "structuring" if raw_written else "extraction",
                 type(error).__name__,
             )
-            self._fail(
+            self._fail_as_registered(
                 capture_id,
                 "structuring_failed" if raw_written else "extraction_failed",
                 "Capture structuring failed." if raw_written else _EXTRACTION_FAILED,
@@ -775,10 +764,9 @@ class StreamingCaptureService:
     ) -> CaptureExtractionOutcome:
         extractor = self._extractor
         if extractor is None:
-            raise CaptureProcessingError(
+            raise CaptureProcessingError.from_registry(
                 "The capture extractor is unavailable.",
                 code="extraction_runtime_unavailable",
-                retryable=False,
             )
         if cancellation.is_set():
             raise asyncio.CancelledError
@@ -794,28 +782,25 @@ class StreamingCaptureService:
                 prefix = content[:SNIFF_BYTES]
             sniffed = extractor.sniff(prefix)
         except UnsupportedMediaError as error:
-            raise CaptureProcessingError(
+            raise CaptureProcessingError.from_registry(
                 "Uploaded source content is not a supported capture kind.",
                 code="unsupported_media_type",
-                retryable=False,
             ) from error
         except OSError as error:
-            raise CaptureProcessingError(
+            raise CaptureProcessingError.from_registry(
                 "Ingested source content could not be opened.",
                 code="ingestion_source_unavailable",
             ) from error
         if sniffed.kind is not declared_kind:
-            raise CaptureProcessingError(
+            raise CaptureProcessingError.from_registry(
                 "Uploaded source content does not match its declared capture kind.",
                 code="source_kind_mismatch",
-                retryable=False,
             )
         request = self.repository.capture_request(capture_id)
         if request.pdf_page_numbers is not None and declared_kind is not CaptureSourceKind.PDF:
-            raise CaptureProcessingError(
+            raise CaptureProcessingError.from_registry(
                 "PDF page selection is only valid for PDF sources.",
                 code="invalid_pdf_page_selection",
-                retryable=False,
             )
 
         def report_progress(
@@ -888,10 +873,9 @@ class StreamingCaptureService:
             )
         raw = extraction.raw
         if not raw.segments:
-            raise CaptureProcessingError(
+            raise CaptureProcessingError.from_registry(
                 "Extraction produced no non-empty content.",
                 code="extraction_no_text",
-                retryable=False,
             )
         partial = PartialCapture(
             capture_id=capture_id,
@@ -1037,14 +1021,21 @@ class StreamingCaptureService:
                 duration_ms=event.duration_ms,
             )
 
+    def _fail_as_registered(
+        self, capture_id: str, code: str, message: str, *, stage: str = "extraction"
+    ) -> None:
+        """Fail the capture; whether trying again can succeed is its code's registered value."""
+
+        self._fail(capture_id, code, message, stage=stage, retryable=failure_retryable(code))
+
     def _fail(
         self,
         capture_id: str,
         code: str,
         message: str,
         *,
-        stage: str = "extraction",
-        retryable: bool = True,
+        stage: str,
+        retryable: bool,
         ocr_projection: CaptureOcrProjection | None = None,
     ) -> None:
         with suppress(StreamingRecordNotFoundError):
@@ -1105,6 +1096,18 @@ def _find_ocr_worker_failure(error: BaseException) -> OcrWorkerFailure | None:
             return current
         current = current.__cause__ or current.__context__
     return None
+
+
+def _requirement_unavailable_retryable(error: BaseException) -> bool:
+    """Only an engine check that timed out can pass the next time.
+
+    An engine, speech model or OCR compute plan that is not installed and ready
+    needs an installation, and an unavailable structuring provider has causes
+    of both kinds, so neither is retryable (see `requirement_unavailable` in the
+    failure code registry).
+    """
+
+    return isinstance(error, RequirementResolutionTimeoutError)
 
 
 def _safe_failure_message(error: BaseException) -> str:

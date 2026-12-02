@@ -64,6 +64,7 @@ from capture_runtime.contracts import (
     StartCapture,
 )
 from capture_runtime.diagnostic_log import capture_elapsed_ms, record_capture_ended
+from capture_runtime.problem_registry import failure_retryable
 from capture_runtime.storage.common import (
     project_stored_capture,
     project_stored_capture_kind,
@@ -241,6 +242,7 @@ class StreamingRepository:
                                             "Streaming source content is unavailable after restart."
                                         ),
                                         stage="input",
+                                        retryable=failure_retryable("ingestion_source_unavailable"),
                                     ),
                                 )
                 except OSError:

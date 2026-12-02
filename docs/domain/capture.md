@@ -42,6 +42,8 @@ Runtime 在 App 資料目錄下的 `logs/runtime-diagnostics.log` 寫入 UTF-8 �
 
 失敗的擷取以功能命名失敗代碼：一般的擷取失敗是 `extraction_failed`，被中斷的擷取是 `capture_interrupted`，擷取輸出通不過驗證是 `extraction_output_invalid`，沒有聽到或讀到任何文字是 `extraction_no_text`（不可重試），匯入的來源讀不到是 `ingestion_source_unavailable`，runtime 沒有這種來源的擷取器是 `extraction_runtime_unavailable`（不可重試）。整段轉錄或辨識說話者時，語音辨識 worker 或說話者辨識 worker 執行失敗分別回報 `speech_recognition_worker_failed`、`speaker_identification_worker_failed`，階段 `extraction`，一律不可重試；worker 的失敗類別與 allowlist 內的階段名稱只寫進 runtime 記錄，不放進失敗內容，也不記路徑、原文或 token。引擎在期限內未完成驗證時，漸進式與整段轉錄（包括說話者辨識）都回報 `requirement_unavailable`，存下的訊息是「Runtime requirement <id> could not be resolved within the bounded timeout.」。0.10.x 存下的舊失敗代碼（`progressive_*`、來源不可用）讀取時換成現行代碼，metadata、事件與 OCR 投影的位元組不變；主機回報的失敗代碼由主機決定，即使與舊代碼相同也原樣保留，即時事件與重啟後都不換。
 
+失敗的 `retryable` 表示：不改變輸入與環境，再試一次同一個擷取可能成功。只有原因本質上是暫時的才是 `true`：資源忙碌或被中斷（`capture_interrupted`、`session_backpressure`、`session_cancelled`）、平常會回應的對象逾時（`ocr_worker_timeout`、`progressive_stall`、引擎在期限內未完成驗證的 `requirement_unavailable`）。相同輸入必定再失敗（輸出通不過驗證、來源不支援或讀不到、頁數上限、錄音解碼失敗、結構化模型以溫度 0 產生的無效結果），或從程式看不出原因（一般的 `extraction_failed`、`structuring_failed`、worker 失敗或結束）時是 `false`：不重試的主機損失較少，依 `retryable` 自動重送的主機不會無限重複同一個失敗。每個代碼的值與理由登記在失敗代碼清單（`problem_registry` 的 `DEFAULT_FAILURE_CODE_REGISTRY`），擷取各處由清單取值；只有 `requirement_unavailable` 依原因而定：引擎驗證逾時是 `true`，引擎、語音模型或 OCR 運算計畫未安裝就緒，以及結構化供應者不可用時是 `false`。`speech_recognition_worker_failed`（`false`）與 `session_failed`（`true`）的值待 #515 決定，維持現狀。runtime 內部不重試：worker 失敗即結束該筆擷取，`retryable` 只是回報給主機的判斷。
+
 ```mermaid
 classDiagram
   Ingestion : append(chunk)

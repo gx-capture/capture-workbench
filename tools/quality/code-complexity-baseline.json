@@ -753,7 +753,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/capture/application/streaming_capture_service.py",
     "symbol": "StreamingCaptureService._process",
-    "value": 34
+    "value": 33
   },
   {
     "tool": "ruff",
@@ -1460,7 +1460,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/capture/application/streaming_capture_service.py",
     "symbol": "StreamingCaptureService._process",
-    "value": 87
+    "value": 85
   },
   {
     "tool": "ruff",

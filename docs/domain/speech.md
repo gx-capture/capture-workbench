@@ -80,7 +80,7 @@ resampler at EOF. Windows span 120 seconds with 30 seconds of overlap and a
 each worker input acknowledgement before advancing; there is no compressed
 spool copy. Exact decoded sample counts enforce `max_audio_duration_ms`
 independently of metadata. Overflow fails with `worker_failed`, stage
-`extraction`, retryable `true`, as for whole-recording speech. Cancellation
+`extraction`, retryable `false`: the same recording is too long again. Cancellation
 signals the decoder, joins the active decode thread despite repeated task
 cancellation, then closes the iterator/container and worker exactly once.
 Probed duration remains a progress estimate. Window boundaries use cumulative

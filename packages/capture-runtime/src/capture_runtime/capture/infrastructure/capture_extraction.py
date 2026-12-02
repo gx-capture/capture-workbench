@@ -209,10 +209,9 @@ class RecordingWorkerFailure(RuntimeError):
 
 def _no_extracted_content() -> CaptureProcessingError:
     # The source decides this, so a retry produces no text either.
-    return CaptureProcessingError(
+    return CaptureProcessingError.from_registry(
         "Extraction produced no non-empty content.",
         code="extraction_no_text",
-        retryable=False,
     )
 
 
