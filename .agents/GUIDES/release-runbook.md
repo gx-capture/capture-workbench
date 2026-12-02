@@ -1,17 +1,23 @@
 # Capture Workbench release runbook
 
-Current as of 2026-12-01. This is the operational procedure for publishing a
+Current as of 2026-12-02. This is the operational procedure for publishing a
 Capture Workbench release and moving its consumers. Workflow files remain the
 source of truth for inputs.
 
 ## Current state
 
+- **0.11.1** (patch, contract unchanged) is published through the full route
+  on 2026-12-02: Route A, the release candidate, the consumer gates (no gate
+  ran: `no-impact`) and the release promotion (run 46798195564) on the same
+  day. `v0.11.1` carries the 19 assets and the stable pointer names it (release
+  manifest SHA-256 `4fa96f37…`). Details are in "Published: 0.11.1" below.
 - **0.11.0** (minor, changes the contract) is published through the full route:
   Route A on 2026-11-25, then the consumer gates (run 46545614120: Cert Prep and
   LAW) and the release promotion (run 46549548742) on 2026-12-01. `v0.11.0`
   carries the 19 assets (desktop installer and
-  `capture-release-manifest-v2.json` included) and the stable pointer names it
-  (manifest SHA-256 `47ed6eb9…`). Details are in "Published: 0.11.0" below.
+  `capture-release-manifest-v2.json` included); the stable pointer named it
+  (manifest SHA-256 `47ed6eb9…`) until 0.11.1. Details are in "Published:
+  0.11.0" below.
 - **0.9.0** (2026-11-03) took the full route before 0.11.0 (release
   candidate 41649253900, consumer gates 41659676388, release promotion
   41666190542), so `v0.9.0` carries `capture-release-manifest-v1.json` and the
@@ -29,11 +35,19 @@ source of truth for inputs.
 - Releases after 0.8.0 publish no Java SDK. Maven publication was removed on
   2026-10-31 (no consumer used it); versions through 0.8.0 stay on GitHub
   Packages.
-- Both consumers' `main` branches pin 0.11.0: Cert Prep
+- Both consumers adopted 0.11.0: Cert Prep
   (`WodenWang820118/cert-prep#159` and `WodenWang820118/cert-prep#160`, merged
   2026-11-25) and LAW (`WodenWang820118/gx.law-prep#405`, merged 2026-11-26; its
   remaining naming work is tracked in
-  [#477](https://github.com/gx-capture/capture-workbench/issues/477)).
+  [#477](https://github.com/gx-capture/capture-workbench/issues/477)). Their
+  0.11.1 bumps are `WodenWang820118/cert-prep#170` and
+  `WodenWang820118/gx.law-prep#468` (see "Published: 0.11.1").
+- The consumers' `Capture bump` workflows cannot open pull requests: since
+  2026-12-02 GitHub does not let `GITHUB_TOKEN` create them in either
+  repository. The branch push still works, and the bump pull request is opened
+  by hand (the workflows' change to open an issue with the pull-request link
+  instead is `WodenWang820118/cert-prep#171` and
+  `WodenWang820118/gx.law-prep#469`).
 - The workspace runs Nx 24 with task-based affected. The pull request `checks`
   job and `pnpm run verify:affected` lint, type-check, and unit-test only the
   projects a change affects. Push CI on `main` still verifies every project.
@@ -57,6 +71,60 @@ source of truth for inputs.
   `build-release-artifacts` also runs `verify-speech-recognition-cpu-boundary`.
   Push CI on `main` builds and probes it too. Size budgets still cover only
   the runtime executable and the NSIS installer.
+
+## Published: 0.11.1 (patch)
+
+- Published on 2026-12-02 through Route A and then the full route, all on the
+  same day. Source commit `5a15c47e` (merge commit of PR #528); model-source tag
+  `capture-runtime-model-sources-v0.11.1` on `ff7bf46f`; push CI on the source
+  commit 46561956721. Package candidate 46562027525 (candidate `cfec3b5e…`,
+  manifest `8c97007d…`), runtime candidate 46564630788 (`model-enabled`;
+  candidate `14ed2a4b…`, manifest `d6958458…`), package promote 46788291428,
+  runtime promote 46788649818 (`registries`). The contract set (`7802e8b8…`)
+  and the document schema (`7d2262f1…`) are unchanged; see the 0.11.1 entry of
+  `CHANGELOG.md` for the fixes.
+- Full route: release candidate 46791261123 (candidate `ea23100c…`, manifest
+  `7a21af97…`) passed every job, `verify-windows-install` included. It was
+  dispatched right after Route A, while `main` was still the source commit.
+  `contract-impact.json` classifies it `no-impact` against 0.11.0, so the
+  consumer gates run (46797999291) dispatched no gate and only wrote the
+  ledger. The release promotion (46798195564, `all`) passed every job:
+  `v0.11.1` carries the 19 assets, the stable pointer names it (release
+  manifest `4fa96f37…`), and `resolve-capture-release --mode stable` reports
+  `v0.11.1`, `no-impact`.
+- `cpu` speech pack evidence: manual transcription on 2026-12-02 (Windows 11)
+  against runtime candidate 46564630788. With
+  `CAPTURE_SPEECH_RECOGNITION_VARIANT=cpu` and the model left on `auto`, speech
+  showed `installable` with `downloadBytes` 3,745,002,865. The installation
+  completed in 195 s and `active.json` names `contentId` `cpu`. A 37.6 s `zh`
+  recording transcribed in 33.4 s end to end: provenance `tea-asr-1.1-mini` /
+  `cpu`, 5 ordered, time-located segments, no warnings. Only the `cpu`
+  content's worker was served on loopback, checked against the candidate
+  catalog; the candidate's executable, catalog and CPU archive matched the
+  candidate checksums. Downloading the candidate's members over range requests
+  failed once overnight on a DNS error and finished on a retry the next morning.
+- Full local model check (`verify-release-model-candidate`): required, because
+  OCR and speech worker code changed since 0.11.0. It passed on 2026-12-02 at
+  the source commit with every worker rebuilt (`--skip-nx-cache`), in 38
+  minutes:
+  - OCR: `text-recognition` / `pp-ocrv6-medium` / `directml`;
+  - speech: `tea-asr-1.1` / `cuda` on the private fixture, 106 ordered segments;
+  - the `cpu` pack: `tea-asr-1.1-mini` / `cpu` on the same fixture, 126 ordered
+    segments.
+  Evidence `model-probe-evidence.json` (hashes and counts only): SHA-256
+  `30072101…`, catalog `af5875f7…`, source lock `8de541b6…`.
+- Consumers: the `Capture bump` workflows could not open their pull requests,
+  because GitHub no longer lets `GITHUB_TOKEN` create them in Cert Prep or LAW
+  (2026-12-02).
+  - Cert Prep's workflow pushed `bot/capture-bump-0.11.1`; its pull request was
+    opened by hand (`WodenWang820118/cert-prep#170`, `pnpm ci:local` passed).
+  - LAW's bot commit first failed at the pre-commit hook on the Linux runner,
+    which needs the WebKitGTK libraries and the Tauri sidecar placeholders. A
+    run from the fixed workflow pushed the branch, and its pull request was
+    opened by hand (`WodenWang820118/gx.law-prep#468`).
+  - LAW's `ci:local` also needed the bodies its fixture-runtime and Tauri
+    tests compare with re-recorded from the published 0.11.1 runtime; only
+    the version, the 0.11.1 engine artifacts and the download sizes changed.
 
 ## Published: 0.11.0 (minor, changes the contract)
 
