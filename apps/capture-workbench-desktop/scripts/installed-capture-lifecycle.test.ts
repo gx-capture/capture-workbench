@@ -746,8 +746,8 @@ test('a helper past its timeout is first asked to stop, and stops by itself', as
 
 test('a helper that does not stop after the request is killed after the grace time', async () => {
   await assert.rejects(
-    firstValueFrom(runWindowHelper(fakeHelper("setInterval(() => undefined, 1000);", 200, 300))),
-    /timed out after 200 ms and was killed after it did not stop within 300 ms\./u,
+    firstValueFrom(runWindowHelper(fakeHelper("process.stderr.write('WINDOW_HELPER_PHASE:compile-'); setTimeout(() => process.stderr.write('start\\n'), 10); console.log('WINDOW_HELPER_PHASE:wrong-stream'); setInterval(() => undefined, 1000);", 200, 300))),
+    /Window helper phase: compile-start\. Window helper timed out after 200 ms and was killed after it did not stop within 300 ms\./u,
   );
 });
 
@@ -774,7 +774,7 @@ test('only a killed drop helper may have left the mouse button pressed, and the 
   assert.equal(windowHelperInvocation('installed-window-input.ps1', [], helperEnvironment(), 1_000).pressesMouseButton, false);
 });
 
-test('the key and drop helpers compile, and refuse a PID that is no longer the QA app before any window or input', { skip: process.platform !== 'win32' }, async () => {
+test('the key and drop helpers compile, and refuse a PID that is no longer the QA app before any window or input', { skip: process.platform !== 'win32' }, async (t) => {
   const gone = { pid: endedProcessId(), createdFileTime: appCreated };
   const sources = join(helperEnvironment().temporary, 'sources');
   for (const [script, args] of [
@@ -782,11 +782,17 @@ test('the key and drop helpers compile, and refuse a PID that is no longer the Q
     ['installed-window-input.ps1', windowActivateArguments(gone)],
     ['installed-window-drop.ps1', windowDropArguments(gone, [join(sources, 'a.pdf')], sources, 60_000)],
   ] as const) {
-    await assert.rejects(
-      firstValueFrom(runWindowHelper(windowHelperInvocation(script, args, helperEnvironment(), 60_000))),
-      /The QA app's PID no longer belongs to the process the check started; no input was sent\./u,
-      script,
-    );
+    const action = script === 'installed-window-drop.ps1' ? 'drop' : args[args.indexOf('-Action') + 1];
+    const started = performance.now();
+    try {
+      await assert.rejects(
+        firstValueFrom(runWindowHelper(windowHelperInvocation(script, args, helperEnvironment(), 60_000))),
+        /The QA app's PID no longer belongs to the process the check started; no input was sent\./u,
+        script,
+      );
+    } finally {
+      t.diagnostic(`Window helper ${script} ${action}: ${(performance.now() - started).toFixed(1)} ms (timeout 60000 ms)`);
+    }
   }
 });
 

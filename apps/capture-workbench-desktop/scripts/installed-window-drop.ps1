@@ -23,7 +23,9 @@ param(
   [Parameter(Mandatory = $true)][int]$DeadlineMs,
   [Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)][string[]]$Paths
 )
+[Console]::Error.WriteLine('WINDOW_HELPER_PHASE:script-start')
 $ErrorActionPreference = 'Stop'
+[Console]::Error.WriteLine('WINDOW_HELPER_PHASE:compile-start')
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @'
 using System;
 using System.Collections.Generic;
@@ -252,6 +254,7 @@ public static class CaptureWindowDrop {
   }
 }
 '@
+[Console]::Error.WriteLine('WINDOW_HELPER_PHASE:compile-complete')
 
 $created = [long]::Parse($AppCreatedFileTime, [Globalization.CultureInfo]::InvariantCulture)
 if (-not [CaptureWindowDrop]::IsProcess([uint32]$AppPid, $created)) { '{"ok":false,"reason":"app-process-changed"}'; exit 3 }
