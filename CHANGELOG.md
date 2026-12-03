@@ -2,21 +2,6 @@
 
 ## Unreleased
 
-### Breaking: captures without text complete
-
-A successful OCR capture with only `empty` pages, a text extraction without
-text, and a whole or progressive recording without recognised speech complete
-with empty text and zero segments. Hosts decide whether the content is useful.
-Empty captures skip structuring in every mode and return a schema-v2 structured
-document with empty arrays and text, and `structuringEngine: null`; `result`
-always contains a document. Documents with blocks require a structuring engine.
-The failure codes `ocr_no_text`, `extraction_no_text`, and
-`direct_model_retries_exhausted` are removed from the contract; exhausted
-installation download retries report `installation_io_failed`. Capture and
-installation records that 0.11.x stored with these codes read as
-`extraction_failed` and `installation_io_failed`, with their stored message,
-and are not rewritten.
-
 ### Compatibility policy
 
 Capture Workbench follows an explicit 0.x compatibility policy:
@@ -36,6 +21,95 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+## 0.12.0
+
+A minor release that changes the contract. A capture whose source has no text
+or no recognised speech completes with an empty result instead of failing, and
+the host decides what that means. A failed capture's `error.retryable` now
+states whether trying the same capture again can succeed.
+
+The contract set (`dada065e…`) and capture document schema (`4fe300bd…`)
+change from 0.11.1; the document's `schemaVersion` stays `"2"`. The text
+recognition sources are pinned to the snapshot for
+`capture-runtime-model-sources-v0.12.0` (OCR profile `ocr-6e625a2207839561`,
+since the profile carries the release version). The external model pins and
+private speech fixture are unchanged. Upgrade the runtime and its consumers
+together.
+
+### Breaking for clients and hosts: moving from 0.11.1
+
+- The contract-set SHA-256 moves from
+  `7802e8b85d45e687f2ad0ee9980f03e26b5a5ad43d9df079bfacc2ddbfa6780a` to
+  `dada065e622a6d261c8946a2e949359e31775627886b4df13583a029eb811010`.
+  The capture document schema SHA-256 moves from `7d2262f1…` to
+  `4fe300bdcf7a70dc8dd77b3a74a634b07cbd26251b2947b39b02883cb76a662a`. The
+  schema only accepts more documents than before, so documents stored earlier
+  stay valid and `schemaVersion` stays `"2"`.
+- Runtime minor 12. The Web Component requires the same runtime major and
+  minor at the readiness handshake, and the Python client requires a runtime
+  of exactly its own version, so 0.11.x clients refuse a 0.12.0 runtime and
+  the 0.12.0 clients refuse a 0.11.x runtime. Tests that quote runtime minor
+  11 move to 12.
+- A capture without text or speech completes instead of failing (see
+  "Captures without text complete" below). Where a host received
+  `ocr_no_text` or `extraction_no_text`, it now receives a completed capture
+  with empty text and zero segments.
+- The failure codes `ocr_no_text`, `extraction_no_text` and
+  `direct_model_retries_exhausted` are removed from the contract
+  (`direct_model_retries_exhausted` has not been reported since 0.11.1;
+  exhausted download retries report `installation_io_failed`). The worker
+  stages `ocr-output-empty`, `speech-output-empty-window` and
+  `speech-model-load-cpu-fallback-float32` are removed as well. Decoders and
+  tests that list failure codes or worker stages drop them.
+- A completed capture's `result` always contains a structured document. A
+  document without blocks has `structuringEngine: null`, and a document with
+  blocks requires a structuring engine: both clients refuse a
+  `structuringEngine` without blocks and blocks without one.
+- Capture and installation records that an earlier runtime stored with the
+  removed failure codes read as `extraction_failed` and
+  `installation_io_failed`, with their stored message and stage, and are not
+  rewritten.
+
+### Consumers
+
+- Cert Prep and LAW Prep pin the runtime, the Web Component
+  (`@gx-capture/capture-workbench-ui`), `@gx-capture/capture-runtime-client`,
+  Python's `capture-runtime-client` and `capture-sidecar-launcher` to 0.12.0
+  wherever used, and update both digests. The Web Component's required
+  runtime minor is 12. The Python SDK checks the exact runtime version.
+- Hosts decide how they treat a capture without text when they adopt 0.12.0.
+  The runtime reports it as completed, with empty text and zero segments (for
+  OCR, every page `empty`), never as a failure. A host that showed the removed
+  failure codes as "nothing recognised", or refused such a source for its
+  purpose, now makes that decision from the completed result.
+- A host that structures documents itself (`host` mode) no longer receives
+  `awaiting_structuring` for a capture without text, and its structuring
+  provider is not called for it.
+- A host that tries a failed capture again reads the corrected
+  `error.retryable` (see "A capture failure says whether trying again can
+  succeed" below).
+
+### Captures without text complete
+
+A successful OCR capture with only `empty` pages, a text extraction without
+text, and a whole or progressive recording without recognised speech (with or
+without speaker separation) complete with empty text and zero segments. Hosts
+decide whether the content is useful. Empty captures skip structuring in every
+mode and return a schema-v2 structured document with empty arrays and text,
+and `structuringEngine: null`; `result` always contains a document. Documents
+with blocks require a structuring engine. The failure codes `ocr_no_text`,
+`extraction_no_text`, and `direct_model_retries_exhausted` are removed from
+the contract; exhausted installation download retries report
+`installation_io_failed`. Capture and installation records that earlier
+runtimes stored with these codes read as `extraction_failed` and
+`installation_io_failed`, with their stored message, and are not rewritten
+(#521).
+
+The Workbench shows 「沒有辨識到文字。」 for a document or image and
+「沒有辨識到語音。」 for a recording that completed without text, and the
+Desktop App's library stores such an OCR capture as completed with every page
+`empty` (#521).
+
 ### A capture failure says whether trying again can succeed
 
 A failed capture's `error.retryable` now means that the same capture, with the
@@ -43,7 +117,7 @@ same input and environment, may succeed when tried again. It was true whenever
 the code that failed the capture did not say otherwise, so failures that the
 same input always repeats asked hosts to try again. Every capture failure now
 states the value, and the failure code registry records it for each code. The
-contract's shape is unchanged; only these reported values change:
+contract's shape is unchanged; only these reported values change (#531):
 
 - `true` → `false`: `extraction_failed`, `extraction_output_invalid`,
   `ingestion_source_unavailable` (a source that could not be opened),
@@ -71,6 +145,17 @@ A failure a speech session worker reports, and a page failure in an OCR
 projection that an installed OCR worker reports, carry the registered value
 whichever worker build is installed. The runtime still never retries inside
 itself.
+
+### For maintainers
+
+- The dev-server preview has the scenarios `empty-document` and
+  `silent-recording` for a capture that completes without text (#521).
+- The installed capture lifecycle test's key and drop window helpers write
+  the phase they reached to stderr, a helper that times out names its last
+  phase, and the test prints each helper call's duration. No timeout or
+  behaviour changes (#534).
+- The release procedure names the command that starts LAW Prep's Capture
+  bump, since LAW's workflows no longer run on a schedule (#533).
 
 ## 0.11.1
 
