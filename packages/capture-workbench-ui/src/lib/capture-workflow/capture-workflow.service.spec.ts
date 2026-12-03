@@ -12,6 +12,7 @@ import { CaptureReconciliationService } from './capture-reconciliation.service';
 import { CaptureWorkbenchStoreHelpers } from './capture-workbench-store-helpers';
 import {
   DOCUMENT,
+  RAW,
   PARTIAL,
   fakeClient,
   streamingEvent,
@@ -87,6 +88,20 @@ describe('CaptureWorkflowService', () => {
       ]),
     );
     expect(client.getResult).toHaveBeenCalledTimes(2);
+  });
+
+  it('completes an empty document without requesting host structuring', async () => {
+    const raw = { ...RAW, segments: [], sourceText: '' };
+    const document = { ...DOCUMENT, rawSegments: [], blocks: [], sourceText: '', targetText: '', structuringEngine: null };
+    const client = fakeClient({
+      startCapture: vi.fn(() => of(streamingOperation('completed'))),
+      getResult: vi.fn(() => of({ operation: streamingOperation('completed'), raw, result: document })),
+    });
+    configure(client);
+    workflow.enqueueFiles([new File(['pdf'], 'empty.pdf', { type: 'application/pdf' })]);
+    await vi.waitFor(() => expect(workflow.tasks()[0]?.status).toBe('completed'));
+    expect(workflow.tasks()[0]?.result).toEqual(document);
+    expect(workflow.tasks()[0]?.error).toBeUndefined();
   });
 
   it('completes a capture through the public workflow facade', async () => {

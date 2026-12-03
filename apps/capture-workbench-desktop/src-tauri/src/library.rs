@@ -1248,6 +1248,56 @@ mod tests {
     }
 
     #[test]
+    fn completed_evidence_whose_pages_have_no_text_is_stored() {
+        let mut value = serde_json::to_value(completed_evidence()).expect("evidence json");
+        value["pages"][0]["status"] = serde_json::json!("empty");
+        value["pages"][0]["normalizedCharCount"] = serde_json::json!(0);
+        value["pages"][0]["confidence"] = serde_json::Value::Null;
+        value["summary"]["normalizedCharCount"] = serde_json::json!(0);
+        let evidence = sealed_evidence(value);
+        let directory = tempfile::tempdir().expect("temporary app data");
+        let library = LibraryStore::open(directory.path()).expect("library");
+        let created = library
+            .create_source(LibrarySourceInput {
+                file_name: "blank.pdf".into(),
+                media_type: "application/pdf".into(),
+                bytes: b"pdf bytes".to_vec(),
+            })
+            .expect("blank source");
+
+        library
+            .update_capture(evidence_update(
+                &created.document_id,
+                "completed",
+                Some(evidence.clone()),
+            ))
+            .expect("a capture without text completes");
+
+        assert_eq!(
+            library
+                .get(LibraryDocumentRequest {
+                    document_id: created.document_id,
+                })
+                .expect("blank detail")
+                .ocr_evidence,
+            Some(evidence)
+        );
+    }
+
+    #[test]
+    fn completed_evidence_without_pages_is_refused() {
+        let mut value = serde_json::to_value(completed_evidence()).expect("evidence json");
+        value["pageCount"] = serde_json::json!(0);
+        value["pages"] = serde_json::json!([]);
+        let evidence = sealed_evidence(value);
+
+        assert_eq!(
+            evidence.validate(),
+            Err("OCR evidence completed shape is invalid.".to_string())
+        );
+    }
+
+    #[test]
     fn omitted_follow_up_update_retains_ocr_evidence() {
         let directory = tempfile::tempdir().expect("temporary app data");
         let library = LibraryStore::open(directory.path()).expect("library");

@@ -138,8 +138,6 @@ class DeterministicCaptureExtractor:
                 if sniffed.kind is CaptureSourceKind.PDF and pdf_page_numbers is not None
                 else None
             )
-        if not segments:
-            raise ValueError("extraction produced no non-empty content")
         return CaptureExtractionOutcome(
             raw=RawCapture(
                 source=source,

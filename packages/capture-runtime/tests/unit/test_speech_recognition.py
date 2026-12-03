@@ -373,22 +373,23 @@ def test_quiet_point_and_short_tail_padding(tmp_path, monkeypatch):
     assert all(w.end_ms <= 100 for s in result.segments for w in s.words)
 
 
-def test_empty_progressive_window_keeps_provenance_and_digest_covers_aligner(tmp_path, monkeypatch):
+def test_silent_transcription_keeps_provenance_and_digest_covers_aligner(tmp_path, monkeypatch):
     fake = FakeModels(monkeypatch)
     fake.transcript = ""
-    first = adapter(tmp_path, fake).transcribe(
-        tmp_path / "source.wav", should_cancel=lambda: False, allow_empty_output=True
+    stages: list[str] = []
+    first = adapter(tmp_path, fake, stage_reporter=stages.append).transcribe(
+        tmp_path / "source.wav", should_cancel=lambda: False
     )
     assert first.segments == ()
+    # Without speech the transcription ends, and says so, instead of failing.
+    assert "speech-output-empty" in stages
+    assert "speech-transcription-complete" not in stages
     assert first.digest.startswith("sha256:")
     recognizer = adapter(tmp_path, fake)
     (tmp_path / "aligner/config.json").write_bytes(b"different aligner")
-    second = recognizer.transcribe(
-        tmp_path / "source.wav", should_cancel=lambda: False, allow_empty_output=True
-    )
+    second = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
     assert first.digest != second.digest
-    with pytest.raises(ValueError, match="no non-empty"):
-        recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+    assert second.segments == ()
 
 
 def test_models_are_hashed_once_per_worker_beside_the_model_load(tmp_path, monkeypatch):

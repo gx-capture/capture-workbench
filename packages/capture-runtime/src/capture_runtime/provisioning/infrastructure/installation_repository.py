@@ -44,7 +44,7 @@ class InstallationRecord:
     idempotency_key: str
     request_fingerprint: str
     historical_requirement_id: str | None = None
-    # A failure as a 0.10.x runtime stored it, while the job still reports it.
+    # A failure as an older runtime stored it, while the job still reports it.
     historical_error: dict[str, Any] | None = None
 
     def dump(self) -> dict[str, object]:

@@ -350,11 +350,18 @@ describe('buildOcrEvidence', () => {
     });
   });
 
-  it('rejects completed projections without a recognized page', async () => {
+  it('accepts completed projections with only empty pages', async () => {
     const candidate = projectionWithPage({ status: 'empty', text: '', boxes: [], confidence: null });
 
     await expect(buildOcrEvidence({ projection: candidate, expected: expectedIdentity() }))
-      .rejects.toThrow(/recognized/u);
+      .resolves.toMatchObject({ pages: [{ status: 'empty', normalizedCharCount: 0 }] });
+  });
+
+  it('rejects a completed projection without pages', async () => {
+    const candidate: CaptureOcrProjection = { ...projection(), processedPageCount: 0, pages: [] };
+
+    await expect(buildOcrEvidence({ projection: candidate, expected: expectedIdentity() }))
+      .rejects.toThrow(/no pages/u);
   });
 
   it('rejects raster scales above the contract maximum', async () => {

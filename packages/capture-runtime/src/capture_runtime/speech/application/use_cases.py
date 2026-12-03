@@ -28,7 +28,6 @@ class AudioTranscriber(Protocol):
         source_path: Path,
         *,
         should_cancel: Callable[[], bool],
-        allow_empty_output: bool = False,
         language: str | None = None,
     ) -> SpeechRecognitionResult: ...
 
@@ -50,14 +49,12 @@ class TranscribeAudio:
         source_path: Path,
         *,
         should_cancel: Callable[[], bool] | None = None,
-        allow_empty_output: bool = False,
         language: str | None = None,
     ) -> SpeechTranscript:
         cancel_cb = should_cancel or (lambda: False)
         result = self._transcriber.transcribe(
             source_path,
             should_cancel=cancel_cb,
-            allow_empty_output=allow_empty_output,
             language=language,
         )
         segments = tuple(

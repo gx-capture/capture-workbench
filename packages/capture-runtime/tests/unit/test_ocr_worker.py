@@ -2265,16 +2265,14 @@ def test_ocr_worker_rejects_invalid_page_numbers_before_adapter_construction(
     assert constructed is False
 
 
-def test_ocr_run_reports_empty_output_stage(
+def test_ocr_run_without_recognized_text_returns_no_segments_and_empty_pages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     model_path = tmp_path / "model"
     model_path.mkdir()
     source = tmp_path / "public-fixture.pdf"
     source.write_bytes(b"public test fixture")
-    stages: list[str] = []
 
-    monkeypatch.setattr(ocr_main, "_report_stage", stages.append)
     monkeypatch.setattr(
         ocr_main,
         "_pdf_page_images",
@@ -2299,39 +2297,39 @@ def test_ocr_run_reports_empty_output_stage(
 
     monkeypatch.setattr(ocr_main, "OnnxOcrAdapter", EmptyAdapter)
 
-    with pytest.raises(ValueError, match="non-empty segments"):
-        ocr_main.handle(
-            WorkerRequest(
-                request_id="ocr-empty-output-test",
-                operation="run",
-                payload={
-                    "requirementId": "text-recognition",
-                    "artifactVersion": RUNTIME_VERSION,
-                    "modelPath": str(model_path),
-                    "sourcePath": str(source),
-                    "mediaType": "application/pdf",
-                    "options": {
-                        "computePlan": _gpu_plan_dict(),
-                        "maxPages": 1,
-                        "renderScale": 2,
-                        "pageManifest": [
-                            {
-                                "page": 1,
-                                "raster": {
-                                    "width": 1,
-                                    "height": 1,
-                                    "scale": 2,
-                                    "coordinateSystem": "pixel",
-                                },
-                            }
-                        ],
-                    },
+    result = ocr_main.handle(
+        WorkerRequest(
+            request_id="ocr-empty-output-test",
+            operation="run",
+            payload={
+                "requirementId": "text-recognition",
+                "artifactVersion": RUNTIME_VERSION,
+                "modelPath": str(model_path),
+                "sourcePath": str(source),
+                "mediaType": "application/pdf",
+                "options": {
+                    "computePlan": _gpu_plan_dict(),
+                    "maxPages": 1,
+                    "renderScale": 2,
+                    "pageManifest": [
+                        {
+                            "page": 1,
+                            "raster": {
+                                "width": 1,
+                                "height": 1,
+                                "scale": 2,
+                                "coordinateSystem": "pixel",
+                            },
+                        }
+                    ],
                 },
-            ),
-            Event(),
-        )
+            },
+        ),
+        Event(),
+    )
 
-    assert "ocr-output-empty" in stages
+    assert result["segments"] == []
+    assert [page["status"] for page in result["pages"]] == ["empty"]
 
 
 def test_ocr_image_scale_adapts_to_the_pixel_limit(

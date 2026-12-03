@@ -29,6 +29,18 @@ function scenarioRequirements(status: string): readonly Record<string, unknown>[
 }
 
 export const PREVIEW_SCENARIOS: Readonly<Record<string, PreviewScenario>> = {
+  'empty-document': {
+    label: '文件沒有辨識到文字',
+    description: '匯入文件後，每一頁皆為空白，擷取直接完成，結果顯示「沒有辨識到文字。」。',
+    requirements: scenarioRequirements('ready'),
+    options: { cudaAvailable: true, persistLibrary: true, ocrJourney: true, emptyCapture: true, installTimeline: DEFAULT_INSTALL_TIMELINE },
+  },
+  'silent-recording': {
+    label: '錄音沒有辨識到語音',
+    description: '匯入錄音後，沒有辨識到語音，擷取直接完成，結果顯示「沒有辨識到語音。」。',
+    requirements: scenarioRequirements('ready'),
+    options: { cudaAvailable: true, persistLibrary: true, recordingJourney: true, emptyCapture: true, installTimeline: DEFAULT_INSTALL_TIMELINE },
+  },
   ready: {
     label: '已就緒（預設）',
     description: '三個辨識功能皆已安裝，具備 CUDA GPU、範例紀錄與編輯結果，可直接檢視完整操作流程。',

@@ -386,7 +386,7 @@ export const GENERATED_CAPTURE_DOCUMENT_JSON_SCHEMA = {
         "$ref": "#/$defs/CaptureBlock"
       },
       "maxItems": 10000,
-      "minItems": 1,
+      "minItems": 0,
       "title": "Blocks",
       "type": "array"
     },
@@ -419,7 +419,7 @@ export const GENERATED_CAPTURE_DOCUMENT_JSON_SCHEMA = {
         "$ref": "#/$defs/RawCaptureSegment"
       },
       "maxItems": 10000,
-      "minItems": 1,
+      "minItems": 0,
       "title": "Rawsegments",
       "type": "array"
     },
@@ -434,7 +434,6 @@ export const GENERATED_CAPTURE_DOCUMENT_JSON_SCHEMA = {
     },
     "sourceText": {
       "maxLength": 8000000,
-      "minLength": 1,
       "title": "Sourcetext",
       "type": "string"
     },
@@ -447,7 +446,14 @@ export const GENERATED_CAPTURE_DOCUMENT_JSON_SCHEMA = {
       "type": "array"
     },
     "structuringEngine": {
-      "$ref": "#/$defs/CaptureEngine"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CaptureEngine"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "suggestedRequirementIds": {
       "items": {
@@ -467,7 +473,6 @@ export const GENERATED_CAPTURE_DOCUMENT_JSON_SCHEMA = {
     },
     "targetText": {
       "maxLength": 8000000,
-      "minLength": 1,
       "title": "Targettext",
       "type": "string"
     },

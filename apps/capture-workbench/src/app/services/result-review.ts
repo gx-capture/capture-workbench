@@ -1,3 +1,4 @@
+import { emptyResultText } from '../i18n/empty-result-messages';
 import type { RawCapture } from '@gx-capture/capture-workbench-ui';
 import type { DesktopLibraryDetail, DesktopLibraryEdits, DesktopLibrarySummary } from '../contracts';
 import { desktopMessages } from '../i18n/desktop-messages';
@@ -209,4 +210,9 @@ export function applyResultEdit(
   if (text === null) delete map[String(key)];
   else Object.defineProperty(map, String(key), { value: text, enumerable: true, configurable: true, writable: true });
   return { edits: { ...edits, [field]: map }, error: null };
+}
+
+export function emptyResultMessage(detail: DesktopLibraryDetail | null): string | null {
+  if (detail?.status !== 'completed' || !detail.result || detail.result.blocks.length > 0) return null;
+  return emptyResultText(resultKind(detail.mediaType) === 'asr');
 }

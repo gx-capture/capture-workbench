@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Breaking: captures without text complete
+
+A successful OCR capture with only `empty` pages, a text extraction without
+text, and a whole or progressive recording without recognised speech complete
+with empty text and zero segments. Hosts decide whether the content is useful.
+Empty captures skip structuring in every mode and return a schema-v2 structured
+document with empty arrays and text, and `structuringEngine: null`; `result`
+always contains a document. Documents with blocks require a structuring engine.
+The failure codes `ocr_no_text`, `extraction_no_text`, and
+`direct_model_retries_exhausted` are removed from the contract; exhausted
+installation download retries report `installation_io_failed`. Capture and
+installation records that 0.11.x stored with these codes read as
+`extraction_failed` and `installation_io_failed`, with their stored message,
+and are not rewritten.
+
 ### Compatibility policy
 
 Capture Workbench follows an explicit 0.x compatibility policy:
@@ -32,7 +47,6 @@ contract's shape is unchanged; only these reported values change:
 
 - `true` → `false`: `extraction_failed`, `extraction_output_invalid`,
   `ingestion_source_unavailable` (a source that could not be opened),
-  `extraction_no_text` (a progressive transcription that heard nothing),
   `worker_failed` (a recording longer than the audio limit),
   `ocr_page_failed`, `ocr_worker_failed`, `ocr_runtime_unavailable` (which
   also covers an OCR engine or compute plan that is not installed and ready),

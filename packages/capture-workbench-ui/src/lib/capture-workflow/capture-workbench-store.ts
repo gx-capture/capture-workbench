@@ -33,7 +33,7 @@ import {
   isGeneralInstallation,
 } from '../installation/capture-runtime-installation.service';
 import { CaptureWorkflowService } from './capture-workflow.service';
-import { CaptureWorkbenchStoreHelpers } from './capture-workbench-store-helpers';
+import { CaptureWorkbenchStoreHelpers, emptyCaptureMessage } from './capture-workbench-store-helpers';
 import { resolveCaptureWorkbenchMessages } from '../i18n/messages';
 
 @Injectable()
@@ -343,6 +343,9 @@ export class CaptureWorkbenchStore {
     );
   }
 
+  readonly emptyResultMessage = (task: CaptureTaskView): string | null =>
+    emptyCaptureMessage(task, this.messages());
+
   isReviewed(task: CaptureTaskView, segmentId: string): boolean {
     return task.review?.edits?.some((edit) => edit.segmentId === segmentId) ?? false;
   }
@@ -411,11 +414,9 @@ export class CaptureWorkbenchStore {
   }
 
   renderedResult(task: CaptureTaskView): string {
-    return task.result
-      ? this.captureHelpers.serializeCaptureDocument(
-          task.result,
-          this.resolvedConfig().outputMode,
-        )
+    const result = task.result;
+    return result
+      ? this.captureHelpers.serializeCaptureDocument(result, this.resolvedConfig().outputMode)
       : '';
   }
 

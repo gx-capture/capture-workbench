@@ -36,6 +36,7 @@ import {
   type EditedTranscriptLine,
   isNotFoundError,
   resultKind,
+  emptyResultMessage,
   resultSpeakersList,
   resultRowState,
   type ResultDetailsView,
@@ -168,6 +169,7 @@ export class ResultReviewStore {
     ? '/history' : this.kind() === 'asr' ? '/asr' : '/ocr');
 
   readonly hasResult = computed(() => this.detail()?.raw !== undefined);
+  readonly emptyResultMessage = computed(() => emptyResultMessage(this.detail()));
 
   /**
    * What is stored for the open document: the list's row once it shows the
@@ -199,11 +201,8 @@ export class ResultReviewStore {
    * Why a document holds no result: why this run could not start or end its
    * capture, when its row shows that, else the stored error of its last attempt.
    */
-  readonly noResultReason = computed<string | null>(() => {
-    const d = this.stored();
-    if (!d || this.hasResult()) return null;
-    return this.rowState()?.failureReason ?? d.errorMessage ?? null;
-  });
+  readonly noResultReason = computed<string | null>(() => this.hasResult() ? null
+    : this.rowState()?.failureReason ?? this.stored()?.errorMessage ?? null);
 
   private session: EditSession | null = null;
   private activeSave: EditSession | null = null;

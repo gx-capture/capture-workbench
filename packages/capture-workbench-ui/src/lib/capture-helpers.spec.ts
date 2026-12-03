@@ -50,7 +50,7 @@ const raw: RawCapture = {
   createdAt: '2026-07-20T00:00:00Z',
 };
 
-const candidate: CaptureDocument = {
+const candidate: CaptureDocument & { structuringEngine: NonNullable<CaptureDocument['structuringEngine']> } = {
   schemaVersion: '2',
   source: raw.source,
   rawSegments: raw.segments,

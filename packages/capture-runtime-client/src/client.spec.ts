@@ -779,6 +779,17 @@ data: ${JSON.stringify(event)}
       ),
     ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
 
+    // A box is a region where text was recognized, so it never has empty text.
+    const emptyBoxText = structuredClone(completedOcr);
+    emptyBoxText.pages[0].boxes[0].text = ' ';
+    await expect(
+      decodeJson(
+        new Response(JSON.stringify(emptyBoxText)),
+        undefined,
+        'CaptureOcrProjection',
+      ),
+    ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+
     const negativePoint = structuredClone(completedOcr);
     negativePoint.pages[0].boxes[0].polygon[0].y = -0.01;
     await expect(
@@ -932,6 +943,19 @@ data: ${JSON.stringify(event)}
         'CaptureOcrProjection',
       ),
     ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+  });
+
+  it('accepts completed OCR with only empty pages', async () => {
+    const empty = structuredClone(completedOcr);
+    for (const page of empty.pages) {
+      page.status = 'empty';
+      page.text = '';
+      page.boxes = [];
+      page.confidence = null;
+    }
+    await expect(
+      decodeJson(new Response(JSON.stringify(empty)), undefined, 'CaptureOcrProjection'),
+    ).resolves.toEqual(empty);
   });
 
   it('shares the canonical perspective corpus with the Python validators', async () => {
@@ -2084,10 +2108,10 @@ it('preserves observed Ollama device provenance while decoding a document', asyn
   const document = {
     schemaVersion: '2',
     source: { fileName: 'example.pdf', mediaType: 'application/pdf', bytes: 1, sha256: 'b'.repeat(64) },
-    rawSegments: [],
-    blocks: [],
-    sourceText: '',
-    targetText: '',
+    rawSegments: [{ segmentId: 's1', order: 0, locator: { kind: 'page', page: 1 }, text: 'text' }],
+    blocks: [{ blockId: 'b1', order: 0, sourceSegmentId: 's1', type: 'paragraph', locator: { kind: 'page', page: 1 }, sourceText: 'text', targetText: 'text' }],
+    sourceText: 'text',
+    targetText: 'text',
     extractionEngine: engine,
     structuringEngine: { ...engine, device: 'cuda', deviceName: 'GPU example' },
     createdAt: '2026-01-01T00:00:00Z',
@@ -2099,6 +2123,16 @@ it('preserves observed Ollama device provenance while decoding a document', asyn
     'CaptureDocument',
   );
   expect(decoded.structuringEngine).toEqual(document.structuringEngine);
+  const empty = { ...document, rawSegments: [], blocks: [], sourceText: '', targetText: '', structuringEngine: null };
+  await expect(decodeJson(Response.json(empty), undefined, 'CaptureDocument')).resolves.toEqual(empty);
+  for (const invalid of [
+    { ...empty, structuringEngine: engine },
+    { ...document, structuringEngine: null },
+    { ...document, sourceText: '' },
+    { ...empty, targetText: 'unexpected' },
+  ]) {
+    await expect(decodeJson(Response.json(invalid), undefined, 'CaptureDocument')).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+  }
 });
 
 describe('a pull session names the device its provider ran on', () => {

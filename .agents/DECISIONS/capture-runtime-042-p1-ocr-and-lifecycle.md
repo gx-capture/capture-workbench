@@ -64,8 +64,8 @@
    is unread its result is held back; the held pages are emitted, in order,
    before the page whose evidence passed, and are lost with it when that
    evidence fails. A run that ends with only such pages reads the evidence of
-   the sessions that ran instead: each must show DML nodes, the run ends with
-   `ocr_no_text`, and its pipeline is not reused, because its recognition
+   the sessions that ran instead: each must show DML nodes, the run completes
+   with every page `empty`, and its pipeline is not reused, because its recognition
    sessions are unproven. A run that records an execution proof still requires
    evidence from every session. The worker does not emit its header or any
    page frame until this provenance is resolved.

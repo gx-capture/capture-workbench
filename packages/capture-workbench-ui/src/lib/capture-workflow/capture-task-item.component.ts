@@ -212,7 +212,11 @@ import { CaptureWorkbenchStore } from './capture-workbench-store';
       }
 
       @if (task().result) {
-        <pre class="result-preview" data-testid="capture-result">{{ store.renderedResult(task()) }}</pre>
+        @if (store.emptyResultMessage(task()); as message) {
+          <p class="empty-state" data-testid="capture-empty-result" role="status">{{ message }}</p>
+        } @else {
+          <pre class="result-preview" data-testid="capture-result">{{ store.renderedResult(task()) }}</pre>
+        }
         <dl class="result-provenance" data-testid="capture-provenance">
           <div
             data-testid="capture-extraction-provenance"

@@ -16,6 +16,8 @@ export interface CaptureWorkbenchMessages {
   readonly eyebrow?: string;
   readonly chooseFiles: string;
   readonly emptyState: string;
+  readonly noRecognizedText: string;
+  readonly noRecognizedSpeech: string;
   readonly runtimeTitle: string;
   /** Shown in the setup card when ready, only when the host sets it. */
   readonly runtimeReady?: string;
@@ -72,6 +74,8 @@ const ZH_TW: CaptureWorkbenchMessages = {
   title: '文件擷取',
   chooseFiles: '選擇檔案',
   emptyState: '加入 PDF、圖片或錄音。',
+  noRecognizedText: '沒有辨識到文字。',
+  noRecognizedSpeech: '沒有辨識到語音。',
   runtimeTitle: '設定',
   installRuntime: '下載並安裝',
   retryRuntime: '重新檢查',
@@ -151,6 +155,8 @@ const EN: CaptureWorkbenchMessages = {
   title: 'Capture workbench',
   chooseFiles: 'Choose files',
   emptyState: 'Add a PDF, image, or audio recording.',
+  noRecognizedText: 'No text was recognized.',
+  noRecognizedSpeech: 'No speech was recognized.',
   runtimeTitle: 'Setup',
   installRuntime: 'Download and install',
   retryRuntime: 'Check again',

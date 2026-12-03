@@ -384,7 +384,7 @@
         "$ref": "#/$defs/CaptureBlock"
       },
       "maxItems": 10000,
-      "minItems": 1,
+      "minItems": 0,
       "title": "Blocks",
       "type": "array"
     },
@@ -417,7 +417,7 @@
         "$ref": "#/$defs/RawCaptureSegment"
       },
       "maxItems": 10000,
-      "minItems": 1,
+      "minItems": 0,
       "title": "Rawsegments",
       "type": "array"
     },
@@ -432,7 +432,6 @@
     },
     "sourceText": {
       "maxLength": 8000000,
-      "minLength": 1,
       "title": "Sourcetext",
       "type": "string"
     },
@@ -445,7 +444,14 @@
       "type": "array"
     },
     "structuringEngine": {
-      "$ref": "#/$defs/CaptureEngine"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CaptureEngine"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "suggestedRequirementIds": {
       "items": {
@@ -465,7 +471,6 @@
     },
     "targetText": {
       "maxLength": 8000000,
-      "minLength": 1,
       "title": "Targettext",
       "type": "string"
     },

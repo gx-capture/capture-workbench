@@ -46,9 +46,11 @@ def _report(kwargs: dict[str, Any]) -> None:
 
 
 class _WorkerClient:
-    def __init__(self) -> None:
+    def __init__(self, *, silent: bool = False) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.sources: list[Path] = []
+        # A recording without speech: no words, and no speaker turns.
+        self.silent = silent
 
     async def run(self, engine: InstalledEngine, **kwargs: Any) -> WorkerRunResult:
         self.calls.append((engine.requirement_id, kwargs["options"]))
@@ -61,7 +63,9 @@ class _WorkerClient:
         with_words = kwargs["options"].get("wordTimestamps") is True
         _report(kwargs)
         return WorkerRunResult(
-            segments=(
+            segments=()
+            if self.silent
+            else (
                 WorkerSegment(
                     0,
                     "Good morning Hello there",
@@ -84,7 +88,11 @@ class _WorkerClient:
         self.sources.append(kwargs["source_path"])
         _report(kwargs)
         assert kwargs["source_path"].read_bytes() == AUDIO
-        turns = (SpeakerTurn(0, 1_000, "SPEAKER_00"), SpeakerTurn(1_000, 2_000, "SPEAKER_01"))
+        turns = (
+            ()
+            if self.silent
+            else (SpeakerTurn(0, 1_000, "SPEAKER_00"), SpeakerTurn(1_000, 2_000, "SPEAKER_01"))
+        )
         return WorkerDiarizationResult(
             turns=turns,
             exclusive_turns=turns,
@@ -111,8 +119,9 @@ def _extract(
     speech_recognition_variant: str = "auto",
     outcomes: list[CaptureExtractionOutcome] | None = None,
     diarization_times_out: bool = False,
+    silent: bool = False,
 ) -> tuple[RawCapture, _WorkerClient]:
-    worker_client = _WorkerClient()
+    worker_client = _WorkerClient(silent=silent)
 
     class EngineManager:
         async def resolve_active_engine(self, requirement_id: str) -> InstalledEngine | None:
@@ -225,6 +234,25 @@ def test_identified_speakers_split_the_transcript_and_get_a_listening_sample(
     ]
     assert worker_client.calls[0][1]["wordTimestamps"] is True
     assert not any(path.exists() for path in worker_client.sources)
+
+
+def test_a_recording_without_speech_has_no_segments_and_no_speakers(tmp_path: Path) -> None:
+    raw, worker_client = _extract(
+        tmp_path,
+        installed={"speech-recognition", "speaker-diarization"},
+        identify_speakers=True,
+        silent=True,
+    )
+
+    assert raw.segments == []
+    assert raw.source_text == ""
+    assert raw.speakers == []
+    assert raw.diarization_engine is not None
+    assert raw.diarization_engine.engine == "speaker-diarization"
+    assert [name for name, _ in worker_client.calls] == [
+        "speech-recognition",
+        "speaker-diarization",
+    ]
 
 
 def test_the_speaker_worker_measurement_is_the_recording_length(tmp_path: Path) -> None:

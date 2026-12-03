@@ -62,6 +62,7 @@ from capture_runtime.contracts import (
     OperationFailure,
     PartialCapture,
     RawCapture,
+    RawCaptureSegment,
     StructuringMode,
 )
 from capture_runtime.contracts import StartCapture as StartCaptureRequest
@@ -609,20 +610,7 @@ class StreamingCaptureService:
             raw_written = True
             if cancellation.is_set():
                 return
-            request = self.repository.capture_request(capture_id)
-            if request.structuring_mode is StructuringMode.RUNTIME:
-                self.repository.mark_awaiting_structuring(capture_id)
-                await self.structure(capture_id)
-                self._publish_execution_proof(capture_id, operation.kind.value, extraction)
-            else:
-                self.repository.mark_awaiting_structuring(capture_id)
-                if cancellation.is_set():
-                    return
-                if (
-                    extraction.ocr_projection is not None
-                    and extraction.ocr_projection.status is OcrProjectionStatus.COMPLETED
-                ):
-                    self._publish_execution_proof(capture_id, operation.kind.value, extraction)
+            await self._finish_extraction(operation, extraction, cancellation)
         except asyncio.CancelledError:
             if not cancellation.is_set() and not self._shutting_down:
                 self._fail_as_registered(
@@ -872,11 +860,6 @@ class StreamingCaptureService:
                 ocr_progress=report_ocr_progress,
             )
         raw = extraction.raw
-        if not raw.segments:
-            raise CaptureProcessingError.from_registry(
-                "Extraction produced no non-empty content.",
-                code="extraction_no_text",
-            )
         partial = PartialCapture(
             capture_id=capture_id,
             source=raw.source,
@@ -899,19 +882,86 @@ class StreamingCaptureService:
         final_pages = None if pages_total is None else (pages_total, pages_total)
         if final_pages == (current.pages_done, current.pages_total):
             final_pages = None
-        # One event holds at most 1,000 segments; a long transcript split by
-        # speaker has more.
-        segments = list(raw.segments)
+        self._publish_extracted_segments(capture_id, partial.revision, raw.segments, final_pages)
+        return extraction
+
+    def _publish_extracted_segments(
+        self,
+        capture_id: str,
+        partial_revision: int,
+        segments: list[RawCaptureSegment],
+        final_pages: tuple[int, int] | None,
+    ) -> None:
+        """Send the extracted segments, and with the first event the final page count.
+
+        One event holds at most 1,000 segments; a long transcript split by
+        speaker has more. A document without text has no segment event, so a
+        checkpoint carries its page count.
+        """
+        if not segments:
+            if final_pages is not None:
+                self.repository.append_event(
+                    capture_id,
+                    event_type=CaptureEventType.CHECKPOINT,
+                    stage="extracting",
+                    pages=final_pages,
+                )
+            return
         for start in range(0, len(segments), MAX_EVENT_SEGMENTS):
             self.repository.append_event(
                 capture_id,
                 event_type=CaptureEventType.SEGMENT,
                 stage="extracting",
-                partial_revision=partial.revision,
+                partial_revision=partial_revision,
                 segments=segments[start : start + MAX_EVENT_SEGMENTS],
                 pages=final_pages if start == 0 else None,
             )
-        return extraction
+
+    async def _finish_extraction(
+        self,
+        operation: CaptureOperation,
+        extraction: CaptureExtractionOutcome,
+        cancellation: asyncio.Event,
+    ) -> None:
+        capture_id = operation.capture_id
+        raw = extraction.raw
+        if not raw.segments:
+            self._complete_empty_capture(capture_id, raw)
+            self._publish_execution_proof(capture_id, operation.kind.value, extraction)
+            return
+        request = self.repository.capture_request(capture_id)
+        if request.structuring_mode is StructuringMode.RUNTIME:
+            self.repository.mark_awaiting_structuring(capture_id)
+            await self.structure(capture_id)
+            self._publish_execution_proof(capture_id, operation.kind.value, extraction)
+        else:
+            self.repository.mark_awaiting_structuring(capture_id)
+            if cancellation.is_set():
+                return
+            if (
+                extraction.ocr_projection is not None
+                and extraction.ocr_projection.status is OcrProjectionStatus.COMPLETED
+            ):
+                self._publish_execution_proof(capture_id, operation.kind.value, extraction)
+
+    def _complete_empty_capture(self, capture_id: str, raw: RawCapture) -> None:
+        document = CaptureDocument(
+            source=raw.source,
+            raw_segments=[],
+            blocks=[],
+            source_text="",
+            target_text="",
+            extraction_engine=raw.extraction_engine,
+            diarization_engine=raw.diarization_engine,
+            speakers=raw.speakers,
+            suggested_requirement_ids=raw.suggested_requirement_ids,
+            structuring_engine=None,
+            warnings=raw.warnings,
+            created_at=raw.created_at,
+            completed_at=self._clock.now(),
+        )
+        self.repository.write_result(capture_id, document)
+        self.repository.complete_capture(capture_id)
 
     def _processed_page_count(
         self,

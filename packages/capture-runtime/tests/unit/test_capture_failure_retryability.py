@@ -24,7 +24,6 @@ from capture_runtime._pdf_source import PdfPageSelectionError
 from capture_runtime.capture.application.streaming_capture_service import StreamingCaptureService
 from capture_runtime.capture.domain.size_policy import DOCUMENT_MAX_UPLOAD_BYTES, SourceSizePolicy
 from capture_runtime.capture.infrastructure.capture_extraction import (
-    CaptureExtractionOutcome,
     OcrExtractionFailure,
     OcrSourcePreflightError,
     RecordingWorkerFailure,
@@ -37,6 +36,7 @@ from capture_runtime.capture.infrastructure.streaming_repository import (
 from capture_runtime.clock import SystemClock
 from capture_runtime.constants import RUNTIME_VERSION
 from capture_runtime.contracts import (
+    CaptureSource,
     CaptureSourceKind,
     OperationFailure,
     StartCapture,
@@ -125,14 +125,12 @@ EXPECTED_RETRYABLE: dict[str, bool | None] = {
     "capture_interrupted": True,
     "extraction_failed": False,
     "extraction_output_invalid": False,
-    "extraction_no_text": False,
     "extraction_runtime_unavailable": False,
     "requirement_unavailable": None,
     "speech_recognition_worker_failed": False,
     "speaker_identification_worker_failed": False,
     "worker_failed": False,
     "ocr_source_preflight_failed": False,
-    "ocr_no_text": False,
     "ocr_page_failed": False,
     "ocr_worker_failed": False,
     "ocr_worker_protocol": False,
@@ -176,7 +174,6 @@ EXPECTED_RETRYABLE: dict[str, bool | None] = {
     "installation_timeout": None,
     "installation_io_failed": None,
     "installation_unexpected": None,
-    "direct_model_retries_exhausted": None,
     "direct_model_checksum": None,
     "worker_archive_integrity": None,
     "engine_probe_failed": None,
@@ -377,12 +374,20 @@ def _png() -> bytes:
 
 
 class _NoTextExtractor(DeterministicCaptureExtractor):
-    """Hands the service an extraction without segments."""
+    """A source whose recognition finds no text."""
 
-    async def extract(self, *args: Any, **kwargs: Any) -> CaptureExtractionOutcome:
-        outcome = await super().extract(*args, **kwargs)
-        # model_copy does not validate, so the service's own check is what fails it.
-        return CaptureExtractionOutcome(raw=outcome.raw.model_copy(update={"segments": []}))
+    def _fixture_text(self, *_args: Any) -> str:
+        return ""
+
+
+def test_extraction_without_text_returns_empty_raw_capture() -> None:
+    content = _png()
+    source = CaptureSource(
+        file_name="empty.png", media_type="image/png", bytes=len(content), sha256="a" * 64
+    )
+    outcome = asyncio.run(_NoTextExtractor(FixedClock()).extract(content, source, asyncio.Event()))
+    assert outcome.raw.segments == []
+    assert outcome.raw.source_text == ""
 
 
 IMAGE = CaptureSourceKind.IMAGE
@@ -419,7 +424,6 @@ SERVICE_FAILURES: list[tuple[str, dict[str, Any]]] = [
         {"kind": IMAGE, "source": _png(), "extractor": DeterministicCaptureExtractor}
         | {"remove_source": True},
     ),
-    ("extraction_no_text", {"kind": IMAGE, "source": _png(), "extractor": _NoTextExtractor}),
 ]
 
 
@@ -438,12 +442,10 @@ def test_a_progressive_session_that_hears_nothing_reports_its_decision() -> None
         transcriber=FakeTranscriber({0: WindowTranscript((), _speech_engine())}),
     )
     session.consume_window(DecodedAudioWindow(0, 300_000, b"silence"))
-    failure = session.finish()[-1].error
-    assert failure is not None
-    assert (failure.code, failure.retryable) == (
-        "extraction_no_text",
-        EXPECTED_RETRYABLE["extraction_no_text"],
-    )
+    event = session.finish()[-1]
+    assert event.event_type.value == "completed"
+    assert event.error is None
+    assert not event.segments
 
 
 @pytest.mark.parametrize("kind", ["timeout", "protocol", "worker", "unavailable"])
@@ -490,12 +492,10 @@ def test_ocr_of_empty_pages_reports_the_decision_of_no_text() -> None:
             return OcrEngineRun(pages=pages, provenance=_ocr_provenance())
 
     outcome = OcrPipeline().extract(_streaming_request(_MANIFEST, [], lambda: False), EmptyEngine())
-    assert isinstance(outcome, OcrTerminalOutcome)
-    assert (outcome.failure.code, outcome.failure.retryable) == (
-        "ocr_no_text",
-        EXPECTED_RETRYABLE["ocr_no_text"],
-    )
-    assert outcome.projection.failure == outcome.failure
+    assert not isinstance(outcome, OcrTerminalOutcome)
+    assert outcome.status.value == "completed"
+    assert outcome.failure is None
+    assert [page.status.value for page in outcome.pages] == ["empty", "empty"]
 
 
 def test_a_page_that_fails_in_ocr_reports_its_decision() -> None:
@@ -705,7 +705,7 @@ def test_the_session_frame_decoder_reports_the_registered_value() -> None:
 @pytest.mark.parametrize("worker_value", [True, False])
 def test_the_runtime_reports_the_registered_value_of_a_worker_failure(worker_value: bool) -> None:
     # An installed worker built before a decision still states its own value.
-    for code in ("session_credit_required", "session_failed", "extraction_no_text"):
+    for code in ("session_credit_required", "session_failed"):
         assert reported_retryable(code, worker_value) is EXPECTED_RETRYABLE[code]
     # A code decided per failure, and one the registry does not know, keep the worker's.
     for code in ("requirement_unavailable", "unregistered_code"):

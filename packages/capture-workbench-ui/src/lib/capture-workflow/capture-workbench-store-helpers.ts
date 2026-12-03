@@ -10,6 +10,15 @@ import type {
   CaptureTaskView,
 } from '../contracts';
 import { HOST_RECONCILIATION_FAILURE_CODE } from '../constants';
+import type { CaptureWorkbenchMessages } from '../i18n/messages';
+
+export function emptyCaptureMessage(
+  task: Pick<CaptureTaskView, 'status' | 'result' | 'sourceKind'>,
+  messages: Pick<CaptureWorkbenchMessages, 'noRecognizedText' | 'noRecognizedSpeech'>,
+): string | null {
+  if (task.status !== 'completed' || !task.result || task.result.blocks.length > 0) return null;
+  return task.sourceKind === 'recording' ? messages.noRecognizedSpeech : messages.noRecognizedText;
+}
 import {
   errorMessage,
   isAbortError,
@@ -80,7 +89,7 @@ export function streamingStage(stage: string): CaptureTaskView['stage'] {
 }
 
 export function partialCaptureToRaw(partial: PartialCapture): RawCapture {
-  if (!partial.segments || !partial.sourceText || !partial.extractionEngine) {
+  if (!partial.segments || partial.sourceText == null || !partial.extractionEngine) {
     throw new Error(
       'Streaming partial capture is not complete enough to structure.',
     );

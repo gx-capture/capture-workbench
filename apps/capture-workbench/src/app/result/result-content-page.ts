@@ -53,7 +53,7 @@ export class ResultContentPage {
 
   constructor() {
     effect(() => {
-      if (this.store.hasResult()) {
+      if (this.store.hasResult() && !this.store.emptyResultMessage()) {
         this.store.loadSource();
       }
     });

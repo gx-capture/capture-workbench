@@ -53,16 +53,24 @@ def project_stored_capture_kind(payload: Any) -> Any:
     return payload
 
 
-# Failure codes a 0.10.x runtime wrote, each with the code a current reader sees.
-# An old filesystem failure did not say whether it timed out, so it reads as the
-# generic installation failure.
+# Failure codes an older runtime wrote, each with the code a current reader sees.
+# 0.10.x wrote the progressive_* codes, streaming_source_unavailable and
+# installation_filesystem; 0.10.x and 0.11.x wrote ocr_no_text, 0.11.x
+# extraction_no_text, and 0.11.0 and earlier direct_model_retries_exhausted.
+# A capture without text now completes, so a stored failure for one reads as the
+# generic extraction failure; exhausted download retries now report
+# installation_io_failed. An old filesystem failure did not say whether it timed
+# out, so it reads as the generic installation failure.
 RETIRED_FAILURE_CODES: dict[str, str] = {
     "progressive_failed": "extraction_failed",
     "progressive_interrupted": "capture_interrupted",
     "progressive_output_invalid": "extraction_output_invalid",
-    "progressive_no_text_at_sample": "extraction_no_text",
+    "progressive_no_text_at_sample": "extraction_failed",
     "streaming_source_unavailable": "ingestion_source_unavailable",
     "installation_filesystem": "installation_failed",
+    "ocr_no_text": "extraction_failed",
+    "extraction_no_text": "extraction_failed",
+    "direct_model_retries_exhausted": "installation_io_failed",
 }
 
 

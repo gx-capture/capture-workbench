@@ -14,6 +14,14 @@ import { ResultContentPage } from './result-content-page';
 describe('ResultContentPage', () => {
   beforeEach(() => setDesktopLocale('zh-TW'));
 
+  it('shows the store empty-result message without a blank content panel', () => {
+    const { fixture, store } = setup({ emptyResultMessage: signal('沒有辨識到文字。') });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="result-empty-content"]').textContent).toContain('沒有辨識到文字。');
+    expect(fixture.nativeElement.querySelector('[data-testid="result-ocr-content"]')).toBeNull();
+    expect(store.loadSource).not.toHaveBeenCalled();
+  });
+
   function setup(overrides: Record<string, unknown> = {}) {
     const store = {
       detail: signal<DesktopLibraryDetail | null>({
@@ -26,6 +34,7 @@ describe('ResultContentPage', () => {
         status: 'completed',
       }),
       hasResult: signal(true),
+      emptyResultMessage: signal<string | null>(null),
       statusText: signal('完成'),
       noResultReason: signal<string | null>(null),
       kind: signal<'ocr' | 'asr'>('ocr'),

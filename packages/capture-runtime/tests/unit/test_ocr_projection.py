@@ -114,6 +114,12 @@ def test_canonical_box_schema_requires_polygon_text_and_confidence_shape() -> No
     assert set(schema["required"]) == {"polygon", "text", "confidence"}
     assert "x" not in schema["properties"]
     assert schema["properties"]["polygon"]["minItems"] == 4
+    # A box is a region where text was recognized, so its text is never empty.
+    assert schema["properties"]["text"]["minLength"] == 1
+    square = [{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 10, "y": 10}, {"x": 0, "y": 10}]
+    for blank in ("", " \t"):
+        with pytest.raises(ValidationError):
+            OcrBox(polygon=square, text=blank, confidence=None)
 
     with pytest.raises(ValidationError):
         OcrBox(
@@ -237,27 +243,26 @@ def test_unavailable_provenance_is_only_valid_for_failed_pages_and_documents() -
         )
 
 
-def test_completed_projection_requires_recognized_pages_and_matching_page_provenance() -> None:
+def test_completed_projection_accepts_empty_pages_and_requires_matching_page_provenance() -> None:
     empty_page = OcrPageProjection(
         page=1,
         status=OcrPageStatus.EMPTY,
         raster=OcrRaster(width=100, height=80, scale=2, coordinate_system="pixel"),
         provenance=_engine(),
     )
-    with pytest.raises(ValidationError, match="recognized"):
-        CaptureOcrProjection(
-            capture_id="capture-no-recognized",
-            status=OcrProjectionStatus.COMPLETED,
-            source=_source(),
-            pages=[empty_page],
-            provenance=_engine(),
-            api_version="2.0",
-            schema_version="3",
-            processed_page_count=1,
-            runtime_version=RUNTIME_VERSION,
-            contract_set_sha256="d" * 64,
-            created_at=datetime.now(UTC),
-        )
+    CaptureOcrProjection(
+        capture_id="capture-no-recognized",
+        status=OcrProjectionStatus.COMPLETED,
+        source=_source(),
+        pages=[empty_page],
+        provenance=_engine(),
+        api_version="2.0",
+        schema_version="3",
+        processed_page_count=1,
+        runtime_version=RUNTIME_VERSION,
+        contract_set_sha256="d" * 64,
+        created_at=datetime.now(UTC),
+    )
 
     page_with_other_provenance = OcrPageProjection(
         page=1,
@@ -675,9 +680,10 @@ def test_canonical_execution_keeps_empty_pages_and_returns_typed_no_text_outcome
         EmptyEngine(),
     )
 
-    assert isinstance(outcome, OcrTerminalOutcome)
-    assert outcome.failure.code == "ocr_no_text"
-    assert [page.status for page in outcome.projection.pages] == [
+    assert not isinstance(outcome, OcrTerminalOutcome)
+    assert outcome.status is OcrProjectionStatus.COMPLETED
+    assert outcome.failure is None
+    assert [page.status for page in outcome.pages] == [
         OcrPageStatus.EMPTY,
         OcrPageStatus.EMPTY,
     ]
@@ -918,7 +924,7 @@ def test_invalid_model_digest_fails_closed_with_unavailable_provenance() -> None
     assert "modelDigest" not in projection.provenance.model_dump(by_alias=True)
 
 
-def test_all_empty_terminal_projection_is_failed_with_stable_no_text_failure() -> None:
+def test_all_empty_terminal_projection_completes() -> None:
     engine = _InMemoryOcrEngine(
         (
             OcrPageInput(page=1, text="", raster_width=640, raster_height=480, raster_scale=1),
@@ -941,12 +947,11 @@ def test_all_empty_terminal_projection_is_failed_with_stable_no_text_failure() -
         ),
         engine,
     )
-    assert isinstance(outcome, OcrTerminalOutcome)
+    assert not isinstance(outcome, OcrTerminalOutcome)
 
-    projection = outcome.projection
-    assert projection.status is OcrProjectionStatus.FAILED
-    assert projection.failure is not None
-    assert projection.failure.code == "ocr_no_text"
+    projection = outcome
+    assert projection.status is OcrProjectionStatus.COMPLETED
+    assert projection.failure is None
     assert [page.status for page in projection.pages] == [OcrPageStatus.EMPTY, OcrPageStatus.EMPTY]
 
 
@@ -1238,7 +1243,7 @@ def test_projection_contract_requires_ascending_source_page_numbers(pages: list[
         "contractSetSha256": "d" * 64,
         "provenance": _engine().model_dump(mode="json", by_alias=True),
         "failure": {
-            "code": "ocr_no_text",
+            "code": "ocr_worker_failed",
             "message": "No text.",
             "stage": "extraction",
             "retryable": False,

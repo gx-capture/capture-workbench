@@ -13,7 +13,6 @@ from capture_runtime.contracts import (
     RawCaptureSegment,
     TimeLocator,
 )
-from capture_runtime.problem_registry import failure_retryable
 from capture_runtime.speech.application.use_cases import TranscribeAudioWindow
 from capture_runtime.speech.domain import (
     DEFAULT_OVERLAP_MS,
@@ -106,16 +105,6 @@ class ProgressiveAudioSession:
         self._ensure_open()
         self._finished = True
         self._seal_held_tail()
-        if not self._segments:
-            # Only now, with the whole recording heard, does no text mean no
-            # speech; transcribing it again would hear none either.
-            self._fail(
-                code="extraction_no_text",
-                message="No speech was heard in the audio.",
-                retryable=failure_retryable("extraction_no_text"),
-                stage="checkpoint",
-            )
-            return self.drain_events()
         if self._covered_until_ms > 0 and self._covered_until_ms < self._next_checkpoint_ms:
             self._emit_checkpoint(self._covered_until_ms)
         self._terminal = True
@@ -262,23 +251,6 @@ class ProgressiveAudioSession:
                 "checkpoint",
                 partial_revision=self._partial_revision,
                 covered_until_ms=covered_until_ms,
-            )
-        )
-
-    def _fail(self, *, code: str, message: str, retryable: bool, stage: str) -> None:
-        if self._terminal:
-            return
-        self._terminal = True
-        self._pending_events.append(
-            ProgressiveSessionEvent(
-                CaptureEventType.FAILED,
-                stage,
-                error=OperationFailure(
-                    code=code,
-                    message=message,
-                    stage=stage,
-                    retryable=retryable,
-                ),
             )
         )
 

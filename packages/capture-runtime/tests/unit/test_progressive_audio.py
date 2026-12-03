@@ -185,7 +185,7 @@ def test_progressive_session_keeps_listening_past_a_silent_opening() -> None:
     assert segments[0].locator.start_ms == 310_000
 
 
-def test_progressive_session_fails_audio_without_speech_once_it_is_all_heard() -> None:
+def test_progressive_session_completes_audio_without_speech_once_it_is_all_heard() -> None:
     windows = [DecodedAudioWindow(0, 300_000, b"silence")]
     transcriber = FakeTranscriber({0: WindowTranscript((), _engine())})
     session = ProgressiveAudioSession(
@@ -195,7 +195,17 @@ def test_progressive_session_fails_audio_without_speech_once_it_is_all_heard() -
     assert session.consume_window(windows[0])[-1].event_type is CaptureEventType.CHECKPOINT
     events = session.finish()
 
-    assert events[-1].event_type is CaptureEventType.FAILED
-    assert events[-1].error is not None
-    assert events[-1].error.code == "extraction_no_text"
-    assert events[-1].error.retryable is False
+    assert events[-1].event_type is CaptureEventType.COMPLETED
+    assert events[-1].error is None
+    assert not any(event.segments for event in events)
+
+
+def test_progressive_whitespace_is_not_published_as_a_raw_segment() -> None:
+    session = ProgressiveAudioSession(
+        transcriber=FakeTranscriber(
+            {0: WindowTranscript((WindowTranscriptSegment(0, 1000, " \t\n"),), _engine())}
+        )
+    )
+    events = session.consume_window(DecodedAudioWindow(0, 2000, b"silence")) + session.finish()
+    assert events[-1].event_type is CaptureEventType.COMPLETED
+    assert not any(event.segments for event in events)

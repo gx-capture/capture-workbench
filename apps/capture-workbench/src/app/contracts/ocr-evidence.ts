@@ -215,8 +215,8 @@ function validateProjection(
   }
   if (projection['status'] === 'completed') {
     if (projection['failure'] !== undefined && projection['failure'] !== null) invalid('completed projection failure');
+    if (pages.length === 0) invalid('completed projection has no pages');
     if (pages.some((value) => record(value, 'page')['status'] === 'failed')) invalid('completed projection contains failed page');
-    if (!pages.some((value) => record(value, 'page')['status'] === 'recognized')) invalid('completed projection requires recognized page');
     if (documentProvenance.status !== 'resolved') invalid('completed projection provenance');
     const matchesRequested = requestedPages === null
       ? pages.every((value, index) => (value as Record<string, unknown>)['page'] === index + 1)

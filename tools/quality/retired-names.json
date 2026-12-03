@@ -1873,7 +1873,7 @@
   {
     "name": "progressive_no_text_at_sample",
     "match": "word",
-    "replacement": "extraction_no_text",
+    "replacement": "no replacement: captures without text complete",
     "allowed": [
       {
         "glob": "packages/capture-runtime/src/capture_runtime/storage/common.py",
@@ -1882,6 +1882,10 @@
       {
         "glob": "packages/capture-runtime/vocabulary/capture-vocabulary-v1.json",
         "reason": "Keeps the retired problem-code concept; concepts are retired, never deleted."
+      },
+      {
+        "glob": "packages/capture-runtime/tests/integration/test_streaming_api.py",
+        "reason": "Fixture of a capture failure stored by 0.10.x."
       }
     ]
   },
@@ -2312,5 +2316,95 @@
     "match": "substring",
     "replacement": "installation-io (the oracle reason for installation_io_failed)",
     "allowed": []
+  },
+  {
+    "name": "ocr_no_text",
+    "match": "word",
+    "replacement": "no replacement: captures without text complete",
+    "allowed": [
+      {
+        "glob": "packages/capture-runtime/src/capture_runtime/storage/common.py",
+        "reason": "Reads failure codes stored by older runtimes under their current names."
+      },
+      {
+        "glob": "packages/capture-runtime/vocabulary/capture-vocabulary-v1.json",
+        "reason": "Keeps the retired failure-code concept; concepts are retired, never deleted."
+      },
+      {
+        "glob": "packages/capture-runtime/tests/integration/test_streaming_api.py",
+        "reason": "Fixture of a capture failure and OCR projection stored by 0.11.x."
+      }
+    ]
+  },
+  {
+    "name": "extraction_no_text",
+    "match": "word",
+    "replacement": "no replacement: captures without text complete",
+    "allowed": [
+      {
+        "glob": "packages/capture-runtime/src/capture_runtime/storage/common.py",
+        "reason": "Reads failure codes stored by older runtimes under their current names."
+      },
+      {
+        "glob": "packages/capture-runtime/vocabulary/capture-vocabulary-v1.json",
+        "reason": "Keeps the retired failure-code concept; concepts are retired, never deleted."
+      },
+      {
+        "glob": "packages/capture-runtime/tests/integration/test_streaming_api.py",
+        "reason": "Fixture of a capture failure stored by 0.11.x."
+      }
+    ]
+  },
+  {
+    "name": "direct_model_retries_exhausted",
+    "match": "word",
+    "replacement": "installation_io_failed",
+    "allowed": [
+      {
+        "glob": "packages/capture-runtime/src/capture_runtime/storage/common.py",
+        "reason": "Reads failure codes stored by older runtimes under their current names."
+      },
+      {
+        "glob": "packages/capture-runtime/vocabulary/capture-vocabulary-v1.json",
+        "reason": "Keeps the retired problem-code and failure-code concepts; concepts are retired, never deleted."
+      },
+      {
+        "glob": "packages/capture-runtime/tests/integration/test_installation_service.py",
+        "reason": "Fixture of an installation failure stored by 0.11.0."
+      }
+    ]
+  },
+  {
+    "name": "ocr-output-empty",
+    "match": "word",
+    "replacement": "no replacement: an OCR run without text completes with empty pages",
+    "allowed": [
+      {
+        "glob": "packages/capture-runtime/vocabulary/capture-vocabulary-v1.json",
+        "reason": "Keeps the retired worker-stage concept; concepts are retired, never deleted."
+      }
+    ]
+  },
+  {
+    "name": "speech-output-empty-window",
+    "match": "word",
+    "replacement": "speech-output-empty (a whole recording or a window without speech)",
+    "allowed": [
+      {
+        "glob": "packages/capture-runtime/vocabulary/capture-vocabulary-v1.json",
+        "reason": "Keeps the retired worker-stage concept; concepts are retired, never deleted."
+      }
+    ]
+  },
+  {
+    "name": "speech-model-load-cpu-fallback-float32",
+    "match": "word",
+    "replacement": "no replacement: no speech worker reports this stage",
+    "allowed": [
+      {
+        "glob": "packages/capture-runtime/vocabulary/capture-vocabulary-v1.json",
+        "reason": "Keeps the retired worker-stage concept; concepts are retired, never deleted."
+      }
+    ]
   }
 ]

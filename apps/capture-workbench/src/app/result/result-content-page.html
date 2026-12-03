@@ -15,6 +15,10 @@
         <p class="text-sm text-muted-foreground">{{ reason }}</p>
       }
     </div>
+  } @else if (store.emptyResultMessage(); as message) {
+    <div hlmCard class="p-6" data-testid="result-empty-content" role="status">
+      <p class="text-sm text-muted-foreground">{{ message }}</p>
+    </div>
   } @else if (store.kind() === 'ocr') {
     <div class="flex flex-col gap-4" data-testid="result-ocr-content">
       @if (store.totalPages() > 0 || store.currentPage()?.edited) {

@@ -99,7 +99,6 @@ from capture_runtime.ocr.infrastructure.ocr_worker_result import (
     WorkerOcrProgress,
 )
 from capture_runtime.pdf_page_selection import is_ascending_page_numbers
-from capture_runtime.processing_error import CaptureProcessingError
 from capture_runtime.provisioning.infrastructure.engine_catalog import EngineCatalogError
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_model_not_installed_message,
@@ -205,14 +204,6 @@ class RecordingWorkerFailure(RuntimeError):
         super().__init__(code)
         self.code: RecordingWorkerFailureCode = code
         self.diagnostics = diagnostics
-
-
-def _no_extracted_content() -> CaptureProcessingError:
-    # The source decides this, so a retry produces no text either.
-    return CaptureProcessingError.from_registry(
-        "Extraction produced no non-empty content.",
-        code="extraction_no_text",
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -713,8 +704,6 @@ class StandaloneRuntimeCaptureExtractor:
                 cancel_event=cancel_event,
             ) from error
         self._checkpoint(cancel_event)
-        if not segments:
-            raise _no_extracted_content()
         raw = RawCapture(
             source=source,
             segments=segments,
@@ -1293,7 +1282,7 @@ class StandaloneRuntimeCaptureExtractor:
         timed = [
             (item.text, item.start_ms, item.end_ms)
             for item in result.segments
-            if item.start_ms is not None and item.end_ms is not None
+            if item.start_ms is not None and item.end_ms is not None and item.text.strip()
         ]
         return [
             RawCaptureSegment(
@@ -1356,8 +1345,6 @@ class StandaloneRuntimeCaptureExtractor:
             )
             ocr_projection = None
         self._checkpoint(cancel_event)
-        if not segments:
-            raise _no_extracted_content()
         raw = RawCapture(
             source=source,
             segments=segments,
@@ -1482,7 +1469,7 @@ class StandaloneRuntimeCaptureExtractor:
                 locator=TimeLocator(start_ms=item.start_ms, end_ms=item.end_ms),
                 text=item.text,
             )
-            for index, item in enumerate(result.segments)
+            for index, item in enumerate(item for item in result.segments if item.text.strip())
         ]
         warnings = [result.warning] if result.warning else []
         return (
@@ -1541,7 +1528,7 @@ def _speaker_capture_segments(
         for item in AlignSpeakerTurns().execute(
             words, diarization.exclusive_turns, diarization.turns
         )
-        if item.text
+        if item.text.strip()
     ]
     segments = [
         RawCaptureSegment(

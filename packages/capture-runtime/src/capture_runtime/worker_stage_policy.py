@@ -11,7 +11,7 @@ byte drift by the runtime generation gate.
 from __future__ import annotations
 
 import re
-from typing import Final, NamedTuple
+from typing import Final, Literal, NamedTuple
 
 from ._generated_worker_stage_policy import (
     EXACT_STAGES as _EXACT_STAGES,
@@ -395,27 +395,30 @@ def speech_import_os_failure_stage(module: str, error: object) -> str:
     return f"python-import-{module}-os-failed"
 
 
-def speech_stage(stage: str) -> str:
-    if stage not in {
-        "assets-probe-start",
-        "assets-probe-complete",
-        "device-probe-start",
-        "device-probe-complete",
-        "gpu-fallback",
-        "model-load-cpu-fallback-float32",
-        "transcription-call-start",
-        "transcription-call-complete",
-        "transcription-iteration-start",
-        "output-empty",
-        "output-empty-window",
-        "transcription-complete",
-    }:
-        return "speech-output-empty"
+SpeechStep = Literal[
+    "assets-probe-start",
+    "assets-probe-complete",
+    "device-probe-start",
+    "device-probe-complete",
+    "gpu-fallback",
+    "transcription-call-start",
+    "transcription-call-complete",
+    "transcription-iteration-start",
+    "output-empty",
+    "transcription-complete",
+]
+
+
+def speech_stage(stage: SpeechStep) -> str:
+    """The stage of a speech recognition step; every step is a registered stage."""
+
     return f"speech-{stage}"
 
 
 def speech_output_stage(has_output: bool) -> str:
-    return speech_stage("transcription-complete" if has_output else "output-empty-window")
+    """How a transcription, of a whole recording or one window, ended."""
+
+    return speech_stage("transcription-complete" if has_output else "output-empty")
 
 
 def speech_model_load_stage(device: str, phase: str, error: object | None = None) -> str:

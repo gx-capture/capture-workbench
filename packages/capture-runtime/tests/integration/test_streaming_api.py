@@ -1159,6 +1159,116 @@ def test_historical_document_failure_reads_its_current_code(client: TestClient) 
     assert {name: path.read_bytes() for name, path in files.items()} == before
 
 
+def _store_failure_as_an_older_runtime_did(
+    client: TestClient,
+    kind: CaptureSourceKind,
+    failure: OperationFailure,
+    stored_code: str,
+) -> tuple[str, dict[str, Path]]:
+    """Fail a capture, then spell its failure in metadata and events with `stored_code`."""
+    capture_id, _candidate = _seed_host_capture(client, kind=kind)
+    repository = client.app.state.streaming_repository
+    repository.fail_capture(capture_id, failure)
+    directory = repository.root / "captures" / capture_id
+    files = {name: directory / name for name in ("metadata.json", "events.jsonl")}
+    for path in files.values():
+        stored = path.read_bytes()
+        assert f'"{failure.code}"'.encode() in stored
+        path.write_bytes(stored.replace(f'"{failure.code}"'.encode(), f'"{stored_code}"'.encode()))
+    return capture_id, files
+
+
+def _capture_and_event_failures(
+    client: TestClient, capture_id: str
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    capture = client.get(f"/v2/captures/{capture_id}")
+    assert capture.status_code == 200, capture.text
+    events = client.get(f"/v2/captures/{capture_id}/events")
+    assert events.status_code == 200, events.text
+    payloads = [
+        json.loads(line.removeprefix("data: "))
+        for line in events.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    return capture.json()["error"], [event["error"] for event in payloads if event.get("error")]
+
+
+def test_a_0_11_ocr_capture_without_text_reads_as_an_extraction_failure(
+    client: TestClient,
+) -> None:
+    # 0.11.x failed an OCR capture whose pages were all empty; it completes now.
+    stored_failure = {
+        "code": "ocr_no_text",
+        "message": "OCR produced no text.",
+        "stage": "extraction",
+        "retryable": False,
+    }
+    current_failure = OperationFailure.model_validate(
+        {**stored_failure, "code": "extraction_failed"}
+    )
+    capture_id, files = _store_failure_as_an_older_runtime_did(
+        client, CaptureSourceKind.PDF, current_failure, "ocr_no_text"
+    )
+    repository = client.app.state.streaming_repository
+    operation = repository.get_capture(capture_id)
+    projection = OcrPipeline().failed(
+        capture_id=capture_id,
+        source=operation.source,
+        failure=current_failure,
+        created_at=operation.updated_at,
+    )
+    files["ocr.json"] = repository.root / "captures" / capture_id / "ocr.json"
+    files["ocr.json"].write_bytes(
+        projection.model_dump_json(by_alias=True)
+        .replace('"extraction_failed"', '"ocr_no_text"')
+        .encode()
+    )
+    before = {name: path.read_bytes() for name, path in files.items()}
+    assert all(b'"ocr_no_text"' in stored for stored in before.values())
+
+    repository.initialize()
+    expected = {**stored_failure, "code": "extraction_failed"}
+    capture_error, event_errors = _capture_and_event_failures(client, capture_id)
+    assert capture_error == expected
+    assert event_errors == [expected]
+    ocr = client.get(f"/v2/captures/{capture_id}/ocr")
+    assert ocr.status_code == 200, ocr.text
+    assert ocr.json()["failure"] == expected
+    assert {name: path.read_bytes() for name, path in files.items()} == before
+
+
+@pytest.mark.parametrize(
+    "stored_code",
+    [
+        # 0.11.x, after a whole recording without speech.
+        "extraction_no_text",
+        # 0.10.x, for the same case.
+        "progressive_no_text_at_sample",
+    ],
+)
+def test_a_stored_recording_without_speech_reads_as_an_extraction_failure(
+    client: TestClient, stored_code: str
+) -> None:
+    stored_failure = {
+        "code": stored_code,
+        "message": "No speech was heard in the audio.",
+        "stage": "checkpoint",
+        "retryable": False,
+    }
+    capture_id, files = _store_failure_as_an_older_runtime_did(
+        client,
+        CaptureSourceKind.RECORDING,
+        OperationFailure.model_validate({**stored_failure, "code": "extraction_failed"}),
+        stored_code,
+    )
+    before = {name: path.read_bytes() for name, path in files.items()}
+
+    client.app.state.streaming_repository.initialize()
+    expected = {**stored_failure, "code": "extraction_failed"}
+    assert _capture_and_event_failures(client, capture_id) == (expected, [expected])
+    assert {name: path.read_bytes() for name, path in files.items()} == before
+
+
 @pytest.mark.parametrize(
     ("kind", "expected"),
     [(CaptureSourceKind.PDF, None), (CaptureSourceKind.RECORDING, 0)],
@@ -1987,7 +2097,36 @@ def test_manifest_preflight_failure_is_typed_without_fabricated_pages(
     assert payload["provenance"]["status"] == "unavailable"
 
 
-def test_streaming_service_persists_all_empty_ocr_projection_as_terminal_no_text(
+@pytest.mark.parametrize("mode", ["runtime", "host"])
+def test_empty_pdf_capture_http_result_always_contains_a_document(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    from capture_runtime.testing.deterministic_extractor import DeterministicCaptureExtractor
+
+    class EmptyExtractor(DeterministicCaptureExtractor):
+        def _fixture_text(self, *_args: object) -> str:
+            return " \t\n"
+
+    service = client.app.state.streaming_capture_service
+    monkeypatch.setattr(service, "_extractor", EmptyExtractor(SystemClock()))
+    capture_id = _start_pdf_capture(
+        client, b"%PDF-1.7 blank source", "empty-pdf", structuring_mode=mode
+    )
+    _wait_for_capture_status(service, capture_id, CaptureStatus.COMPLETED)
+    response = client.get(f"/v2/captures/{capture_id}/result")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["operation"]["status"] == "completed"
+    assert payload["raw"]["segments"] == []
+    assert payload["result"]["schemaVersion"] == "2"
+    assert payload["result"]["rawSegments"] == payload["result"]["blocks"] == []
+    assert payload["result"]["sourceText"] == payload["result"]["targetText"] == ""
+    assert payload["result"]["structuringEngine"] is None
+    events = service.repository.read_events(capture_id, after_sequence=0)
+    assert all(event.stage != "awaiting_structuring" for event in events)
+
+
+def test_streaming_service_persists_all_empty_ocr_projection_as_completed(
     client: TestClient,
 ) -> None:
     capture_id, _candidate = _seed_host_capture(client, kind=CaptureSourceKind.PDF)
@@ -2021,25 +2160,16 @@ def test_streaming_service_persists_all_empty_ocr_projection_as_terminal_no_text
             ),
         ],
     )
-    assert projection.failure is not None
-    assert projection.failure.code == "ocr_no_text"
-
-    service = client.app.state.streaming_capture_service
-    service._fail(
-        capture_id,
-        projection.failure.code,
-        projection.failure.message,
-        stage=projection.failure.stage or "extraction",
-        retryable=projection.failure.retryable,
-        ocr_projection=projection,
-    )
+    assert projection.failure is None
+    assert projection.status.value == "completed"
+    repository.write_ocr_projection(capture_id, projection)
 
     response = client.get(f"/v2/captures/{capture_id}/ocr")
 
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["status"] == "failed"
-    assert payload["failure"]["code"] == "ocr_no_text"
+    assert payload["status"] == "completed"
+    assert payload["failure"] is None
     assert [page["status"] for page in payload["pages"]] == ["empty", "empty"]
 
 
