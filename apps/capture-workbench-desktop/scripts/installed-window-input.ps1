@@ -16,7 +16,9 @@ param(
   [Parameter(Mandatory = $true)][ValidateSet('activate', 'key')][string]$Action,
   [ValidateSet('F5', 'CtrlR')][string]$Key = ''
 )
+[Console]::Error.WriteLine('WINDOW_HELPER_PHASE:script-start')
 $ErrorActionPreference = 'Stop'
+[Console]::Error.WriteLine('WINDOW_HELPER_PHASE:compile-start')
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -122,6 +124,7 @@ public static class CaptureWindowInput {
   }
 }
 '@
+[Console]::Error.WriteLine('WINDOW_HELPER_PHASE:compile-complete')
 
 function Write-Result($value) { $value | ConvertTo-Json -Compress }
 

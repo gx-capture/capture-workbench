@@ -232,13 +232,15 @@ function stoppedHelperRefusal(stdout: string): string {
 export function runWindowHelper(invocation: WindowHelperInvocation): Observable<Record<string, unknown>> {
   return new Observable<Record<string, unknown>>((subscriber) => {
     let stdout = '';
+    let phaseLine = '';
+    let lastPhase = 'no-marker-received';
     let settled = false;
     let stopRequested = false;
     // Standard input stays open while the helper runs; ending it asks the
     // helper to stop, so it can release a pressed button before it exits.
     const child = spawn(invocation.command, [...invocation.args], {
       env: { ...invocation.env },
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
     child.stdin?.on('error', () => undefined);
@@ -259,6 +261,15 @@ export function runWindowHelper(invocation: WindowHelperInvocation): Observable<
     child.stdout?.on('data', (chunk: Buffer) => {
       if (stdout.length < outputLimit) stdout += chunk.toString('utf8').slice(0, outputLimit - stdout.length);
     });
+    // Drain stderr separately from the JSON result; retain only bounded phase tokens.
+    child.stderr?.on('data', (chunk: Buffer) => {
+      const lines = (phaseLine + chunk.toString('utf8')).split('\n');
+      phaseLine = (lines.pop() ?? '').slice(-128);
+      for (const line of lines) {
+        const marker = /^WINDOW_HELPER_PHASE:([a-z-]{1,64})\r?$/u.exec(line);
+        if (marker) lastPhase = marker[1];
+      }
+    });
     child.once('error', (error) => {
       if (settled) return;
       settled = true;
@@ -273,9 +284,9 @@ export function runWindowHelper(invocation: WindowHelperInvocation): Observable<
       if (stopRequested) {
         // A helper that stopped by itself released the button it pressed;
         // only a killed one may have left it pressed.
-        subscriber.error(new Error(signal
+        subscriber.error(new Error(`Window helper phase: ${lastPhase}. ` + (signal
           ? `Window helper timed out after ${invocation.timeoutMs} ms and was killed after it did not stop within ${invocation.stopGraceMs} ms.${invocation.pressesMouseButton ? ` ${RELEASE_BY_HAND}` : ''}`
-          : `Window helper timed out after ${invocation.timeoutMs} ms; it stopped after the stop request.${stoppedHelperRefusal(stdout)}`));
+          : `Window helper timed out after ${invocation.timeoutMs} ms; it stopped after the stop request.${stoppedHelperRefusal(stdout)}`)));
         return;
       }
       try {
