@@ -745,7 +745,14 @@ Candidate checksums stay inside the candidate artifact and are not release asset
    on `main` whose commit contains the candidate source.
 4. Migrate consumers (pins, locks, generated clients), run their CI and a
    published-mode practical OCR check, and merge them to `main` (Cert Prep
-   first, then LAW).
+   first, then LAW). Cert Prep's `Capture bump` workflow finds the release on
+   its daily run. LAW's workflows have no schedule (its Actions allowance is
+   kept for desktop releases and Capture Runtime updates): start its bump with
+   `gh workflow run capture-bump.yml -R WodenWang820118/gx.law-prep -f mode=latest`.
+   Each workflow pushes the bump branch and opens an issue with the
+   pull-request link; a person opens the pull request. LAW's checklist
+   includes re-recording the runtime responses its tests compare, on Windows:
+   `node tools/update-capture-version.mts record-runtime`.
 5. Dispatch `release-candidate.yml` with the Route A inputs and the
    `release_mode` recorded in the runtime candidate manifest
    (`model-enabled` for every release since 0.5.0). Record the run ID, `candidateId`, and the
