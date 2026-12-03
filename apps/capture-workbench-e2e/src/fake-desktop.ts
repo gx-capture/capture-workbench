@@ -36,6 +36,8 @@ export interface FakeDesktopOptions {
    * (`__captureRecordingHoldPartialAfterEmptyEvents`).
    */
   readonly recordingJourney?: boolean;
+  /** Recognition succeeds with no text, and completes without structuring. */
+  readonly emptyCapture?: boolean;
   /** Keep the fake library in sessionStorage so a reload still lists it. */
   readonly persistLibrary?: boolean;
   /**
@@ -434,6 +436,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         }],
         confidence: 0.875,
         provenance: ocrProvenance,
+        ...(installOptions.emptyCapture ? { status: 'empty', text: '', boxes: [], confidence: null } : {}),
       })),
       processedPageCount: pageNumbers.length,
       runtimeVersion,
@@ -443,7 +446,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     };
   };
   const ocrRaw = (capture: OcrCapture): Record<string, unknown> => {
-    const pageNumbers = capture.pages ?? [1, 2];
+    const pageNumbers = installOptions.emptyCapture ? [] : capture.pages ?? [1, 2];
     const pageText = (page: number) => page === 1 ? '第一頁' : page === 2 ? '第二頁' : `第 ${page} 頁`;
     return {
       schemaVersion: '2',
@@ -471,7 +474,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     };
   };
   // preview.spec.ts asserts these sentences, one partial revision each.
-  const recordingLines = [
+  const recordingLines = installOptions.emptyCapture ? [] : [
     '這是第一句虛構逐字稿。',
     '這是第二句虛構逐字稿。',
     '這是第三句虛構逐字稿。',
@@ -496,8 +499,10 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       step: 'revision',
       afterMs: index === 0 ? recordingStartMs : recordingStepMs,
     })),
-    { step: 'awaiting_structuring', afterMs: recordingStepMs },
-    { step: 'structuring', afterMs: Math.round(recordingStepMs / 2) },
+    ...(installOptions.emptyCapture ? [] : [
+      { step: 'awaiting_structuring', afterMs: recordingStepMs },
+      { step: 'structuring', afterMs: Math.round(recordingStepMs / 2) },
+    ]),
     { step: 'completed', afterMs: Math.round(recordingStepMs / 2) },
   ];
   interface RecordingCapture {
@@ -781,7 +786,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         sourceText,
         targetText: sourceText,
         extractionEngine: recordingEngine,
-        structuringEngine: {
+        structuringEngine: segments.length === 0 ? null : {
           engine: 'structuring-runtime',
           model: 'fixture-structuring',
           digest: `sha256:${'f'.repeat(64)}`,
@@ -1410,14 +1415,26 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       if (
         installOptions.ocrJourney
         && runtimeCaptureId.startsWith(ocrCaptureIdPrefix)
-        && ['runtime_get_capture', 'runtime_get_raw', 'runtime_get_ocr'].includes(command)
+        && ['runtime_get_capture', 'runtime_get_raw', 'runtime_get_ocr', 'runtime_get_result'].includes(command)
       ) {
         const capture = ocrCaptures.get(runtimeCaptureId);
         if (!capture) return captureNotFound();
         if (command === 'runtime_get_raw') return Promise.resolve(ocrRaw(capture));
         if (command === 'runtime_get_ocr') return Promise.resolve(ocrProjection(runtimeCaptureId, capture));
+        if (command === 'runtime_get_result' && installOptions.emptyCapture) {
+          const raw = ocrRaw(capture);
+          return Promise.resolve({
+            operation: ocrJob(runtimeCaptureId, 'completed'),
+            raw,
+            result: {
+              schemaVersion: '2', source: raw['source'], rawSegments: [], blocks: [],
+              sourceText: '', targetText: '', extractionEngine: raw['extractionEngine'],
+              structuringEngine: null, createdAt: raw['createdAt'], completedAt: raw['createdAt'],
+            },
+          });
+        }
         capture.polls += 1;
-        return Promise.resolve(ocrJob(runtimeCaptureId, capture.polls <= 4 ? 'extracting' : 'awaiting_structuring'));
+        return Promise.resolve(ocrJob(runtimeCaptureId, capture.polls <= 4 ? 'extracting' : installOptions.emptyCapture ? 'completed' : 'awaiting_structuring'));
       }
       if (command === 'runtime_delete_capture') {
         // The runtime stops and forgets the capture; the host answers null

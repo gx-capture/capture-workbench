@@ -1530,7 +1530,7 @@ response = {
     },
 }
 sys.stderr.buffer.write(b"bounded diagnostic\\n" * 8192)
-sys.stderr.buffer.write(b"capture-worker-stage:ocr-output-empty\\n")
+sys.stderr.buffer.write(b"capture-worker-stage:ocr-probe-start\\n")
 sys.stderr.buffer.flush()
 sys.stdout.buffer.write((json.dumps(response, separators=(",", ":")) + "\\n").encode())
 sys.stdout.buffer.flush()
@@ -1544,7 +1544,7 @@ os._exit(1)
         with pytest.raises(WorkerExecutionError) as raised:
             await owner.request(worker, "run", {}, timeout_seconds=5)
         assert (
-            str(raised.value) == "worker_failed: Worker operation failed. at stage ocr-output-empty"
+            str(raised.value) == "worker_failed: Worker operation failed. at stage ocr-probe-start"
         )
         assert owner.active_process_count == 0
 

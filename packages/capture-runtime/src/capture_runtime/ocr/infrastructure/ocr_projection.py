@@ -959,12 +959,6 @@ class _OcrProjectionBuilder:
             (item.failure for item in projection_pages if item.failure is not None), None
         )
         effective_failure = failure or page_failure
-        if (
-            effective_failure is None
-            and projection_pages
-            and all(page.status is OcrPageStatus.EMPTY for page in projection_pages)
-        ):
-            effective_failure = self.no_text_failure()
         status = (
             OcrProjectionStatus.FAILED
             if effective_failure is not None
@@ -987,10 +981,6 @@ class _OcrProjectionBuilder:
             failure=effective_failure,
             created_at=created_at,
         )
-
-    @staticmethod
-    def no_text_failure() -> OperationFailure:
-        return _registered_failure("ocr_no_text", "OCR produced no text.")
 
     def worker_failure(
         self,
@@ -1038,16 +1028,6 @@ class _OcrProjectionBuilder:
             replace(page, provenance=page.provenance or canonical_provenance)
             for page in completed_candidates
         )
-        trusted_empty = (
-            len(completed) == len(expected_pages)
-            and all(
-                page.status in {None, OcrPageStatus.EMPTY} and not page.text.strip()
-                for page in completed
-            )
-            and self._trusted_completed_pages(expected_pages, completed, canonical_provenance)
-        )
-        if kind == "worker" and trusted_empty:
-            failure = self.no_text_failure()
         projection = self.failed_from_completed_pages(
             capture_id=capture_id,
             source=source,

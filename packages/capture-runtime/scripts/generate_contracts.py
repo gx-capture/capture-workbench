@@ -333,6 +333,7 @@ def _python_models_source() -> bytes:
         "NonEmptyString",
         "CaptureText",
         "ProjectedText",
+        "ProjectedDocumentText",
         "WarningText",
         "Sha256Hex",
         "EngineDigest",
@@ -401,6 +402,15 @@ def _consumer_files(
 
 def _invariants() -> list[dict[str, str]]:
     return [
+        {
+            "id": "empty-document-structuring-provenance",
+            "models": "CaptureDocument",
+            "description": (
+                "Empty rawSegments and blocks require empty sourceText and targetText and null "
+                "structuringEngine; non-empty blocks require a structuringEngine "
+                "and non-empty text."
+            ),
+        },
         {
             "id": "raw-segment-ids-unique",
             "models": "RawCapture, CaptureDocument",

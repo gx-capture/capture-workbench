@@ -23,6 +23,12 @@ const RECORDING_ID = 'b'.repeat(32);
 const WRITE_FAILED = 'Capture library index cannot be written.';
 
 const ocrRaw = { sourceText: 'OCR text' };
+const emptyRaw = { sourceText: '', segments: [] };
+const emptyDocument = { rawSegments: [], blocks: [], sourceText: '', targetText: '', structuringEngine: null };
+const structuredDocument = {
+  rawSegments: [{ segmentId: 'page-1' }], blocks: [{ blockId: 'block-1' }],
+  sourceText: 'OCR text', targetText: 'OCR text',
+};
 const transcriptRaw = { sourceText: 'spoken words' };
 const structuredResult = { targetText: 'structured transcript' };
 const transcriptRawResult = () => ({
@@ -466,8 +472,34 @@ describe('DesktopCaptureService', () => {
       expect(test.runtime.deleteCapture).toHaveBeenCalledExactlyOnceWith('capture-1');
     });
 
-    it('fails an OCR capture the runtime reports completed: the host structures it, so the runtime never completes it', async () => {
-      const test = setup([pdf()]);
+    it('stores an OCR capture the runtime completed without text as completed, with its empty document and evidence', async () => {
+      const test = setup([pdf()], { runtime: {
+        getResult: vi.fn(() => of({ operation: ocrOperation('capture-1', 'completed'), raw: emptyRaw, result: emptyDocument })),
+        getOcr: vi.fn((id: string) => of(emptyOcrProjection(id))),
+      } });
+      test.runtime.createCapture.mockReturnValueOnce(of(ocrOperation('capture-1', 'completed')));
+
+      await admitAndSettle(test);
+
+      expect(test.library.writes()).toEqual([
+        { documentId: PDF_ID, status: 'processing', stage: 'uploading', clearCaptureId: true },
+        { documentId: PDF_ID, captureId: 'capture-1', status: 'processing', stage: 'completed' },
+        {
+          documentId: PDF_ID, status: 'completed', stage: 'completed', clearCaptureId: true,
+          raw: emptyRaw, result: emptyDocument,
+          ocrEvidence: expect.objectContaining({ status: 'completed', pages: [expect.objectContaining({ status: 'empty' })] }),
+        },
+      ]);
+      expect(test.runtime.getRaw).not.toHaveBeenCalled();
+      expect(test.library.rows.get(PDF_ID)).toMatchObject({ status: 'completed', captureId: undefined, hasRaw: true });
+      expect(test.library.evidence.get(PDF_ID)).toMatchObject({ status: 'completed' });
+      expect(test.runtime.deleteCapture).toHaveBeenCalledExactlyOnceWith('capture-1');
+    });
+
+    it('fails an OCR capture the runtime completed with blocks: the host structures documents itself', async () => {
+      const test = setup([pdf()], { runtime: {
+        getResult: vi.fn(() => of({ operation: ocrOperation('capture-1', 'completed'), raw: ocrRaw, result: structuredDocument })),
+      } });
       test.runtime.createCapture.mockReturnValueOnce(of(ocrOperation('capture-1', 'completed')));
 
       await admitAndSettle(test);
@@ -483,7 +515,6 @@ describe('DesktopCaptureService', () => {
       ]);
       expect(test.runtime.getRaw).not.toHaveBeenCalled();
       expect(test.runtime.getOcr).not.toHaveBeenCalled();
-      expect(test.runtime.getResult).not.toHaveBeenCalled();
       expect(test.library.evidence.has(PDF_ID)).toBe(false);
       expect(test.runtime.deleteCapture).toHaveBeenCalledExactlyOnceWith('capture-1');
     });
@@ -1523,6 +1554,15 @@ function recordingOperation(captureId: string, status: CaptureOperation['status'
     kind: 'recording',
     source: { sha256: 'b'.repeat(64), fileName: 'meeting.m4a', mediaType: 'audio/mp4', bytes: 16 },
   });
+}
+
+/** A completed projection whose one page has no text. */
+function emptyOcrProjection(captureId: string): CaptureOcrProjection {
+  const projection = ocrProjection(captureId, 'completed');
+  return {
+    ...projection,
+    pages: projection.pages.map((page) => ({ ...page, status: 'empty', text: '', boxes: [], confidence: null })),
+  } as CaptureOcrProjection;
 }
 
 function ocrProjection(captureId: string, status: 'completed' | 'failed'): CaptureOcrProjection {

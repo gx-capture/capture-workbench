@@ -34,6 +34,11 @@ CaptureText = Annotated[
 ProjectedText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8_000_000)
 ]
+# The whole text of a raw capture or document, joined from its segments or
+# blocks: empty exactly when recognition found no text.
+ProjectedDocumentText = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=8_000_000)
+]
 WarningText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 EngineDigest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
@@ -377,8 +382,8 @@ class RawCapture(StrictModel):
     schema_version: Literal["2"] = CAPTURE_DOCUMENT_SCHEMA_VERSION
     diagnostic_only: Literal[True] = True
     source: CaptureSource
-    segments: list[RawCaptureSegment] = Field(min_length=1, max_length=10_000)
-    source_text: ProjectedText
+    segments: list[RawCaptureSegment] = Field(max_length=10_000)
+    source_text: ProjectedDocumentText
     extraction_engine: CaptureEngine
     diarization_engine: CaptureEngine | None = None
     speakers: list[CaptureSpeaker] = Field(default_factory=list, max_length=64)
@@ -429,23 +434,33 @@ class CaptureBlock(StrictModel):
 class CaptureDocument(StrictModel):
     schema_version: Literal["2"] = CAPTURE_DOCUMENT_SCHEMA_VERSION
     source: CaptureSource
-    raw_segments: list[RawCaptureSegment] = Field(min_length=1, max_length=10_000)
-    blocks: list[CaptureBlock] = Field(min_length=1, max_length=10_000)
-    source_text: ProjectedText
-    target_text: ProjectedText
+    raw_segments: list[RawCaptureSegment] = Field(min_length=0, max_length=10_000)
+    blocks: list[CaptureBlock] = Field(min_length=0, max_length=10_000)
+    source_text: ProjectedDocumentText
+    target_text: ProjectedDocumentText
     extraction_engine: CaptureEngine
     diarization_engine: CaptureEngine | None = None
     speakers: list[CaptureSpeaker] = Field(default_factory=list, max_length=64)
     suggested_requirement_ids: list[CaptureRequirementId] = Field(
         default_factory=list, max_length=8
     )
-    structuring_engine: CaptureEngine
+    structuring_engine: CaptureEngine | None
     warnings: list[WarningText] = Field(default_factory=list, max_length=1_000)
     created_at: datetime
     completed_at: datetime
 
     _aware_created_at = field_validator("created_at")(_require_aware)
     _aware_completed_at = field_validator("completed_at")(_require_aware)
+
+    @model_validator(mode="after")
+    def validate_structuring_state(self) -> Self:
+        if bool(self.blocks) != (self.structuring_engine is not None):
+            raise ValueError("structuringEngine must be present exactly when blocks are non-empty")
+        if self.raw_segments and (not self.source_text or not self.target_text):
+            raise ValueError(
+                "documents with raw segments require non-empty sourceText and targetText"
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_document(self) -> Self:
@@ -1037,8 +1052,6 @@ class CaptureOcrProjection(StrictModel):
                 raise ValueError("completed OCR projections require resolved provenance")
             if any(page.status is OcrPageStatus.FAILED for page in self.pages):
                 raise ValueError("completed OCR projections must not contain failed pages")
-            if not any(page.status is OcrPageStatus.RECOGNIZED for page in self.pages):
-                raise ValueError("completed OCR projections require recognized text")
             if any(
                 page.provenance is None or page.provenance != self.provenance for page in self.pages
             ):
@@ -1300,6 +1313,7 @@ __all__ = [
     'NonEmptyString',
     'CaptureText',
     'ProjectedText',
+    'ProjectedDocumentText',
     'WarningText',
     'Sha256Hex',
     'EngineDigest',

@@ -7,7 +7,7 @@ export const API_VERSION = "2.0" as const;
 export const CAPTURE_API_VERSION = API_VERSION;
 export const CAPTURE_DOCUMENT_SCHEMA_VERSION = "2" as const;
 export const CAPTURE_DOCUMENT_SCHEMA_ID = "https://github.com/gx-capture/capture-workbench/schema/capture-document-v2.schema.json" as const;
-export const CAPTURE_DOCUMENT_SCHEMA_SHA256 = "7d2262f13489df24eab83f8c3b5a5b5b7f5e8f7af0f521ac1b247ae86df9b493" as const;
+export const CAPTURE_DOCUMENT_SCHEMA_SHA256 = "4fe300bdcf7a70dc8dd77b3a74a634b07cbd26251b2947b39b02883cb76a662a" as const;
 
 /** Wire enum. */
 export type CaptureEventType = "accepted" | "input_checkpoint" | "heartbeat" | "segment" | "checkpoint" | "resync_required" | "completed" | "failed" | "cancelled";
@@ -91,7 +91,7 @@ export interface CaptureDocument {
   readonly source: CaptureSource;
   readonly sourceText: string;
   readonly speakers?: readonly (CaptureSpeaker)[];
-  readonly structuringEngine: CaptureEngine;
+  readonly structuringEngine: CaptureEngine | null;
   readonly suggestedRequirementIds?: readonly ("text-recognition" | "speech-recognition" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model")[];
   readonly targetText: string;
   readonly warnings?: readonly (string)[];
@@ -543,6 +543,11 @@ export type CaptureContractInvariant = {
 };
 
 export const CAPTURE_CONTRACT_INVARIANTS = [
+  {
+    id: "empty-document-structuring-provenance",
+    models: "CaptureDocument",
+    description: "Empty rawSegments and blocks require empty sourceText and targetText and null structuringEngine; non-empty blocks require a structuringEngine and non-empty text.",
+  },
   {
     id: "raw-segment-ids-unique",
     models: "RawCapture, CaptureDocument",

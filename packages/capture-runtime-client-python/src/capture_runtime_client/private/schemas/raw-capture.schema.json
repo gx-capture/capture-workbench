@@ -362,13 +362,11 @@
         "$ref": "#/$defs/RawCaptureSegment"
       },
       "maxItems": 10000,
-      "minItems": 1,
       "title": "Segments",
       "type": "array"
     },
     "sourceText": {
       "maxLength": 8000000,
-      "minLength": 1,
       "title": "Sourcetext",
       "type": "string"
     },

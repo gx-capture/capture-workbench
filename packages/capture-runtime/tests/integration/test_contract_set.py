@@ -114,7 +114,6 @@ def test_http_problems_and_job_failure_codes_are_separate_catalogues() -> None:
         "extraction_failed",
         "capture_interrupted",
         "extraction_output_invalid",
-        "extraction_no_text",
         "ingestion_source_unavailable",
         "extraction_runtime_unavailable",
         "speech_recognition_worker_failed",
@@ -125,7 +124,7 @@ def test_http_problems_and_job_failure_codes_are_separate_catalogues() -> None:
         "runtime_restarted",
     } <= failures
     assert "uninstall_failed" in problems
-    # Codes only 0.10.x runtimes wrote are read under their current names and
+    # Codes only older runtimes wrote are read under their current names and
     # are in neither published catalogue.
     for retired in RETIRED_FAILURE_CODES:
         assert retired not in problems | failures

@@ -3,12 +3,14 @@ from __future__ import annotations
 import ast
 import asyncio
 from pathlib import Path
+from typing import get_args
 from unittest.mock import MagicMock, PropertyMock
 
 from capture_runtime.speech.infrastructure.progressive_capture import _drain_stderr
 from capture_runtime.worker_process import _diagnostic_stage_sequence
 from capture_runtime.worker_stage_policy import (
     MAX_WORKER_DIAGNOSTIC_STAGES,
+    SpeechStep,
     _native_suffix,
     bound_worker_stage_sequence,
     ocr_import_failure_stage,
@@ -20,6 +22,8 @@ from capture_runtime.worker_stage_policy import (
     sanitize_worker_stage,
     speech_import_stage,
     speech_model_load_stage,
+    speech_output_stage,
+    speech_stage,
     stage_builder_names,
 )
 
@@ -110,6 +114,15 @@ def test_stage_builders_preserve_current_ocr_and_speech_families() -> None:
     assert speech_model_load_stage("cpu", "failed", RuntimeError()) == (
         "speech-model-load-cpu-failed-runtimeerror"
     )
+
+
+def test_every_speech_step_is_a_registered_stage() -> None:
+    for step in get_args(SpeechStep):
+        stage = speech_stage(step)
+        assert sanitize_worker_stage(stage) == stage
+    # A whole recording and a window that recognize no speech end the same way.
+    assert speech_output_stage(False) == "speech-output-empty"
+    assert speech_output_stage(True) == "speech-transcription-complete"
 
 
 def test_ocr_import_failure_stage_classifies_typed_evidence_without_leaking_details() -> None:

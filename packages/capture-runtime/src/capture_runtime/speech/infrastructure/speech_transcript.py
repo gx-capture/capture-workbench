@@ -18,7 +18,6 @@ class SpeechRecognitionAdapter(Protocol):
         source_path: Path,
         *,
         should_cancel: Callable[[], bool],
-        allow_empty_output: bool = False,
         language: str | None = None,
     ) -> SpeechRecognitionResult: ...
 

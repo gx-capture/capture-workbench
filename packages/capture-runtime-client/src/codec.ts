@@ -1,3 +1,4 @@
+import { validateCaptureDocument } from './capture-document-validation.js';
 import { RUNTIME_VERSION } from './contracts.js';
 import {
   CaptureAuthenticationError,
@@ -97,7 +98,7 @@ function validateModelShape(value: unknown, model: RuntimeResponseModel): void {
   if (missing) {
     throw new CaptureRuntimeProtocolError(`Capture Runtime returned ${model} without required field: ${missing}.`);
   }
-  if (model === 'CaptureOcrProjection') validateCaptureOcrProjection(record);
+  SPECIALIZED_MODEL_VALIDATORS[model]?.(record);
   if (model === 'RuntimeReady') {
     validateRuntimeReady(record);
     validateRuntimeCapabilities(asRecord(record['capabilities'], 'RuntimeReady capabilities'));
@@ -147,6 +148,11 @@ function validateModelShape(value: unknown, model: RuntimeResponseModel): void {
   if (model === 'StructuringSession') validateStructuringSession(record);
   if (model === 'StructuringBatch') validateStructuringBatch(record);
 }
+
+const SPECIALIZED_MODEL_VALIDATORS: Partial<Record<RuntimeResponseModel, (record: Record<string, unknown>) => void>> = {
+  CaptureDocument: validateCaptureDocument,
+  CaptureOcrProjection: validateCaptureOcrProjection,
+};
 
 function validateRuntimeReady(record: Record<string, unknown>): void {
   const preflight = record['ocrCompute'];
@@ -341,11 +347,6 @@ function validateCaptureOcrProjection(record: Record<string, unknown>): void {
     if (pageProjections.some((page) => page['status'] === 'failed')) {
       throw new CaptureRuntimeProtocolError(
         'Completed OCR projections must not contain failed pages.',
-      );
-    }
-    if (!pageProjections.some((page) => page['status'] === 'recognized')) {
-      throw new CaptureRuntimeProtocolError(
-        'Completed OCR projections must contain recognized text.',
       );
     }
     if (

@@ -29,6 +29,7 @@ from capture_runtime_client import (
     RuntimeReady,
     validate_loopback_base_url,
 )
+from capture_runtime_client.contracts import CaptureDocument
 
 SHARED_PERSPECTIVE_FIXTURE = (
     Path(__file__).resolve().parents[3]
@@ -86,6 +87,89 @@ def _apply_referenced_invalid_mutation(
         parent.pop(field)
     else:
         parent[field] = invalid["value"]
+
+
+def test_client_reads_an_empty_completed_document_and_enforces_structuring_provenance() -> None:
+    now = "2026-11-30T00:00:00Z"
+    source = {"fileName": "empty.png", "mediaType": "image/png", "bytes": 1, "sha256": "a" * 64}
+    engine = {"engine": "text-recognition", "model": "test", "digest": "sha256:" + "b" * 64}
+    raw = {
+        "schemaVersion": "2",
+        "diagnosticOnly": True,
+        "source": source,
+        "segments": [],
+        "sourceText": "",
+        "extractionEngine": engine,
+        "createdAt": now,
+    }
+    document = {
+        "schemaVersion": "2",
+        "source": source,
+        "rawSegments": [],
+        "blocks": [],
+        "sourceText": "",
+        "targetText": "",
+        "extractionEngine": engine,
+        "structuringEngine": None,
+        "createdAt": now,
+        "completedAt": now,
+    }
+    operation = {
+        "protocolVersion": "2",
+        "captureId": "cap",
+        "ingestionId": "ingestion",
+        "kind": "image",
+        "status": "completed",
+        "partialRevision": 1,
+        "lastEventSequence": 1,
+        "source": source,
+        "createdAt": now,
+        "updatedAt": now,
+        "completedAt": now,
+    }
+    client = CaptureRuntimeClient(
+        transport=_transport(
+            {
+                ("GET", "/v2/captures/cap/result"): lambda request: httpx.Response(
+                    200,
+                    json={"operation": operation, "raw": raw, "result": document},
+                    request=request,
+                )
+            }
+        )
+    )
+    terminal = client.get_result("cap")
+    assert terminal.operation.status.value == "completed"
+    assert terminal.result.raw_segments == terminal.result.blocks == []
+    assert terminal.result.source_text == terminal.result.target_text == ""
+    assert terminal.result.structuring_engine is None
+    with pytest.raises(ValidationError):
+        CaptureDocument.model_validate({**document, "structuringEngine": engine})
+    segment = {
+        "segmentId": "s1",
+        "order": 0,
+        "locator": {"kind": "page", "page": 1},
+        "text": "text",
+    }
+    block = {
+        "blockId": "b1",
+        "order": 0,
+        "sourceSegmentId": "s1",
+        "type": "paragraph",
+        "locator": segment["locator"],
+        "sourceText": "text",
+        "targetText": "text",
+    }
+    with pytest.raises(ValidationError):
+        CaptureDocument.model_validate(
+            {
+                **document,
+                "rawSegments": [segment],
+                "blocks": [block],
+                "sourceText": "text",
+                "targetText": "text",
+            }
+        )
 
 
 def test_packaged_contract_set_hash_matches_runtime_asset() -> None:
@@ -909,6 +993,24 @@ def test_generated_ocr_model_rejects_invalid_box_and_projection_state() -> None:
             )
         ).get_ocr("cap")
 
+    # A box is a region where text was recognized, so it never has empty text.
+    empty_box_text = _ocr_projection()
+    empty_box_page = empty_box_text["pages"][0]
+    assert isinstance(empty_box_page, dict)
+    empty_box_boxes = empty_box_page["boxes"]
+    assert isinstance(empty_box_boxes, list) and isinstance(empty_box_boxes[0], dict)
+    empty_box_boxes[0]["text"] = " "
+    with pytest.raises(CaptureProtocolError):
+        CaptureRuntimeClient(
+            transport=_transport(
+                {
+                    ("GET", "/v2/captures/cap/ocr"): lambda request: httpx.Response(
+                        200, json=empty_box_text, request=request
+                    )
+                }
+            )
+        ).get_ocr("cap")
+
     non_finite_point = _ocr_projection()
     non_finite_page = non_finite_point["pages"][0]
     assert isinstance(non_finite_page, dict)
@@ -969,6 +1071,12 @@ def test_generated_ocr_model_rejects_invalid_box_and_projection_state() -> None:
                 }
             )
         ).get_ocr("cap")
+
+    page["provenance"] = completed_without_recognized_text["provenance"]
+    projection = CaptureOcrProjection.model_validate(completed_without_recognized_text)
+    assert projection.status.value == "completed"
+    assert projection.failure is None
+    assert [item.status.value for item in projection.pages] == ["empty"]
 
     missing_pages = _ocr_projection()
     del missing_pages["pages"]

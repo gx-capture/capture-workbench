@@ -378,7 +378,6 @@ DEFAULT_FAILURE_CODE_REGISTRY = FailureCodeRegistry(
             "Extraction output failed strict validation.",
             retryable=False,
         ),
-        _failure("extraction_no_text", "Extraction produced no text.", retryable=False),
         _failure(
             "extraction_runtime_unavailable",
             "This runtime has no extractor for the capture kind.",
@@ -413,7 +412,6 @@ DEFAULT_FAILURE_CODE_REGISTRY = FailureCodeRegistry(
             retryable=False,
         ),
         _failure("ocr_source_preflight_failed", "OCR source preflight failed.", retryable=False),
-        _failure("ocr_no_text", "OCR produced no text.", retryable=False),
         _failure(
             "ocr_page_failed",
             "OCR page processing failed.",
@@ -602,11 +600,6 @@ DEFAULT_FAILURE_CODE_REGISTRY = FailureCodeRegistry(
         ),
         _failure(
             "installation_unexpected", "The installation failed unexpectedly.", retryable=None
-        ),
-        _failure(
-            "direct_model_retries_exhausted",
-            "Model download retries were exhausted.",
-            retryable=None,
         ),
         _failure("direct_model_checksum", "Model checksum verification failed.", retryable=None),
         _failure(

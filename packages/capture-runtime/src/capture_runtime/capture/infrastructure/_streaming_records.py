@@ -150,7 +150,7 @@ class _CaptureRecord:
     failure_fingerprint: str | None = None
     # An empty value writes the current kind. None preserves an omitted kind.
     stored_kind: str | None = ""
-    # A failure code a 0.10.x runtime stored, read under its current name.
+    # A failure code an older runtime stored, read under its current name.
     stored_failure_code: str | None = None
 
     @property

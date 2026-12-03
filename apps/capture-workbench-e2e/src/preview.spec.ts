@@ -4,6 +4,23 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { previewScenarioConfig } from './preview-scenarios.ts';
 
+for (const scenario of [
+  { name: 'empty-document', route: '/ocr', choose: 'ocr-choose-files', row: 'ocr-queue-row', file: 'charge.pdf', message: '沒有辨識到文字。' },
+  { name: 'silent-recording', route: '/asr', choose: 'asr-choose-files', row: 'asr-queue-row', file: 'sample-recording.mp3', message: '沒有辨識到語音。' },
+]) {
+  test(`${scenario.name} completes and shows its empty result`, async ({ page }) => {
+    await page.goto(`/?scenario=${scenario.name}&speed=100&startDelay=0`);
+    await page.goto(scenario.route);
+    await page.getByTestId(scenario.choose).click();
+    const row = page.getByTestId(scenario.row).filter({ hasText: scenario.file });
+    await expect(row).toHaveAttribute('data-user-status', 'done');
+    await page.getByTestId('nav-history').click();
+    await page.getByTestId('history-row').filter({ hasText: scenario.file }).getByTestId('history-row-view').click();
+    await expect(page.getByTestId('result-empty-content')).toHaveText(scenario.message);
+    await expect(page.getByTestId('result-no-result')).toHaveCount(0);
+  });
+}
+
 function ocrFirstRunOption(page: Page) {
   return page.locator('[data-testid="first-run-option"][data-requirement-id="text-recognition"]');
 }

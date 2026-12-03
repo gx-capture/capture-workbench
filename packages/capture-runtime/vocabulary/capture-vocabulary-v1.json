@@ -1155,7 +1155,7 @@
       "label": "工作階段：ocr-output-empty",
       "codeName": "WorkerStage.ocr-output-empty",
       "enum": { "enumId": "WorkerStage", "value": "ocr-output-empty" },
-      "retired": false
+      "retired": true
     },
     {
       "id": "WorkerStage.ocr-paddle-factory",
@@ -1666,7 +1666,7 @@
       "label": "工作階段：speech-model-load-cpu-fallback-float32",
       "codeName": "WorkerStage.speech-model-load-cpu-fallback-float32",
       "enum": { "enumId": "WorkerStage", "value": "speech-model-load-cpu-fallback-float32" },
-      "retired": false
+      "retired": true
     },
     {
       "id": "WorkerStage.speech-model-load-cpu-reused",
@@ -1722,7 +1722,7 @@
       "label": "工作階段：speech-output-empty-window",
       "codeName": "WorkerStage.speech-output-empty-window",
       "enum": { "enumId": "WorkerStage", "value": "speech-output-empty-window" },
-      "retired": false
+      "retired": true
     },
     {
       "id": "WorkerStage.speech-transcription-call-complete",
@@ -1918,7 +1918,7 @@
       "label": "失敗代碼：direct_model_retries_exhausted",
       "codeName": "FailureCode.direct_model_retries_exhausted",
       "enum": { "enumId": "FailureCode", "value": "direct_model_retries_exhausted" },
-      "retired": false
+      "retired": true
     },
     {
       "id": "FailureCode.engine_probe_failed",
@@ -1939,7 +1939,7 @@
       "label": "失敗代碼：extraction_no_text",
       "codeName": "FailureCode.extraction_no_text",
       "enum": { "enumId": "FailureCode", "value": "extraction_no_text" },
-      "retired": false
+      "retired": true
     },
     {
       "id": "FailureCode.extraction_output_invalid",
@@ -2030,7 +2030,7 @@
       "label": "失敗代碼：ocr_no_text",
       "codeName": "FailureCode.ocr_no_text",
       "enum": { "enumId": "FailureCode", "value": "ocr_no_text" },
-      "retired": false
+      "retired": true
     },
     {
       "id": "FailureCode.ocr_page_failed",

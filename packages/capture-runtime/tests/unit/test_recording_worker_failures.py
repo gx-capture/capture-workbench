@@ -17,7 +17,6 @@ from capture_runtime.capture.infrastructure.streaming_repository import Streamin
 from capture_runtime.config import ExtractionRuntimeConfig
 from capture_runtime.contracts import OperationFailure, StartCapture, StructuringMode
 from capture_runtime.diagnostic_log import configure_diagnostic_log
-from capture_runtime.processing_error import CaptureProcessingError
 from capture_runtime.provisioning.infrastructure.engine_installation import (
     EngineResolutionTimeoutError,
     ExtractionRuntimeUnavailableError,
@@ -159,17 +158,14 @@ def test_an_unexpected_extraction_error_is_extraction_failed_and_logs_its_class(
     assert _PRIVATE_PATH not in caplog.text
 
 
-def test_silent_buffered_extraction_is_extraction_no_text_without_retry(tmp_path: Path) -> None:
-    with pytest.raises(CaptureProcessingError) as caught:
-        asyncio.run(_silent_extraction(tmp_path))
-    assert (caught.value.code, caught.value.retryable, caught.value.stage) == (
-        "extraction_no_text",
-        False,
-        "extraction",
-    )
+def test_silent_buffered_extraction_completes_without_segments(tmp_path: Path) -> None:
+    outcome = asyncio.run(_silent_extraction(tmp_path))
+    raw, _worker = outcome
+    assert raw.segments == []
+    assert raw.source_text == ""
 
 
-async def _silent_extraction(tmp_path: Path) -> None:
+async def _silent_extraction(tmp_path: Path) -> Any:
     from capture_runtime._worker_payloads import WorkerRunResult
 
     async def run(self: Any, *args: Any, **kwargs: Any) -> WorkerRunResult:
@@ -184,7 +180,7 @@ async def _silent_extraction(tmp_path: Path) -> None:
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(_WorkerClient, "run", run)
-        await asyncio.to_thread(
+        return await asyncio.to_thread(
             _extract, tmp_path, installed={"speech-recognition"}, identify_speakers=False
         )
 

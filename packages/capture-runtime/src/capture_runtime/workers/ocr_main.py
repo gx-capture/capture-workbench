@@ -685,9 +685,6 @@ def _run(
     if isinstance(outcome, OcrTerminalOutcome):
         if worker_engine.last_error is not None:
             raise worker_engine.last_error
-        if outcome.failure.code == "ocr_no_text":
-            _report_stage("ocr-output-empty")
-            raise ValueError("OCR produced no non-empty segments")
         raise ValueError(outcome.failure.message)
     final_payload: dict[str, Any] = {
         "segments": _OCR_PIPELINE._segments(outcome),

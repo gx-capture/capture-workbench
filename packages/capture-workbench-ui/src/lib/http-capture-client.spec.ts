@@ -316,12 +316,18 @@ describe('HttpCaptureClient', () => {
       bytes: 1,
     };
     const operation = captureOperation();
+    const segment = {
+      segmentId: 'page-1',
+      order: 0,
+      locator: { kind: 'page' as const, page: 1 },
+      text: 'Text',
+    };
     const raw = {
       schemaVersion: '2',
       diagnosticOnly: true,
       source,
-      segments: [],
-      sourceText: '',
+      segments: [segment],
+      sourceText: 'Text',
       extractionEngine: {
         engine: 'text-recognition',
         model: 'test-ocr',
@@ -333,10 +339,18 @@ describe('HttpCaptureClient', () => {
     const candidate = {
       schemaVersion: '2',
       source,
-      rawSegments: [],
-      blocks: [],
-      sourceText: '',
-      targetText: '',
+      rawSegments: [segment],
+      blocks: [{
+        blockId: 'block-1',
+        order: 0,
+        type: 'paragraph' as const,
+        sourceSegmentId: 'page-1',
+        locator: segment.locator,
+        sourceText: 'Text',
+        targetText: 'Text',
+      }],
+      sourceText: 'Text',
+      targetText: 'Text',
       extractionEngine: raw.extractionEngine,
       structuringEngine: {
         engine: 'ollama',

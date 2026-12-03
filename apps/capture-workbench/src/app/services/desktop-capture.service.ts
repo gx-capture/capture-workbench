@@ -34,8 +34,8 @@ import type {
   RuntimeRequirement,
 } from '@gx-capture/capture-workbench-ui';
 import type { DesktopLibrarySummary, OcrEvidenceExpectedIdentity } from '../contracts';
-import { buildOcrEvidence } from '../contracts';
 import { DesktopLibraryService, type DesktopSourceSelection } from './desktop-library.service';
+import { readOcrCaptureResult, unsupportedTerminalStatus } from './ocr-capture-result';
 import {
   DesktopRuntimeClientService,
   type DesktopCaptureOperation,
@@ -660,15 +660,14 @@ export class DesktopCaptureService {
     ).pipe(
       switchMap((operation) => this.untilCancelled$(attempt, this.followDocument$(attempt, operation))),
       switchMap((operation) => {
-        if (isOcrCheckpoint(operation)) {
-          return this.storeOcrCheckpoint$(attempt, operation, host);
+        // The runtime completes a document only when it found no text to structure.
+        if (isOcrCheckpoint(operation) || operation.status === 'completed') {
+          return this.storeOcrResult$(attempt, operation, host);
         }
         if (operation.status === 'failed' || operation.status === 'cancelled') {
           return this.storeRuntimeEnd$(attempt, operation, host);
         }
-        return throwError(() => new Error(
-          `Capture Runtime returned unsupported terminal status: ${operation.status}`,
-        ));
+        return throwError(() => unsupportedTerminalStatus(operation.status));
       }),
     );
   }
@@ -697,35 +696,26 @@ export class DesktopCaptureService {
 
   /**
    * The OCR checkpoint: raw text and verified completed evidence are stored
-   * with `awaiting_confirmation` and without the link, in one write.
+   * with `awaiting_confirmation` and without the link, in one write. A
+   * capture the runtime completed without text is stored the same way as
+   * `completed`, with its empty document; one with blocks fails.
    */
-  private storeOcrCheckpoint$(
+  private storeOcrResult$(
     attempt: CaptureAttempt,
     operation: DesktopCaptureOperation,
     host: DesktopCaptureHost,
   ): Observable<void> {
-    return this.untilCancelled$(attempt, defer(() => this.runtime.getRaw(operation.captureId)).pipe(
-      take(1),
-      switchMap((raw) => raw
-        ? this.runtime.getOcr(operation.captureId).pipe(take(1), map((projection) => ({ raw, projection })))
-        : throwError(() => new Error(desktopMessages().missingRawResult))),
-      switchMap(({ raw, projection }) => {
-        if (projection.status !== 'completed' || projection.pages.some((page) => page.status === 'failed')) {
-          return throwError(() => new Error('Capture Runtime OCR checkpoint is not complete.'));
-        }
-        return buildOcrEvidence({
-          projection,
-          expected: this.expectedOcrIdentity(operation, attempt),
-          requestedPages: attempt.pdfPageNumbers ?? null,
-        }).pipe(map((ocrEvidence) => ({ raw, ocrEvidence })));
-      }),
+    const completed = operation.status === 'completed';
+    return this.untilCancelled$(attempt, readOcrCaptureResult(
+      this.runtime, operation, this.expectedOcrIdentity(operation, attempt), attempt.pdfPageNumbers ?? null,
     )).pipe(
-      switchMap(({ raw, ocrEvidence }) => this.terminalWrite$(attempt, host, {
+      switchMap(({ raw, result, ocrEvidence }) => this.terminalWrite$(attempt, host, {
         documentId: attempt.documentId,
-        status: 'awaiting_confirmation',
+        status: completed ? 'completed' : 'awaiting_confirmation',
         stage: operation.status,
         clearCaptureId: true,
         raw,
+        ...(result ? { result } : {}),
         ocrEvidence,
       })),
     );

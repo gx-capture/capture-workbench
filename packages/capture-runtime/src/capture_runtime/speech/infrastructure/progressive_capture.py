@@ -157,10 +157,10 @@ class _ProgressiveState:
 
     def raw(self) -> RawCapture:
         partial = self.partial
-        if partial is None or not partial.segments:
+        if partial is None:
             raise CaptureProcessingError.from_registry(
-                "Progressive audio produced no non-empty content.",
-                code="extraction_no_text",
+                "Progressive audio produced no extraction provenance.",
+                code="extraction_output_invalid",
                 stage="checkpoint",
             )
         assert partial.extraction_engine is not None

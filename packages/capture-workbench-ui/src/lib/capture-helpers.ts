@@ -1,3 +1,4 @@
+import { structuringEngineIssues } from './structuring-engine-validation';
 import { Injectable } from '@angular/core';
 import {
   CAPTURE_API_VERSION,
@@ -238,6 +239,7 @@ function validateStructuringCandidateImpl(
   if (!candidate.sourceText.trim()) issues.push('sourceText must not be empty');
   if (!candidate.targetText.trim()) issues.push('targetText must not be empty');
   if (candidate.blocks.length === 0) issues.push('blocks must not be empty');
+  issues.push(...structuringEngineIssues(candidate.structuringEngine));
   if (!SHA256_HEX_PATTERN.test(candidate.source.sha256)) {
     issues.push('source.sha256 must be 64 lowercase hexadecimal characters');
   }
@@ -265,9 +267,6 @@ function validateStructuringCandidateImpl(
   if (!ENGINE_DIGEST_PATTERN.test(candidate.extractionEngine.digest)) {
     issues.push('extractionEngine.digest must use sha256:<64 lowercase hex>');
   }
-  if (!ENGINE_DIGEST_PATTERN.test(candidate.structuringEngine.digest)) {
-    issues.push('structuringEngine.digest must use sha256:<64 lowercase hex>');
-  }
   if (!sameEngine(candidate.extractionEngine, raw.extractionEngine)) {
     issues.push('extractionEngine must match raw capture provenance');
   }
@@ -283,15 +282,6 @@ function validateStructuringCandidateImpl(
     )
   ) {
     issues.push('warnings must preserve every raw capture warning');
-  }
-  if (!candidate.structuringEngine.engine.trim()) {
-    issues.push('structuringEngine.engine must not be empty');
-  }
-  if (!candidate.structuringEngine.model.trim()) {
-    issues.push('structuringEngine.model must not be empty');
-  }
-  if (!candidate.structuringEngine.digest.trim()) {
-    issues.push('structuringEngine.digest must not be empty');
   }
 
   const rawSegmentIds = new Set<string>();

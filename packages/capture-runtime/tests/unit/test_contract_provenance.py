@@ -81,6 +81,32 @@ def _document_payload() -> dict[str, object]:
     }
 
 
+def test_empty_document_preserves_schema_version_and_has_no_structuring_engine() -> None:
+    payload = {
+        **_document_payload(),
+        "rawSegments": [],
+        "blocks": [],
+        "sourceText": "",
+        "targetText": "",
+        "structuringEngine": None,
+    }
+    document = CaptureDocument.model_validate(payload)
+    assert document.schema_version == "2"
+    assert document.raw_segments == document.blocks == []
+    assert document.source_text == document.target_text == ""
+    assert document.structuring_engine is None
+    for invalid in [
+        {**payload, "structuringEngine": _engine("unexpected")},
+        {**payload, "sourceText": "text"},
+        {**payload, "targetText": "text"},
+        {**_document_payload(), "structuringEngine": None},
+        {**_document_payload(), "sourceText": ""},
+        {**_document_payload(), "targetText": ""},
+    ]:
+        with pytest.raises(ValidationError):
+            CaptureDocument.model_validate(invalid)
+
+
 def test_document_requires_exact_block_coverage_order_source_text_and_locator() -> None:
     assert CaptureDocument.model_validate(_document_payload()).target_text == "First\nSecond"
 

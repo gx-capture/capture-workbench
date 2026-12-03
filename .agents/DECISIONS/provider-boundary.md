@@ -9,7 +9,7 @@
   runtime-owned pull-session implementation is the sole structuring seam.
 - The Python and TypeScript `capture-runtime-client` packages are the client
   SDKs. No structuring-client packages are created.
-- A host may supply `CaptureStructuringProvider`; the host mode pauses at `awaiting_structuring`, then commits a candidate document for runtime validation.
+- A host may supply `CaptureStructuringProvider`; the host mode pauses at `awaiting_structuring`, then commits a candidate document for runtime validation. A capture without text has nothing to structure: it completes with an empty document in every mode and never reaches `awaiting_structuring`.
 - The standalone Workbench uses a runtime-owned isolated Ollama provider.
 - `cert-prep` and `law-prep` reuse their existing AI providers and must not launch a second semantic provider for capture.
 - Provider implementations are replaceable; `CaptureDocument` remains the
@@ -35,7 +35,8 @@ is never silently repaired.
 - `runtime`: the sidecar invokes its configured `CaptureStructuringProvider`.
   The verification app supplies an isolated Ollama implementation with its own
   host, model directory, profile, and owned process tree.
-- `host`: extraction stops at `awaiting_structuring`. The Angular client (or a
+- `host`: extraction stops at `awaiting_structuring`, except when it found no
+  text: then the capture completes at once with an empty document. The Angular client (or a
   backend adapter) invokes the host's provider and submits the candidate to the
   sidecar validation endpoint. Provider failure is explicitly reported so the
   job reaches a terminal state.

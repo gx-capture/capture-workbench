@@ -37,6 +37,19 @@ function makeDetail(
 describe('ResultReviewStore', () => {
   beforeEach(() => setDesktopLocale('zh-TW'));
 
+  it.each([
+    ['application/pdf', '沒有辨識到文字。'],
+    ['image/png', '沒有辨識到文字。'],
+    ['audio/mpeg', '沒有辨識到語音。'],
+  ])('labels an empty completed result for %s', (mediaType, message) => {
+    const raw = { schemaVersion: '2', diagnosticOnly: true, source: { fileName: 'empty', mediaType, bytes: 1, sha256: 'a'.repeat(64) }, segments: [], sourceText: '', extractionEngine: { engine: 'test', model: 'test', digest: `sha256:${'b'.repeat(64)}` }, createdAt: '2026-11-30T00:00:00Z' } as const;
+    const result = { schemaVersion: '2', source: raw.source, rawSegments: [], blocks: [], sourceText: '', targetText: '', extractionEngine: raw.extractionEngine, structuringEngine: null, createdAt: raw.createdAt, completedAt: raw.createdAt } as const;
+    const { store } = setup({ get: vi.fn(() => of(makeDetail({ mediaType, raw, result }))) });
+    expect(store.statusText()).toBe('完成');
+    expect(store.emptyResultMessage()).toBe(message);
+    expect(store.hasResult()).toBe(true);
+  });
+
   function setup(options: {
     readonly id?: string;
     readonly from?: string;

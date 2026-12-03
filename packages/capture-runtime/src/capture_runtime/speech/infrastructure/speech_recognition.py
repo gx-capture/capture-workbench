@@ -537,7 +537,6 @@ class TeaAsrAdapter:
         source_path: Path,
         *,
         should_cancel: Callable[[], bool],
-        allow_empty_output: bool = False,
         language: str | None = None,
     ) -> SpeechRecognitionResult:
         """Transcribe ``source_path``; ``language`` is the spoken language (default Chinese)."""
@@ -547,7 +546,6 @@ class TeaAsrAdapter:
             result = self._transcribe(
                 source_path,
                 should_cancel=should_cancel,
-                allow_empty_output=allow_empty_output,
                 language=language or self.language,
             )
             return replace(result, elapsed_ms=round((time.perf_counter() - started) * 1000))
@@ -562,7 +560,6 @@ class TeaAsrAdapter:
         source_path: Path,
         *,
         should_cancel: Callable[[], bool],
-        allow_empty_output: bool,
         language: str,
     ) -> SpeechRecognitionResult:
         self._reject_uninstalled_model()
@@ -606,7 +603,6 @@ class TeaAsrAdapter:
                     torch,
                     transformers,
                     should_cancel,
-                    allow_empty_output,
                     warning,
                     language=language,
                 )
@@ -628,7 +624,6 @@ class TeaAsrAdapter:
             torch,
             transformers,
             should_cancel,
-            allow_empty_output,
             warning,
             language=language,
         )
@@ -640,7 +635,6 @@ class TeaAsrAdapter:
         torch: Any,
         transformers: Any,
         should_cancel: Callable[[], bool],
-        allow_empty_output: bool,
         warning: str | None,
         *,
         language: str,
@@ -801,9 +795,6 @@ class TeaAsrAdapter:
                 self._progress(round(duration_ms / 2 + chunk_end * 500), duration_ms)
             stage_ms["alignment"] = round((time.perf_counter() - started) * 1000)
             check_cancel()
-            if not segments and not allow_empty_output:
-                self._report_stage(speech_stage("output-empty"))
-                raise ValueError("Speech recognition produced no non-empty segments.")
             self._report_stage(speech_output_stage(bool(segments)))
             if unfinished:
                 detail = (

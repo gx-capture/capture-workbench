@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from capture_runtime.clock import SystemClock
 from capture_runtime.contracts import RuntimeInstallationStatus
@@ -188,6 +189,43 @@ def test_a_0_10_filesystem_failure_reads_as_a_generic_installation_failure(
     assert job.error is not None
     assert (job.error.code, job.error.retryable) == ("installation_failed", True)
     assert job.error.message == "Runtime requirement installation failed (OSError:5)."
+    assert path.read_bytes() == before
+
+
+def test_a_0_11_failure_after_exhausted_download_retries_reads_as_an_io_failure(
+    client: TestClient,
+) -> None:
+    repository = client.app.state.installation_repository
+    record, _ = repository.create_or_get(
+        idempotency_key="historical-retries-exhausted",
+        request_fingerprint=request_fingerprint(
+            {"requirementId": "text-recognition", "consent": True}
+        ),
+        requirement_id="text-recognition",
+    )
+    installation_id = record.job.installation_id
+    path = repository.root / installation_id / "metadata.json"
+    historical = json.loads(path.read_bytes())
+    # 0.11.0 named the failure after the download retries running out.
+    stored_failure = {
+        "code": "direct_model_retries_exhausted",
+        "message": "direct model download exhausted bounded retries",
+        "stage": "runtime",
+        "retryable": True,
+    }
+    historical["job"].update(
+        status="failed",
+        completedAt=historical["job"]["createdAt"],
+        error=stored_failure,
+    )
+    path.write_text(json.dumps(historical, indent=2), encoding="utf-8")
+    before = path.read_bytes()
+
+    repository.initialize()
+    response = client.get(f"/v2/runtime/installations/{installation_id}")
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "failed"
+    assert response.json()["error"] == {**stored_failure, "code": "installation_io_failed"}
     assert path.read_bytes() == before
 
 

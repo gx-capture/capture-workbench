@@ -404,10 +404,12 @@ impl OcrEvidenceV1 {
             validate_page(page, previous_page)?;
             previous_page = page.page;
         }
+        // A completed capture whose pages are all `empty` found no text; it is
+        // still completed, and the host decides what an empty document means.
         if self.status == "completed" {
             if self.failure.is_some()
+                || self.pages.is_empty()
                 || self.pages.iter().any(|page| page.status == "failed")
-                || !self.pages.iter().any(|page| page.status == "recognized")
                 || self.provenance.status != "resolved"
             {
                 return Err("OCR evidence completed shape is invalid.".into());

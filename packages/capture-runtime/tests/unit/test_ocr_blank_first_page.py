@@ -314,8 +314,9 @@ def test_a_run_with_only_blank_pages_ends_without_text_and_keeps_no_session(
 ) -> None:
     worker = _Worker(tmp_path, monkeypatch)
 
-    with pytest.raises(ValueError, match="no non-empty segments"):
-        worker.run(_Pipeline(tmp_path, [[], []]), [13, 14])
+    result = worker.run(_Pipeline(tmp_path, [[], []]), [13, 14])
+    assert result["segments"] == []
+    assert _statuses(result) == [(13, "empty"), (14, "empty")]
 
     header = worker.progress[0]
     assert header["type"] == "ocr-header"

@@ -3098,9 +3098,7 @@ class FakeSpeechRecognitionAdapter:
     def probe(self) -> EngineProbe:
         return EngineProbe(True, True, True, "ready")
 
-    def transcribe(
-        self, source_path: Path, *, should_cancel, allow_empty_output=False, language=None
-    ):
+    def transcribe(self, source_path: Path, *, should_cancel, language=None):
         assert not should_cancel()
         assert source_path.is_file()
         self.paths.append(source_path)
@@ -3776,7 +3774,7 @@ def test_standalone_image_normalization_and_audio_provenance(tmp_path: Path) -> 
     assert speech.paths and not speech.paths[0].exists()
 
 
-def test_sync_ocr_all_empty_is_failed_with_readable_no_text_projection(
+def test_sync_ocr_all_empty_completes_with_empty_pages(
     tmp_path: Path,
 ) -> None:
     extractor = StandaloneRuntimeCaptureExtractor(
@@ -3789,19 +3787,20 @@ def test_sync_ocr_all_empty_is_failed_with_readable_no_text_projection(
     Image.new("RGB", (2, 2), "white").save(image_buffer, format="PNG")
     image_content = image_buffer.getvalue()
 
-    with pytest.raises(OcrExtractionFailure) as raised:
-        asyncio.run(
-            extractor.extract(
-                image_content,
-                _source(image_content, "empty.png", "image/png"),
-                asyncio.Event(),
-            )
+    extraction = asyncio.run(
+        extractor.extract(
+            image_content,
+            _source(image_content, "empty.png", "image/png"),
+            asyncio.Event(),
         )
+    )
 
-    projection = raised.value.projection
-    assert projection.status.value == "failed"
-    assert projection.failure is not None
-    assert projection.failure.code == "ocr_no_text"
+    projection = extraction.ocr_projection
+    assert extraction.raw.segments == []
+    assert extraction.raw.source_text == ""
+    assert projection is not None
+    assert projection.status.value == "completed"
+    assert projection.failure is None
     assert [page.status.value for page in projection.pages] == ["empty"]
     assert projection.pages[0].text == ""
 
@@ -4523,22 +4522,24 @@ def test_worker_backed_pdf_with_only_empty_pages_ends_without_text(tmp_path: Pat
     extractor = _pdf_extractor_with_worker_pages(tmp_path, ((1, "empty"), (2, "empty")), 2)
     content = b"%PDF-1.7 embedded text must not be inspected"
 
-    with pytest.raises(OcrExtractionFailure) as raised:
-        asyncio.run(
-            extractor.extract(
-                content, _source(content, "source.pdf", "application/pdf"), asyncio.Event()
-            )
+    extraction = asyncio.run(
+        extractor.extract(
+            content, _source(content, "source.pdf", "application/pdf"), asyncio.Event()
         )
+    )
 
-    assert raised.value.failure.code == "ocr_no_text"
-    assert raised.value.projection is not None
-    assert [page.status.value for page in raised.value.projection.pages] == ["empty", "empty"]
+    assert extraction.raw.segments == []
+    assert extraction.raw.source_text == ""
+    assert extraction.ocr_projection is not None
+    assert extraction.ocr_projection.status.value == "completed"
+    assert [page.status.value for page in extraction.ocr_projection.pages] == ["empty", "empty"]
 
 
 def test_recording_segments_without_times_leave_no_gap_in_the_order() -> None:
     result = WorkerRunResult(
         segments=(
             WorkerSegment(0, "located by page", page=1),
+            WorkerSegment(3, " \t\n", start_ms=0, end_ms=100),
             WorkerSegment(1, "first timed", start_ms=0, end_ms=900),
             WorkerSegment(2, "second timed", start_ms=900, end_ms=1800),
         ),
@@ -5037,7 +5038,7 @@ def test_worker_projection_cancellation_does_not_become_success_or_protocol(
     assert cancellation.checks == cancel_check
 
 
-def test_worker_all_empty_terminal_is_failed_with_readable_no_text_projection(
+def test_worker_all_empty_terminal_completes_with_empty_pages(
     tmp_path: Path,
 ) -> None:
     class EmptyWorkerClient:
@@ -5086,18 +5087,19 @@ def test_worker_all_empty_terminal_is_failed_with_readable_no_text_projection(
     image = BytesIO()
     Image.new("RGB", (120, 80), "white").save(image, format="PNG")
 
-    with pytest.raises(OcrExtractionFailure) as raised:
-        asyncio.run(
-            extractor.extract(
-                image.getvalue(),
-                _source(image.getvalue(), "empty.png", "image/png"),
-                asyncio.Event(),
-            )
+    extraction = asyncio.run(
+        extractor.extract(
+            image.getvalue(),
+            _source(image.getvalue(), "empty.png", "image/png"),
+            asyncio.Event(),
         )
+    )
 
-    projection = raised.value.projection
-    assert projection.failure is not None
-    assert projection.failure.code == "ocr_no_text"
+    projection = extraction.ocr_projection
+    assert extraction.raw.segments == []
+    assert extraction.raw.source_text == ""
+    assert projection is not None
+    assert projection.failure is None
     assert [page.status.value for page in projection.pages] == ["empty"]
 
 
@@ -5194,7 +5196,7 @@ def test_worker_provenance_mismatch_discards_untrusted_progress_prefix(
         ("protocol", False, False, "ocr_worker_protocol", ("failed", "failed")),
         ("worker", True, False, "ocr_worker_failed", ("recognized", "failed")),
         ("unavailable", True, False, "ocr_runtime_unavailable", ("failed", "failed")),
-        ("worker", True, True, "ocr_no_text", ("empty", "empty")),
+        ("worker", True, True, "ocr_worker_failed", ("empty", "empty")),
     ],
 )
 def test_worker_failure_projection_is_page_complete_and_sanitized(

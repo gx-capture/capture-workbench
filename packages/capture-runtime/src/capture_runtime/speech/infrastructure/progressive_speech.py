@@ -61,7 +61,6 @@ class SpeechRecognitionWindowTranscriber:
             result = self.adapter.transcribe(
                 path,
                 should_cancel=lambda: False,
-                allow_empty_output=True,
                 language=self.language,
             )
             self._elapsed_ms += result.elapsed_ms or 0
