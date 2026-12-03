@@ -13,6 +13,7 @@ from capture_runtime.contracts import (
     RawCaptureSegment,
     TimeLocator,
 )
+from capture_runtime.problem_registry import failure_retryable
 from capture_runtime.speech.application.use_cases import TranscribeAudioWindow
 from capture_runtime.speech.domain import (
     DEFAULT_OVERLAP_MS,
@@ -111,7 +112,7 @@ class ProgressiveAudioSession:
             self._fail(
                 code="extraction_no_text",
                 message="No speech was heard in the audio.",
-                retryable=False,
+                retryable=failure_retryable("extraction_no_text"),
                 stage="checkpoint",
             )
             return self.drain_events()

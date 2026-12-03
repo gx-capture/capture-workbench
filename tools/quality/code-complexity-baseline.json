@@ -753,7 +753,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/capture/application/streaming_capture_service.py",
     "symbol": "StreamingCaptureService._process",
-    "value": 34
+    "value": 33
   },
   {
     "tool": "ruff",
@@ -879,7 +879,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_worker_result.py",
     "symbol": "_parse_ocr_page",
-    "value": 31
+    "value": 28
   },
   {
     "tool": "ruff",
@@ -1460,7 +1460,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/capture/application/streaming_capture_service.py",
     "symbol": "StreamingCaptureService._process",
-    "value": 87
+    "value": 85
   },
   {
     "tool": "ruff",
@@ -1516,7 +1516,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_worker_result.py",
     "symbol": "_parse_ocr_page",
-    "value": 83
+    "value": 75
   },
   {
     "tool": "ruff",

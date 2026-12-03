@@ -14,6 +14,7 @@ from typing import Literal, cast
 from capture_runtime._worker_payloads import SHA256_PROVENANCE, WorkerResultError, WorkerRunResult
 from capture_runtime.contracts import OcrProvenance, OperationFailure
 from capture_runtime.ocr.infrastructure.ocr_projection import OcrBoxInput
+from capture_runtime.problem_registry import reported_retryable
 from capture_runtime.worker_process import WorkerExecutionError, WorkerFailureDiagnostics
 
 
@@ -148,6 +149,26 @@ def _parse_ocr_provenance(value: object) -> OcrProvenance:
         return OcrProvenance.model_validate(value)
     except Exception as error:
         raise WorkerResultError("worker OCR provenance is invalid") from error
+
+
+def _parse_page_failure(value: object) -> OperationFailure | None:
+    """A worker page's typed failure, with the retryable value a host reads.
+
+    An installed worker built before a registry decision still states its own
+    value; the runtime reports the registered one.
+    """
+
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise WorkerResultError("worker OCR page failure is invalid")
+    try:
+        failure = OperationFailure.model_validate(value)
+    except Exception as error:
+        raise WorkerResultError("worker OCR page failure is invalid") from error
+    return failure.model_copy(
+        update={"retryable": reported_retryable(failure.code, failure.retryable)}
+    )
 
 
 def _parse_ocr_page(value: object, *, expected_page: int) -> WorkerOcrPage:
@@ -300,15 +321,7 @@ def _parse_ocr_page(value: object, *, expected_page: int) -> WorkerOcrPage:
         raise WorkerResultError(
             "worker OCR page box confidence requires a matching region confidence"
         )
-    failure = raw_page["failure"]
-    parsed_failure = None
-    if failure is not None:
-        if not isinstance(failure, dict):
-            raise WorkerResultError("worker OCR page failure is invalid")
-        try:
-            parsed_failure = OperationFailure.model_validate(failure)
-        except Exception as error:
-            raise WorkerResultError("worker OCR page failure is invalid") from error
+    parsed_failure = _parse_page_failure(raw_page["failure"])
     if status == "recognized" and (not text.strip() or parsed_failure is not None):
         raise WorkerResultError("recognized worker OCR pages require text")
     if status == "empty" and (

@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import Any, Protocol
 
 from capture_runtime.contracts import SPOKEN_LANGUAGES, CaptureEventType
+from capture_runtime.problem_registry import failure_retryable
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
     ProgressiveSessionEvent,
@@ -38,10 +39,12 @@ class SessionFrameType(StrEnum):
 
 
 class SpeechSessionProtocolError(ValueError):
-    def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
+    """A session failure; whether trying again can succeed is its code's registered value."""
+
+    def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
-        self.retryable = retryable
+        self.retryable = failure_retryable(code)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +67,6 @@ class SessionFrameDecoder:
             raise SpeechSessionProtocolError(
                 "session_backpressure",
                 "Speech recognition session frame buffer is full.",
-                retryable=True,
             )
         self._buffer.extend(data)
         frames: list[SessionFrame] = []
@@ -144,7 +146,6 @@ class SpeechSessionProtocol:
                     self._error(
                         "session_cancelled",
                         "Speech recognition session was cancelled.",
-                        retryable=True,
                     )
                 ]
             if frame.frame_type is SessionFrameType.FINISH:
@@ -154,7 +155,7 @@ class SpeechSessionProtocol:
             )
         except SpeechSessionProtocolError as error:
             self._terminal = error.code in {"session_cancelled", "session_failed"}
-            return [self._error(error.code, str(error), retryable=error.retryable)]
+            return [self._error(error.code, str(error))]
         except Exception as error:
             self._terminal = True
             if self.failure_reporter is not None:
@@ -165,7 +166,6 @@ class SpeechSessionProtocol:
                 self._error(
                     "session_failed",
                     f"Speech recognition session failed at {type(error).__name__}{detail}.",
-                    retryable=True,
                 )
             ]
 
@@ -247,7 +247,6 @@ class SpeechSessionProtocol:
             raise SpeechSessionProtocolError(
                 "session_credit_required",
                 "Session input requires available credit.",
-                retryable=True,
             )
         if len(payload) <= _AUDIO_HEADER.size:
             raise SpeechSessionProtocolError(
@@ -282,8 +281,8 @@ class SpeechSessionProtocol:
         return [_event_frame(event) for event in events]
 
     @staticmethod
-    def _error(code: str, message: str, *, retryable: bool = False) -> bytes:
-        return encode_error(code, message, retryable=retryable)
+    def _error(code: str, message: str) -> bytes:
+        return encode_error(code, message, retryable=failure_retryable(code))
 
 
 def encode_audio_input(window: DecodedAudioWindow) -> bytes:
@@ -307,7 +306,7 @@ def encode_control(frame_type: SessionFrameType, payload: dict[str, Any] | None 
     return _frame(frame_type, _json_bytes(payload or {}))
 
 
-def encode_error(code: str, message: str, *, retryable: bool = False) -> bytes:
+def encode_error(code: str, message: str, *, retryable: bool) -> bytes:
     return _frame(
         SessionFrameType.ERROR,
         _json_bytes({"code": code, "message": message[:500], "retryable": retryable}),

@@ -1,18 +1,34 @@
 """Capture processing failures."""
 
+from __future__ import annotations
+
+from capture_runtime.problem_registry import failure_retryable
+
 
 class CaptureProcessingError(RuntimeError):
-    """A safe runtime-side capture processing failure."""
+    """A safe runtime-side capture processing failure.
+
+    Every failure states its code and whether trying again can succeed;
+    `from_registry` takes that value from the failure code registry.
+    """
 
     def __init__(
         self,
         message: str,
         *,
-        code: str = "extraction_failed",
-        retryable: bool = True,
+        code: str,
+        retryable: bool,
         stage: str = "extraction",
     ) -> None:
         super().__init__(message)
         self.code = code
         self.retryable = retryable
         self.stage = stage
+
+    @classmethod
+    def from_registry(
+        cls, message: str, *, code: str, stage: str = "extraction"
+    ) -> CaptureProcessingError:
+        """A failure whose retryability is the registered value of its code."""
+
+        return cls(message, code=code, retryable=failure_retryable(code), stage=stage)

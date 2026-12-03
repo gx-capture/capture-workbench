@@ -1094,7 +1094,7 @@ def test_failed_recording_has_no_ocr_projection_and_keeps_an_old_one(
     capture_id, _candidate = _seed_host_capture(client)
     repository = client.app.state.streaming_repository
     service = client.app.state.streaming_capture_service
-    service._fail(capture_id, "extraction_failed", "Capture extraction failed.")
+    service._fail_as_registered(capture_id, "extraction_failed", "Capture extraction failed.")
     ocr_path = repository.root / "captures" / capture_id / "ocr.json"
     assert not ocr_path.exists()
 

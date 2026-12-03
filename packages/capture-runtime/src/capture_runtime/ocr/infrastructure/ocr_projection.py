@@ -35,6 +35,29 @@ from capture_runtime.ocr.infrastructure.image_normalization import (
 )
 from capture_runtime.ocr.infrastructure.ocr_profile import load_profile_spec
 from capture_runtime.pdf_page_selection import is_ascending_page_numbers
+from capture_runtime.problem_registry import failure_retryable
+
+# The failure an OCR worker failure of each kind reports.
+_WORKER_FAILURES = {
+    "timeout": ("ocr_worker_timeout", "OCR worker timed out before completing all pages."),
+    "protocol": ("ocr_worker_protocol", "OCR worker returned an invalid response."),
+    "worker": ("ocr_worker_failed", "OCR worker failed before completing all pages."),
+    "unavailable": (
+        "ocr_runtime_unavailable",
+        "OCR runtime was unavailable before completing all pages.",
+    ),
+}
+
+
+def _registered_failure(code: str, message: str) -> OperationFailure:
+    """An extraction failure whose retryability is its code's registered value."""
+
+    return OperationFailure(
+        code=code,
+        message=message,
+        stage="extraction",
+        retryable=failure_retryable(code),
+    )
 
 
 def _default_profile_identity() -> tuple[str, str]:
@@ -387,12 +410,7 @@ class OcrPipeline:
             if request.progress is None or not header_emitted or expected.page in failed_pages:
                 return
             failed_pages.add(expected.page)
-            failure = OperationFailure(
-                code="ocr_page_failed",
-                message="OCR page processing failed.",
-                stage="extraction",
-                retryable=True,
-            )
+            failure = _registered_failure("ocr_page_failed", "OCR page processing failed.")
             request.progress(
                 {
                     "type": "ocr-page",
@@ -972,12 +990,7 @@ class _OcrProjectionBuilder:
 
     @staticmethod
     def no_text_failure() -> OperationFailure:
-        return OperationFailure(
-            code="ocr_no_text",
-            message="OCR produced no text.",
-            stage="extraction",
-            retryable=False,
-        )
+        return _registered_failure("ocr_no_text", "OCR produced no text.")
 
     def worker_failure(
         self,
@@ -991,36 +1004,9 @@ class _OcrProjectionBuilder:
         created_at: datetime,
         warnings: Sequence[str] = (),
     ) -> OcrTerminalOutcome:
-        if kind == "timeout":
-            failure = OperationFailure(
-                code="ocr_worker_timeout",
-                message="OCR worker timed out before completing all pages.",
-                stage="extraction",
-                retryable=True,
-            )
-        elif kind == "protocol":
-            failure = OperationFailure(
-                code="ocr_worker_protocol",
-                message="OCR worker returned an invalid response.",
-                stage="extraction",
-                retryable=False,
-            )
-        elif kind == "worker":
-            failure = OperationFailure(
-                code="ocr_worker_failed",
-                message="OCR worker failed before completing all pages.",
-                stage="extraction",
-                retryable=True,
-            )
-        elif kind == "unavailable":
-            failure = OperationFailure(
-                code="ocr_runtime_unavailable",
-                message="OCR runtime was unavailable before completing all pages.",
-                stage="extraction",
-                retryable=True,
-            )
-        else:
+        if kind not in _WORKER_FAILURES:
             raise OcrProjectionError("OCR worker failure kind is invalid")
+        failure = _registered_failure(*_WORKER_FAILURES[kind])
 
         # An unavailable runtime cannot establish a resolved model/device
         # identity.  Keep the manifest-derived page projection, but never

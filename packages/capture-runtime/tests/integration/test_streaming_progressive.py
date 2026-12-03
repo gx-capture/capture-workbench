@@ -749,7 +749,8 @@ def test_progressive_worker_exit_records_diagnostics(
             assert failed.error.message == (
                 "Progressive speech recognition worker failed while finishing the session."
             )
-            assert failed.error.retryable
+            # The worker's failure does not say whether its cause is transient.
+            assert failed.error.retryable is False
         finally:
             await service.shutdown()
 
@@ -1858,7 +1859,7 @@ def test_finalized_ingestion_decodes_without_spool_and_maps_duration_overflow(
                 assert (current.error.code, current.error.stage, current.error.retryable) == (
                     "worker_failed",
                     "extraction",
-                    True,
+                    False,
                 )
                 assert current.covered_until_ms >= 1_000
             assert not list(tmp_path.rglob("*.spool"))

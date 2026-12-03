@@ -4136,7 +4136,8 @@ def test_sync_malformed_paddle_result_preserves_diagnostics_and_public_failure(
         assert projection.failure.code == "ocr_worker_protocol"
         assert projection.failure.message == "OCR worker returned an invalid response."
         assert projection.provenance.reason.value == "protocol_failure"
-    assert projection.failure.retryable is cleanup_fails
+    # Neither failure says that trying again can succeed.
+    assert projection.failure.retryable is False
     assert projection.failure.stage == "extraction"
 
 

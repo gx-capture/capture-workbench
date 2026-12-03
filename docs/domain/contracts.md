@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 合約型別 | `capture_runtime.contracts` | Pydantic 定義的請求、回應與事件，欄位對外用 camelCase |
 | 問題代碼 | `problem_registry` 的 `DEFAULT_PROBLEM_REGISTRY`，bundle 的 `problems` | HTTP 錯誤回應的代碼，各帶狀態碼與分類；HTTP 層只能選用已登記的代碼，不能另創 |
-| 失敗代碼 | `problem_registry` 的 `DEFAULT_FAILURE_CODE_REGISTRY`，bundle 的 `failureCodes` | 失敗的擷取、安裝與模型安裝在 `error` 裡回報的代碼；能否重試由每次失敗自己帶。主機自行回報的結構化失敗沿用主機選的代碼，不受這份清單限制 |
+| 失敗代碼 | `problem_registry` 的 `DEFAULT_FAILURE_CODE_REGISTRY`，bundle 的 `failureCodes` | 失敗的擷取、安裝與模型安裝在 `error` 裡回報的代碼。擷取失敗代碼的可重試與否（不改變輸入與環境，再試一次可能成功）也登記在這裡，只在 runtime 內使用，不寫進 bundle；`requirement_unavailable` 與安裝的代碼由每次失敗自己決定。失敗本身一律帶 `retryable`。主機自行回報的結構化失敗沿用主機選的代碼，不受這份清單限制 |
 | 合約集 | `contract_set`、`_contract_set_bundle` | 把型別的 JSON Schema、操作、問題代碼與失敗代碼組成一份不可變的 bundle，以 UTF-8 正規 JSON 的 SHA-256 識別 |
 | 文件格式與發布 | `release` | `CaptureDocument` 的 schema 與發布 manifest，產出固定的位元組 |
 | 產生檔 | `assets/contract-set.json`、`contract-set.sha256` | 由 `capture-runtime:generate-contracts` 產生，並複製到兩種 SDK |

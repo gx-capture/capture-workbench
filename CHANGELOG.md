@@ -21,6 +21,43 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+### A capture failure says whether trying again can succeed
+
+A failed capture's `error.retryable` now means that the same capture, with the
+same input and environment, may succeed when tried again. It was true whenever
+the code that failed the capture did not say otherwise, so failures that the
+same input always repeats asked hosts to try again. Every capture failure now
+states the value, and the failure code registry records it for each code. The
+contract's shape is unchanged; only these reported values change:
+
+- `true` → `false`: `extraction_failed`, `extraction_output_invalid`,
+  `ingestion_source_unavailable` (a source that could not be opened),
+  `extraction_no_text` (a progressive transcription that heard nothing),
+  `worker_failed` (a recording longer than the audio limit),
+  `ocr_page_failed`, `ocr_worker_failed`, `ocr_runtime_unavailable` (which
+  also covers an OCR engine or compute plan that is not installed and ready),
+  `progressive_decode_failed`, `progressive_decoder_init_failed`,
+  `progressive_engine_resolution_failed`, `progressive_event_persist_failed`,
+  `progressive_partial_invalid`, `progressive_session_failed`,
+  `progressive_worker_event_invalid`, `progressive_worker_exit`,
+  `progressive_worker_finish_failed`, `progressive_worker_frame_read_failed`,
+  `progressive_worker_input_failed`, `progressive_worker_start_failed`,
+  `session_credit_required`, `structuring_failed`, and
+  `structuring_invalid_output` from runtime structuring.
+- `requirement_unavailable` depends on its cause: `true` only when an engine
+  check timed out; `true` → `false` for an engine that is not installed and
+  ready and for an unavailable structuring provider; a speech model that is
+  not installed stays `false`.
+- Unchanged `true`: `capture_interrupted`, `ocr_worker_timeout`,
+  `progressive_stall`, `session_backpressure`, `session_cancelled`, and
+  `session_failed`. `speech_recognition_worker_failed` stays `false` and
+  `session_failed` stays `true` until #515 decides them.
+
+A failure a speech session worker reports, and a page failure in an OCR
+projection that an installed OCR worker reports, carry the registered value
+whichever worker build is installed. The runtime still never retries inside
+itself.
+
 ## 0.11.1
 
 A patch release that fixes PDFs with blank pages, downloads during a network
