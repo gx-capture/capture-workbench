@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 LOCK_VERSION = "2"
-TEXT_RECOGNITION_SOURCE_COMMIT = "ff7bf46f0a2ed7bea2457c36bbe261204aea8998"
+TEXT_RECOGNITION_SOURCE_COMMIT = "7d40d96065a8055219920cf5baba3150ce1b12d6"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 # Release CI invokes this script with --no-project before installing the runtime.
 # Read the repository's declared owner without importing the runtime package.
