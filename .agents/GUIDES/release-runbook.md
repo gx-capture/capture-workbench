@@ -1,16 +1,24 @@
 # Capture Workbench release runbook
 
-Current as of 2026-12-02. This is the operational procedure for publishing a
+Current as of 2026-12-04. This is the operational procedure for publishing a
 Capture Workbench release and moving its consumers. Workflow files remain the
 source of truth for inputs.
 
 ## Current state
 
+- **0.12.0** (minor, changes the contract: a capture without text completes)
+  is published through the full route on 2026-12-04: Route A, the release
+  candidate (`breaking`), both consumers' migrations, the consumer gates (run
+  47299493291: Cert Prep and LAW) and the release promotion (run 47304802078)
+  on the same day. `v0.12.0` carries the 19 assets and the stable pointer
+  names it (release manifest SHA-256 `6fcf8d9d…`). Details are in "Published:
+  0.12.0" below.
 - **0.11.1** (patch, contract unchanged) is published through the full route
   on 2026-12-02: Route A, the release candidate, the consumer gates (no gate
   ran: `no-impact`) and the release promotion (run 46798195564) on the same
-  day. `v0.11.1` carries the 19 assets and the stable pointer names it (release
-  manifest SHA-256 `4fa96f37…`). Details are in "Published: 0.11.1" below.
+  day. `v0.11.1` carries the 19 assets; the stable pointer named it (release
+  manifest SHA-256 `4fa96f37…`) until 0.12.0. Details are in "Published:
+  0.11.1" below.
 - **0.11.0** (minor, changes the contract) is published through the full route:
   Route A on 2026-11-25, then the consumer gates (run 46545614120: Cert Prep and
   LAW) and the release promotion (run 46549548742) on 2026-12-01. `v0.11.0`
@@ -41,7 +49,10 @@ source of truth for inputs.
   remaining naming work is tracked in
   [#477](https://github.com/gx-capture/capture-workbench/issues/477)). Their
   0.11.1 bumps are `WodenWang820118/cert-prep#170` and
-  `WodenWang820118/gx.law-prep#468` (see "Published: 0.11.1").
+  `WodenWang820118/gx.law-prep#468` (see "Published: 0.11.1"), and both
+  adopted 0.12.0 with their own handling of captures without text
+  (`WodenWang820118/cert-prep#175` and `WodenWang820118/gx.law-prep#484`, see
+  "Published: 0.12.0").
 - The consumers' `Capture bump` workflows cannot open pull requests: since
   2026-12-02 GitHub does not let `GITHUB_TOKEN` create them in either
   repository. The branch push still works, and the bump pull request is opened
@@ -71,6 +82,69 @@ source of truth for inputs.
   `build-release-artifacts` also runs `verify-speech-recognition-cpu-boundary`.
   Push CI on `main` builds and probes it too. Size budgets still cover only
   the runtime executable and the NSIS installer.
+
+## Published: 0.12.0 (minor, changes the contract)
+
+- Published on 2026-12-04 through Route A and then the full route, all on the
+  same day. Source commit `a85dc7d6` (merge commit of PR #536); model-source
+  tag `capture-runtime-model-sources-v0.12.0` on `7d40d960`; push CI on the
+  source commit 47237590750. Package candidate 47240389389 (candidate
+  `f86038a7…`, manifest `0c11b86a…`), runtime candidate 47242510430
+  (`model-enabled`; candidate `b56f9465…`, manifest `3f8653c0…`), package
+  promote 47258589395, runtime promote 47258835815 (`registries`). The
+  contract set moves to `dada065e…` and the capture document schema to
+  `4fe300bd…`; see the 0.12.0 entry of `CHANGELOG.md`.
+- Full route: release candidate 47262154956 (candidate `a8e6d888…`, manifest
+  `a5cd12d1…`), dispatched right after Route A while `main` was still the
+  source commit. `contract-impact.json` classifies it `breaking` against
+  0.11.1, so both consumer gates were pre-run locally with `--skip-checks`
+  (both passed) on the candidate members fetched with range requests (about
+  290 MB: the Cert Prep gate also reads the OCR worker archive). The consumer
+  gates run (47299493291) passed for Cert Prep and LAW, after both consumers
+  had merged their migrations. The release promotion (47304802078, `all`)
+  passed every job: `v0.12.0` carries the 19 assets and the stable pointer on
+  the `release-index` branch names it (release manifest `6fcf8d9d…`).
+- `cpu` speech pack evidence: manual transcription on 2026-12-04 (Windows 11)
+  against runtime candidate 47242510430. With
+  `CAPTURE_SPEECH_RECOGNITION_VARIANT=cpu` and the model left on `auto`, speech
+  showed `installable` with `downloadBytes` 3,745,011,879. The installation
+  completed in 252 s and `active.json` names `contentId` `cpu`. The same short
+  `zh` recording as for 0.11.1 transcribed in 53.7 s end to end: provenance
+  `tea-asr-1.1-mini` / `cpu`, 5 ordered, time-located segments, no warnings.
+  Only the `cpu` content's worker was served on loopback, checked against the
+  candidate catalog.
+- Full local model check (`verify-release-model-candidate`): required, because
+  the text recognition sources were re-pinned to the 0.12.0 snapshot. It
+  passed on 2026-12-04 at the source commit with every worker rebuilt from an
+  empty `dist/engines` (`--skip-nx-cache`), in 65 minutes:
+  - OCR: `text-recognition` / `pp-ocrv6-medium` / `directml`;
+  - speech: `tea-asr-1.1` / `cuda` on the private fixture, 106 ordered segments;
+  - the `cpu` pack: `tea-asr-1.1-mini` / `cpu` on the same fixture, 126 ordered
+    segments.
+  Evidence `model-probe-evidence.json` (hashes and counts only): SHA-256
+  `6735770f…`, catalog `21aa978e…`, source lock `e7a6d854…`.
+- Consumers (the owner decided each host's handling of captures without text):
+  - Cert Prep (`WodenWang820118/cert-prep#175`, closes `#174`): a capture that
+    completes without text shows 「沒有辨識到文字。」, makes no questions,
+    calls no structuring and offers no retry; a failed capture offers a retry
+    only when `error.retryable` allows it (its migration 36 stores the flag).
+  - LAW (`WodenWang820118/gx.law-prep#484`, closes `#483`): a blank page is
+    read and marked 「沒有文字」 without 重新讀取; a recording part without
+    speech adds no lines, and a recording without any speech shows
+    「沒有辨識到語音。」.
+  - Neither bump workflow updates the pinned capture document schema digest or
+    the test fixtures that embed the schema; both were changed by hand after
+    the consumers' `ci:local` failed on them (Cert Prep:
+    `apps/cert-prep-desktop/scripts/package-qa/constants.mts`,
+    `apps/cert-prep-desktop/src-tauri/src/constants.rs`,
+    `apps/cert-prep-desktop/test-fixtures/capture-document-v2.schema.json`;
+    LAW: `apps/tauri/src-tauri/src/runtime/capture.rs`,
+    `tools/scripts/stage-capture-runtime/stage-capture-runtime.ts` and the
+    schema embedded in its spec). Take the schema from the release asset
+    `capture-document-v2.schema.json` and compare its SHA-256 with the
+    changelog.
+  - LAW's runtime responses were re-recorded from the published 0.12.0
+    runtime (`node tools/update-capture-version.mts record-runtime`).
 
 ## Published: 0.11.1 (patch)
 
