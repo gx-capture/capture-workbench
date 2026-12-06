@@ -15,6 +15,7 @@ import { appRoot } from './stage-runtime.ts';
 
 const helperDirectory = join(appRoot, 'scripts');
 const outputLimit = 65_536;
+const maxPhaseTimings = 16;
 /** After a timeout, how long a helper has to stop by itself (releasing a pressed button) before it is killed. */
 export const HELPER_STOP_GRACE_MS = 5_000;
 /** The drop helper's own deadline: well before the caller's timeout, so it stops and releases the button itself. */
@@ -229,13 +230,27 @@ function stoppedHelperRefusal(stdout: string): string {
   return '';
 }
 
-export function runWindowHelper(invocation: WindowHelperInvocation): Observable<Record<string, unknown>> {
+export interface WindowHelperPhaseTiming {
+  readonly phase: string;
+  readonly elapsedMs: number;
+}
+
+export function formatWindowHelperPhaseTimings(timings: readonly WindowHelperPhaseTiming[]): string {
+  return timings.map((entry) => `${entry.phase} ${Math.round(entry.elapsedMs)} ms`).join(', ');
+}
+
+export function runWindowHelper(
+  invocation: WindowHelperInvocation,
+  options?: { readonly onPhaseTimings?: (timings: WindowHelperPhaseTiming[]) => void },
+): Observable<Record<string, unknown>> {
   return new Observable<Record<string, unknown>>((subscriber) => {
     let stdout = '';
     let phaseLine = '';
     let lastPhase = 'no-marker-received';
+    const phaseTimings: WindowHelperPhaseTiming[] = [];
     let settled = false;
     let stopRequested = false;
+    const spawnedAt = performance.now();
     // Standard input stays open while the helper runs; ending it asks the
     // helper to stop, so it can release a pressed button before it exits.
     const child = spawn(invocation.command, [...invocation.args], {
@@ -267,7 +282,12 @@ export function runWindowHelper(invocation: WindowHelperInvocation): Observable<
       phaseLine = (lines.pop() ?? '').slice(-128);
       for (const line of lines) {
         const marker = /^WINDOW_HELPER_PHASE:([a-z-]{1,64})\r?$/u.exec(line);
-        if (marker) lastPhase = marker[1];
+        if (marker) {
+          lastPhase = marker[1];
+          if (phaseTimings.length < maxPhaseTimings) {
+            phaseTimings.push({ phase: marker[1], elapsedMs: performance.now() - spawnedAt });
+          }
+        }
       }
     });
     child.once('error', (error) => {
@@ -281,10 +301,15 @@ export function runWindowHelper(invocation: WindowHelperInvocation): Observable<
       settled = true;
       clearTimeout(timer);
       if (killTimer !== undefined) clearTimeout(killTimer);
+      const timings: WindowHelperPhaseTiming[] = [
+        ...phaseTimings,
+        { phase: 'closed', elapsedMs: performance.now() - spawnedAt },
+      ];
+      options?.onPhaseTimings?.(timings);
       if (stopRequested) {
         // A helper that stopped by itself released the button it pressed;
         // only a killed one may have left it pressed.
-        subscriber.error(new Error(`Window helper phase: ${lastPhase}. ` + (signal
+        subscriber.error(new Error(`Window helper phase: ${lastPhase}. Phase timings: ${formatWindowHelperPhaseTimings(timings)}. ` + (signal
           ? `Window helper timed out after ${invocation.timeoutMs} ms and was killed after it did not stop within ${invocation.stopGraceMs} ms.${invocation.pressesMouseButton ? ` ${RELEASE_BY_HAND}` : ''}`
           : `Window helper timed out after ${invocation.timeoutMs} ms; it stopped after the stop request.${stoppedHelperRefusal(stdout)}`)));
         return;

@@ -78,8 +78,10 @@ import {
   appTreeCloseArguments,
   appTreeInventoryArguments,
   DROP_HELPER_DEADLINE_MS,
+  formatWindowHelperPhaseTimings,
   parseWindowHelperOutput,
   runWindowHelper,
+  type WindowHelperPhaseTiming,
   windowActivateArguments,
   windowDropArguments,
   windowHelperInvocation,
@@ -747,7 +749,7 @@ test('a helper past its timeout is first asked to stop, and stops by itself', as
 test('a helper that does not stop after the request is killed after the grace time', async () => {
   await assert.rejects(
     firstValueFrom(runWindowHelper(fakeHelper("process.stderr.write('WINDOW_HELPER_PHASE:compile-'); setTimeout(() => process.stderr.write('start\\n'), 10); console.log('WINDOW_HELPER_PHASE:wrong-stream'); setInterval(() => undefined, 1000);", 200, 300))),
-    /Window helper phase: compile-start\. Window helper timed out after 200 ms and was killed after it did not stop within 300 ms\./u,
+    /Window helper phase: compile-start\. Phase timings: compile-start \d+ ms, closed \d+ ms\. Window helper timed out after 200 ms and was killed after it did not stop within 300 ms\./u,
   );
 });
 
@@ -784,14 +786,20 @@ test('the key and drop helpers compile, and refuse a PID that is no longer the Q
   ] as const) {
     const action = script === 'installed-window-drop.ps1' ? 'drop' : args[args.indexOf('-Action') + 1];
     const started = performance.now();
+    let phaseTimings: WindowHelperPhaseTiming[] = [];
     try {
       await assert.rejects(
-        firstValueFrom(runWindowHelper(windowHelperInvocation(script, args, helperEnvironment(), 60_000))),
+        firstValueFrom(runWindowHelper(windowHelperInvocation(script, args, helperEnvironment(), 60_000), {
+          onPhaseTimings: (timings) => {
+            phaseTimings = timings;
+          },
+        })),
         /The QA app's PID no longer belongs to the process the check started; no input was sent\./u,
         script,
       );
     } finally {
-      t.diagnostic(`Window helper ${script} ${action}: ${(performance.now() - started).toFixed(1)} ms (timeout 60000 ms)`);
+      const phases = phaseTimings.length > 0 ? `; ${formatWindowHelperPhaseTimings(phaseTimings)}` : '';
+      t.diagnostic(`Window helper ${script} ${action}: ${(performance.now() - started).toFixed(1)} ms (timeout 60000 ms)${phases}`);
     }
   }
 });
@@ -810,6 +818,36 @@ test('a helper that answers in time is read as before', async () => {
     await firstValueFrom(runWindowHelper(fakeHelper("console.log(JSON.stringify({ ok: true, action: 'key' }));", 30_000, 1_000))),
     { ok: true, action: 'key' },
   );
+});
+
+test('runWindowHelper records phase marker timings and close time in arrival order', async () => {
+  const recorded: WindowHelperPhaseTiming[][] = [];
+  const result = await firstValueFrom(runWindowHelper(
+    fakeHelper(
+      "process.stderr.write('WINDOW_HELPER_PHASE:script-start\\n'); setTimeout(() => { process.stderr.write('WINDOW_HELPER_PHASE:compile-start\\n'); console.log(JSON.stringify({ ok: true, action: 'key' })); }, 15);",
+      30_000,
+      1_000,
+    ),
+    { onPhaseTimings: (timings) => recorded.push(timings) },
+  ));
+  assert.deepEqual(result, { ok: true, action: 'key' });
+  assert.equal(recorded.length, 1);
+  const timings = recorded[0];
+  assert.deepEqual(timings.map((entry) => entry.phase), ['script-start', 'compile-start', 'closed']);
+  assert.ok(timings[0].elapsedMs >= 0);
+  assert.ok(timings[1].elapsedMs >= timings[0].elapsedMs);
+  assert.ok(timings[2].elapsedMs >= timings[1].elapsedMs);
+
+  const timedOut: WindowHelperPhaseTiming[][] = [];
+  await assert.rejects(
+    firstValueFrom(runWindowHelper(
+      fakeHelper("process.stderr.write('WINDOW_HELPER_PHASE:script-start\\n'); setInterval(() => undefined, 1000);", 200, 300),
+      { onPhaseTimings: (timings) => timedOut.push(timings) },
+    )),
+    /Phase timings: script-start \d+ ms, closed \d+ ms\./u,
+  );
+  assert.equal(timedOut.length, 1);
+  assert.deepEqual(timedOut[0].map((entry) => entry.phase), ['script-start', 'closed']);
 });
 
 test('the close helper takes rising samples and a WebView2 directory inside the run', () => {
