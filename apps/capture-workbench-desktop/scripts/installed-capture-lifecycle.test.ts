@@ -77,10 +77,14 @@ import {
 import {
   appTreeCloseArguments,
   appTreeInventoryArguments,
+  compileWindowHelperTypes,
   DROP_HELPER_DEADLINE_MS,
   formatWindowHelperPhaseTimings,
   parseWindowHelperOutput,
   runWindowHelper,
+  WINDOW_HELPER_COMPILE_TIMEOUT_MS,
+  WINDOW_HELPER_TYPES_FILE,
+  type WindowHelperEnvironment,
   type WindowHelperPhaseTiming,
   windowActivateArguments,
   windowDropArguments,
@@ -137,7 +141,8 @@ test('the phases run once each in the order of the Desktop App pass', async () =
   const ran: LifecyclePhase[] = [];
   const records = await runPhases({}, ran);
   assert.deepEqual(ran, [
-    'install', 'launch', 'first-run', 'reload-during-capture', 'close-during-capture', 'native-drop', 'close', 'uninstall',
+    'prepare-window-helpers', 'install', 'launch', 'first-run', 'reload-during-capture', 'close-during-capture',
+    'native-drop', 'close', 'uninstall',
   ]);
   assert.deepEqual(records.map((record) => record.phase), [...LIFECYCLE_PHASES]);
   assert.ok(records.every((record) => record.outcome === 'passed' && record.durationMs === 10));
@@ -151,7 +156,7 @@ test('a claim that does not hold stops the run, names the claim, and still unins
       claims.prove('reload.window-reloaded', false, 'The page kept its marker.', 'F5 on the OCR page');
     },
   }, ran);
-  assert.deepEqual(ran, ['install', 'launch', 'first-run', 'reload-during-capture', 'uninstall']);
+  assert.deepEqual(ran, ['prepare-window-helpers', 'install', 'launch', 'first-run', 'reload-during-capture', 'uninstall']);
   const failed = records.find((record) => record.phase === 'reload-during-capture');
   assert.equal(failed.outcome, 'failed');
   assert.equal(failed.failedClaim, 'reload.window-reloaded');
@@ -187,12 +192,12 @@ test('an error inside a step fails the claim the step worked towards', async () 
 
 test('an error before any claim is named still fails the run', async () => {
   const records = await runPhases({ install: () => { throw new Error('No staged runtime.'); } });
-  const failed = records[0];
+  const failed = records.find((record) => record.phase === 'install');
   assert.equal(failed.outcome, 'failed');
   assert.equal(failed.failedClaim, null);
   assert.equal(failed.failure, 'Phase install failed. Failed before naming a claim: No staged runtime.');
   assert.deepEqual(records.map((record) => record.outcome), [
-    'failed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed',
+    'passed', 'failed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed',
   ]);
 });
 
@@ -255,7 +260,7 @@ test('evidence of a passed run lists every expected claim, the commit and the in
   assert.deepEqual(evidence.failures, []);
 });
 
-test('the expected claims cover both reload keys, both closes, all three drop surfaces and the uninstall', () => {
+test('the expected claims start with the helper compile and cover both reload keys, both closes, all three drop surfaces and the uninstall', () => {
   const subjects = new Set(EXPECTED_CLAIMS.map((expected) => expected.subject));
   for (const subject of [
     'F5 on the OCR page', 'Ctrl+R on the ASR page', 'close during an OCR capture', 'final close',
@@ -263,6 +268,7 @@ test('the expected claims cover both reload keys, both closes, all three drop su
   ]) assert.ok(subjects.has(subject), subject);
   assert.ok(EXPECTED_CLAIMS.some((expected) => expected.claim === 'uninstall.uninstalled'));
   assert.ok(EXPECTED_CLAIMS.some((expected) => expected.claim === 'install.scoped'));
+  assert.equal(EXPECTED_CLAIMS[0].claim, 'window-helpers.compiled');
 });
 
 test('a run in which no phase failed still fails when an expected claim or the installer is missing', async () => {
@@ -721,9 +727,15 @@ function fakeHelper(script: string, timeoutMs: number, stopGraceMs: number, pres
   };
 }
 
-const helperEnvironment = () => {
+const helperEnvironment = (helperTypesAssembly?: string): WindowHelperEnvironment => {
   const temporary = process.env.TEMP ?? tmpdir();
-  return { systemRoot: process.env.SystemRoot || 'C:\\Windows', path: process.env.Path || process.env.PATH || '', temporary, ownedRoot: dirname(temporary) };
+  return {
+    systemRoot: process.env.SystemRoot || 'C:\\Windows',
+    path: process.env.Path || process.env.PATH || '',
+    temporary,
+    ownedRoot: dirname(temporary),
+    helperTypesAssembly: helperTypesAssembly ?? join(temporary, WINDOW_HELPER_TYPES_FILE),
+  };
 };
 
 /** The PID of a process that has ended. */
@@ -776,32 +788,112 @@ test('only a killed drop helper may have left the mouse button pressed, and the 
   assert.equal(windowHelperInvocation('installed-window-input.ps1', [], helperEnvironment(), 1_000).pressesMouseButton, false);
 });
 
-test('the key and drop helpers compile, and refuse a PID that is no longer the QA app before any window or input', { skip: process.platform !== 'win32' }, async (t) => {
-  const gone = { pid: endedProcessId(), createdFileTime: appCreated };
-  const sources = join(helperEnvironment().temporary, 'sources');
-  for (const [script, args] of [
-    ['installed-window-input.ps1', windowKeyArguments(gone, 'F5')],
-    ['installed-window-input.ps1', windowActivateArguments(gone)],
-    ['installed-window-drop.ps1', windowDropArguments(gone, [join(sources, 'a.pdf')], sources, 60_000)],
-  ] as const) {
-    const action = script === 'installed-window-drop.ps1' ? 'drop' : args[args.indexOf('-Action') + 1];
-    const started = performance.now();
-    let phaseTimings: WindowHelperPhaseTiming[] = [];
-    try {
-      await assert.rejects(
-        firstValueFrom(runWindowHelper(windowHelperInvocation(script, args, helperEnvironment(), 60_000), {
-          onPhaseTimings: (timings) => {
-            phaseTimings = timings;
-          },
-        })),
-        /The QA app's PID no longer belongs to the process the check started; no input was sent\./u,
-        script,
-      );
-    } finally {
-      const phases = phaseTimings.length > 0 ? `; ${formatWindowHelperPhaseTimings(phaseTimings)}` : '';
-      t.diagnostic(`Window helper ${script} ${action}: ${(performance.now() - started).toFixed(1)} ms (timeout 60000 ms)${phases}`);
-    }
+/**
+ * One real helper call. How long it took, against its timeout, and each part
+ * it reported go into a diagnostic line, also when it fails.
+ */
+async function timedHelperCall(
+  t: TestContext,
+  label: string,
+  timeoutMs: number,
+  call: (onPhaseTimings: (timings: WindowHelperPhaseTiming[]) => void) => Promise<unknown>,
+): Promise<WindowHelperPhaseTiming[]> {
+  const started = performance.now();
+  let phaseTimings: WindowHelperPhaseTiming[] = [];
+  try {
+    await call((timings) => {
+      phaseTimings = timings;
+    });
+  } finally {
+    const phases = phaseTimings.length > 0 ? `; ${formatWindowHelperPhaseTimings(phaseTimings)}` : '';
+    t.diagnostic(`Window helper ${label}: ${(performance.now() - started).toFixed(1)} ms (timeout ${timeoutMs} ms)${phases}`);
   }
+  return phaseTimings;
+}
+
+/** The key, activate and drop calls of the check, for a QA app that has ended. */
+function endedAppCalls(sources: string) {
+  const gone = { pid: endedProcessId(), createdFileTime: appCreated };
+  return [
+    ['installed-window-input.ps1', 'key', windowKeyArguments(gone, 'F5')],
+    ['installed-window-input.ps1', 'activate', windowActivateArguments(gone)],
+    ['installed-window-drop.ps1', 'drop', windowDropArguments(gone, [join(sources, 'a.pdf')], sources, 60_000)],
+  ] as const;
+}
+
+test('the helper types compile once, then the key and drop helpers only load them and refuse a PID that is no longer the QA app before any window or input', { skip: process.platform !== 'win32' }, async (t) => {
+  const typesDirectory = mkdtempSync(join(helperEnvironment().temporary, 'window-helper-types-'));
+  t.after(() => rmSync(typesDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const environment = helperEnvironment(join(typesDirectory, WINDOW_HELPER_TYPES_FILE));
+
+  const compile = await timedHelperCall(t, 'installed-window-helper-compile.ps1 compile', WINDOW_HELPER_COMPILE_TIMEOUT_MS, (onPhaseTimings) =>
+    firstValueFrom(compileWindowHelperTypes(
+      windowHelperInvocation('installed-window-helper-compile.ps1', [], environment, WINDOW_HELPER_COMPILE_TIMEOUT_MS),
+      { onPhaseTimings },
+    )));
+  assert.deepEqual(compile.map((entry) => entry.phase), ['script-start', 'compile-start', 'compile-complete', 'closed']);
+  assert.ok(existsSync(environment.helperTypesAssembly), 'The compiled helper types are where the check said.');
+  // A run never reuses compiled types: the step refuses to write over them.
+  await assert.rejects(
+    firstValueFrom(compileWindowHelperTypes(
+      windowHelperInvocation('installed-window-helper-compile.ps1', [], environment, WINDOW_HELPER_COMPILE_TIMEOUT_MS),
+    )),
+    /could not be compiled, so the check stops before any window or input\. The window helper types file already exists: each check run compiles its own and never reuses one\./u,
+  );
+
+  for (const [script, action, args] of endedAppCalls(join(environment.temporary, 'sources'))) {
+    const call = await timedHelperCall(t, `${script} ${action}`, 60_000, (onPhaseTimings) => assert.rejects(
+      firstValueFrom(runWindowHelper(windowHelperInvocation(script, args, environment, 60_000), { onPhaseTimings })),
+      /The QA app's PID no longer belongs to the process the check started; no input was sent\./u,
+      script,
+    ));
+    // The call loads the compiled types and compiles nothing.
+    assert.deepEqual(call.map((entry) => entry.phase), ['script-start', 'types-load-start', 'types-loaded', 'closed'], `${script} ${action}`);
+  }
+});
+
+test('a key or drop helper without the compiled helper types fails saying so, before any window or input', { skip: process.platform !== 'win32' }, async (t) => {
+  const environment = helperEnvironment(join(helperEnvironment().temporary, 'not-compiled', WINDOW_HELPER_TYPES_FILE));
+  for (const [script, action, args] of endedAppCalls(join(environment.temporary, 'sources'))) {
+    const call = await timedHelperCall(t, `${script} ${action} without helper types`, 60_000, (onPhaseTimings) => assert.rejects(
+      firstValueFrom(runWindowHelper(windowHelperInvocation(script, args, environment, 60_000), { onPhaseTimings })),
+      /The window helper types this check run compiled are missing: the preparation step did not compile them, or they were removed\. No input was sent\./u,
+      script,
+    ));
+    assert.deepEqual(call.map((entry) => entry.phase), ['script-start', 'closed'], `${script} ${action}`);
+  }
+});
+
+test('a preparation that does not compile the helper types in time stops the check before any window or input', async () => {
+  const ran: LifecyclePhase[] = [];
+  const records = await firstValueFrom(runLifecyclePhases((phase, claims) => {
+    ran.push(phase);
+    if (phase !== 'prepare-window-helpers') return of(undefined);
+    claims.begin('window-helpers.compiled');
+    return compileWindowHelperTypes(
+      fakeHelper("process.stderr.write('WINDOW_HELPER_PHASE:script-start\\nWINDOW_HELPER_PHASE:compile-start\\n'); setInterval(() => undefined, 1000);", 200, 300),
+      { onPhaseTimings: (timings) => claims.observe('compilePhaseTimings', formatWindowHelperPhaseTimings(timings)) },
+    );
+  }));
+  // Nothing is installed or started and no input is sent: only the cleanup phase runs after it.
+  assert.deepEqual(ran, ['prepare-window-helpers', 'uninstall']);
+  const failed = records[0];
+  assert.equal(failed.outcome, 'failed');
+  assert.equal(failed.failedClaim, 'window-helpers.compiled');
+  assert.match(
+    failed.failure,
+    /^Phase prepare-window-helpers failed\. Claim window-helpers\.compiled not proven: .+ The window helper types could not be compiled, so the check stops before any window or input\. Window helper phase: compile-start\. Phase timings: script-start \d+ ms, compile-start \d+ ms, closed \d+ ms\. Window helper timed out after 200 ms and was killed after it did not stop within 300 ms\.$/u,
+  );
+  assert.match(String((failed.observations as Record<string, unknown>).compilePhaseTimings), /^script-start \d+ ms, compile-start \d+ ms, closed \d+ ms$/u);
+  assert.deepEqual(
+    records.filter((record) => record.outcome === 'skipped').map((record) => record.phase),
+    ['install', 'launch', 'first-run', 'reload-during-capture', 'close-during-capture', 'native-drop', 'close'],
+  );
+  // A compile that fails says the same, with the helper's reason.
+  await assert.rejects(
+    firstValueFrom(compileWindowHelperTypes(fakeHelper("console.log(JSON.stringify({ ok: false, reason: 'compile-failed' })); process.exit(3);", 30_000, 1_000))),
+    /The window helper types could not be compiled, so the check stops before any window or input\. Window helper refused: compile-failed\.$/u,
+  );
 });
 
 test('a drop counts only when every file was released over the window of the app and taken as a copy', () => {
@@ -874,22 +966,51 @@ test('the close helper takes rising samples and a WebView2 directory inside the 
   ]);
 });
 
-test('a helper runs by its path next to the scripts, with a minimal environment and TEMP inside the check', () => {
+test('a helper runs by its path next to the scripts, with a minimal environment, and TEMP and the compiled helper types inside the check', () => {
   const temporary = join(runRoot, 'check-temp');
-  const invocation = windowHelperInvocation('installed-window-input.ps1', ['-AppPid', '1'], {
-    systemRoot: 'C:\\Windows', path: 'C:\\Windows\\System32', temporary, ownedRoot: runRoot,
-  }, 30_000);
+  const helperTypesAssembly = join(temporary, WINDOW_HELPER_TYPES_FILE);
+  const environment = { systemRoot: 'C:\\Windows', path: 'C:\\Windows\\System32', temporary, ownedRoot: runRoot, helperTypesAssembly };
+  const invocation = windowHelperInvocation('installed-window-input.ps1', ['-AppPid', '1'], environment, 30_000);
   assert.equal(invocation.command, join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
   assert.deepEqual(invocation.args, [
-    '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', join(appRoot, 'scripts', 'installed-window-input.ps1'), '-AppPid', '1',
+    '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', join(appRoot, 'scripts', 'installed-window-input.ps1'),
+    '-HelperTypesAssembly', helperTypesAssembly, '-AppPid', '1',
   ]);
   assert.deepEqual(invocation.env, { SystemRoot: 'C:\\Windows', Path: 'C:\\Windows\\System32', TEMP: temporary, TMP: temporary });
-  assert.throws(() => windowHelperInvocation('installed-window-input.ps1', [], {
-    systemRoot: 'C:\\Windows', path: '', temporary: tmpdir(), ownedRoot: runRoot,
-  }, 30_000), /strict descendant/u);
-  assert.throws(() => windowHelperInvocation('installed-window-input.ps1', [], {
-    systemRoot: 'C:\\Windows', path: '', temporary, ownedRoot: runRoot,
-  }, 0), /positive timeout/u);
+  // The preparation writes the same file the key and drop helpers load; the process-tree helper takes none.
+  assert.deepEqual(windowHelperInvocation('installed-window-helper-compile.ps1', [], environment, 30_000).args.slice(-2), [
+    '-HelperTypesAssembly', helperTypesAssembly,
+  ]);
+  assert.deepEqual(windowHelperInvocation('installed-window-drop.ps1', ['-AppPid', '1'], environment, 30_000).args.slice(-4), [
+    '-HelperTypesAssembly', helperTypesAssembly, '-AppPid', '1',
+  ]);
+  assert.ok(!windowHelperInvocation('installed-app-tree.ps1', [], environment, 30_000).args.includes('-HelperTypesAssembly'));
+  assert.throws(() => windowHelperInvocation('installed-window-input.ps1', [], { ...environment, temporary: tmpdir() }, 30_000), /strict descendant/u);
+  assert.throws(() => windowHelperInvocation('installed-window-input.ps1', [], environment, 0), /positive timeout/u);
+});
+
+test('a helper given compiled helper types outside the check\'s own root, or none, is refused before it starts', () => {
+  const environment = {
+    systemRoot: 'C:\\Windows', path: '', temporary: join(runRoot, 'check-temp'), ownedRoot: runRoot,
+    helperTypesAssembly: join(runRoot, 'check-temp', WINDOW_HELPER_TYPES_FILE),
+  };
+  for (const script of ['installed-window-helper-compile.ps1', 'installed-window-input.ps1', 'installed-window-drop.ps1'] as const) {
+    for (const outside of [join(workspaceRoot, WINDOW_HELPER_TYPES_FILE), join(tmpdir(), WINDOW_HELPER_TYPES_FILE), runRoot]) {
+      assert.throws(
+        () => windowHelperInvocation(script, [], { ...environment, helperTypesAssembly: outside }, 30_000),
+        /Window helper types assembly must be a strict descendant/u,
+        `${script}: ${outside}`,
+      );
+    }
+    assert.throws(
+      () => windowHelperInvocation(script, [], { ...environment, helperTypesAssembly: WINDOW_HELPER_TYPES_FILE }, 30_000),
+      /Window helper types assembly must be an absolute path/u,
+    );
+    assert.throws(
+      () => windowHelperInvocation(script, [], { ...environment, helperTypesAssembly: undefined }, 30_000),
+      /needs the path of this check run's compiled window helper types/u,
+    );
+  }
 });
 
 test('a helper result is its last JSON line, and a refusal names only the helper\'s reason', () => {
@@ -902,7 +1023,9 @@ test('a helper result is its last JSON line, and a refusal names only the helper
 
 test('the window helpers parse in Windows PowerShell', { skip: process.platform !== 'win32' }, async () => {
   const helpers = (await readdir(join(appRoot, 'scripts'))).filter((name) => name.endsWith('.ps1'));
-  assert.deepEqual(helpers.sort(), ['installed-app-tree.ps1', 'installed-window-drop.ps1', 'installed-window-input.ps1']);
+  assert.deepEqual(helpers.sort(), [
+    'installed-app-tree.ps1', 'installed-window-drop.ps1', 'installed-window-helper-compile.ps1', 'installed-window-input.ps1',
+  ]);
   const parser = [
     '$failed = 0',
     'foreach ($path in $args) {',

@@ -456,6 +456,20 @@ every expected claim proven. The window helpers are
 `scripts/installed-window-input.ps1`, `scripts/installed-window-drop.ps1` and
 `scripts/installed-app-tree.ps1`.
 
+The key and drop helpers' C# types live in `scripts/installed-window-input.cs` and
+`scripts/installed-window-drop.cs`. The check's first phase,
+`prepare-window-helpers`, compiles both once with
+`scripts/installed-window-helper-compile.ps1` into one assembly in the check's own
+temporary directory, before anything is installed and before any window or input;
+every key and drop call only loads that assembly and keeps its 60 s timeout. The
+compile has its own limit of 180 s: on the GitHub Windows runner it took 17–28 s
+per call when each call compiled, and calls ran past 60 s (#532); locally it takes
+well under a second. The phase records how long each part took
+(`compilePhaseTimings`). If the compile fails or runs out of time, the run fails on
+`window-helpers.compiled` and stops before any window or input. The assembly is
+written only into that run's directory, never over an existing file, and is removed
+with it; it is neither committed nor packaged.
+
 ## Loopback ownership boundary
 
 The sidecar interface accepts a runtime port number rather than an already-bound

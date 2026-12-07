@@ -370,6 +370,8 @@ export function keptRunTreeReport(workspaceRoot: string, keptRunTree: string | n
 }
 
 export const LIFECYCLE_PHASES = [
+  // First: a failed or slow compile stops the run before anything is installed, and before any window or input.
+  'prepare-window-helpers',
   'install',
   'launch',
   'first-run',
@@ -402,6 +404,7 @@ export const SAMPLE_LEAD_MS = 500;
 export const CLOSE_HELPER_SAMPLES_AFTER_MS: readonly number[] = CLOSE_DEADLINES_AFTER_MS.map((ms) => ms - SAMPLE_LEAD_MS);
 
 export const LIFECYCLE_CLAIMS = {
+  'window-helpers.compiled': 'Before anything is installed and before any window or input, the key and drop helpers\' types compile once into an assembly in the check\'s own temporary directory, within the preparation step\'s own time limit.',
   'install.scoped': 'The QA installer installs silently into the run directory, with no earlier QA installation, and its registry entries point there.',
   'launch.connected': 'The installed app starts, its packaged page answers over WebView2 CDP, and the app and its runtime run from the install directory.',
   'first-run.ready': 'First-run setup makes text recognition and speech recognition ready.',
@@ -438,6 +441,7 @@ export const DROP_SUBJECTS = { ocr: 'drop on the OCR page', asr: 'drop on the AS
 
 /** Every claim a passing run proves, with its subject where a phase proves it more than once. */
 export const EXPECTED_CLAIMS: readonly { readonly claim: LifecycleClaim; readonly subject: string | null }[] = [
+  { claim: 'window-helpers.compiled', subject: null },
   { claim: 'install.scoped', subject: null },
   { claim: 'launch.connected', subject: null },
   { claim: 'first-run.ready', subject: null },

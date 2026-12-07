@@ -1,12 +1,14 @@
 // Runs the Windows helpers next to this file that act on the installed QA
 // app's window and process tree (installed-window-input.ps1,
-// installed-window-drop.ps1, installed-app-tree.ps1). Each helper is called by
-// path with its arguments; no script text is built here. Each prints one JSON
-// line and never prints paths.
+// installed-window-drop.ps1, installed-app-tree.ps1), and the preparation
+// step that compiles the key and drop helpers' C# types once per check run
+// (installed-window-helper-compile.ps1). Each helper is called by path with
+// its arguments; no script text is built here. Each prints one JSON line and
+// never prints paths.
 import { spawn } from 'node:child_process';
 import { isAbsolute, join } from 'node:path';
 
-import { Observable } from 'rxjs';
+import { Observable, catchError, map, throwError } from 'rxjs';
 
 import { assertStrictDescendant } from './contracts/installed.ts';
 import { fileTimeOf } from './installed-capture-lifecycle-checks.ts';
@@ -20,11 +22,38 @@ const maxPhaseTimings = 16;
 export const HELPER_STOP_GRACE_MS = 5_000;
 /** The drop helper's own deadline: well before the caller's timeout, so it stops and releases the button itself. */
 export const DROP_HELPER_DEADLINE_MS = 20_000;
+/**
+ * How long the preparation step may take to compile the window helper types.
+ * Measured on the GitHub Windows runner (#532, push CI run 47714275372): the
+ * compile took 17.4–27.4 s, over 99 % of a helper call, and two earlier calls
+ * ran past their 60 s timeout; locally it takes about 0.2 s. Three times the
+ * call timeout leaves room for a slow runner and still ends a hung compile.
+ */
+export const WINDOW_HELPER_COMPILE_TIMEOUT_MS = 180_000;
+/** The compiled window helper types: one file, in the check run's own directory. */
+export const WINDOW_HELPER_TYPES_FILE = 'window-helper-types.dll';
 
 export type WindowHelperScript =
+  | 'installed-window-helper-compile.ps1'
   | 'installed-window-input.ps1'
   | 'installed-window-drop.ps1'
   | 'installed-app-tree.ps1';
+
+/** The scripts that compile or load the window helper types: they take the assembly's path. */
+const HELPER_TYPES_SCRIPTS: ReadonlySet<WindowHelperScript> = new Set([
+  'installed-window-helper-compile.ps1',
+  'installed-window-input.ps1',
+  'installed-window-drop.ps1',
+]);
+
+export interface WindowHelperEnvironment {
+  readonly systemRoot: string;
+  readonly path: string;
+  readonly temporary: string;
+  readonly ownedRoot: string;
+  /** This run's compiled window helper types, which the key and drop helpers load; inside the owned root. */
+  readonly helperTypesAssembly?: string;
+}
 
 export type WindowKey = 'F5' | 'CtrlR';
 
@@ -63,25 +92,40 @@ function assertPlainAbsolutePath(path: string, label: string): string {
 }
 
 /**
- * The PowerShell command line for one helper. TEMP, where PowerShell compiles
- * the helper's C#, must lie in the check's own root, so nothing is left in the
- * user's temporary directory.
+ * The compiled helper types the script compiles or loads: only a file inside
+ * the check's own root, so a helper never loads code from anywhere else.
+ */
+function helperTypesArguments(script: WindowHelperScript, environment: WindowHelperEnvironment): string[] {
+  if (!HELPER_TYPES_SCRIPTS.has(script)) return [];
+  if (environment.helperTypesAssembly === undefined) {
+    throw new Error(`${script} needs the path of this check run's compiled window helper types.`);
+  }
+  const assembly = assertPlainAbsolutePath(environment.helperTypesAssembly, 'Window helper types assembly');
+  return ['-HelperTypesAssembly', assertStrictDescendant(environment.ownedRoot, assembly, 'Window helper types assembly')];
+}
+
+/**
+ * The PowerShell command line for one helper. TEMP, where the preparation step
+ * compiles the helper types, and the compiled types themselves must lie in the
+ * check's own root, so nothing is left in the user's temporary directory and
+ * no helper loads code from outside the check.
  */
 export function windowHelperInvocation(
   script: WindowHelperScript,
   scriptArguments: readonly string[],
-  environment: { readonly systemRoot: string; readonly path: string; readonly temporary: string; readonly ownedRoot: string },
+  environment: WindowHelperEnvironment,
   timeoutMs: number,
 ): WindowHelperInvocation {
   const scriptPath = assertStrictDescendant(helperDirectory, join(helperDirectory, script), 'Window helper script');
   const temporary = assertStrictDescendant(environment.ownedRoot, environment.temporary, 'Window helper temporary directory');
+  const typesArguments = helperTypesArguments(script, environment);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
     throw new Error('A window helper needs a positive timeout.');
   }
   return {
     command: windowsPowerShellExecutable(environment.systemRoot),
     // STA: the drop helper's OLE drag needs a single-threaded apartment.
-    args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', scriptPath, ...scriptArguments],
+    args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', scriptPath, ...typesArguments, ...scriptArguments],
     env: { SystemRoot: environment.systemRoot, Path: environment.path, TEMP: temporary, TMP: temporary },
     timeoutMs,
     stopGraceMs: HELPER_STOP_GRACE_MS,
@@ -215,6 +259,10 @@ export function windowHelperRefusal(reason: string): string {
       return 'The QA app\'s PID no longer belongs to the process the check started; no input was sent.';
     case 'button-not-released':
       return `The drop helper could not release the mouse button it pressed. ${RELEASE_BY_HAND}`;
+    case 'helper-types-missing':
+      return 'The window helper types this check run compiled are missing: the preparation step did not compile them, or they were removed. No input was sent.';
+    case 'helper-types-exist':
+      return 'The window helper types file already exists: each check run compiles its own and never reuses one.';
     default:
       return `Window helper refused: ${reason}.`;
   }
@@ -326,4 +374,24 @@ export function runWindowHelper(
       if (!settled) requestStop();
     };
   });
+}
+
+/**
+ * The check's preparation step: compiles the key and drop helpers' types once,
+ * before any window or input (invocation: installed-window-helper-compile.ps1
+ * with WINDOW_HELPER_COMPILE_TIMEOUT_MS). Any failure, a timeout included,
+ * says that the helper types could not be compiled, and the check stops there.
+ */
+export function compileWindowHelperTypes(
+  invocation: WindowHelperInvocation,
+  options?: { readonly onPhaseTimings?: (timings: WindowHelperPhaseTiming[]) => void },
+): Observable<void> {
+  return runWindowHelper(invocation, options).pipe(
+    map((result) => {
+      if (result.action !== 'compile') throw new Error('The helper did not report a compile.');
+    }),
+    catchError((error: unknown) => throwError(() => new Error(
+      `The window helper types could not be compiled, so the check stops before any window or input. ${error instanceof Error ? error.message : String(error)}`,
+    ))),
+  );
 }
