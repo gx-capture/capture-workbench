@@ -14,8 +14,11 @@
 //   - native-drop: real files dropped with native OLE drag and drop on the
 //     OCR page, the ASR page and History are imported in drop order and
 //     captured one at a time in that order.
-// The phases run in this order in one invocation: install, launch, first-run,
-// reload-during-capture, close-during-capture, native-drop, close, uninstall.
+// The phases run in this order in one invocation: prepare-window-helpers,
+// install, launch, first-run, reload-during-capture, close-during-capture,
+// native-drop, close, uninstall. prepare-window-helpers compiles the key and
+// drop helpers' C# types once into the check's own temporary directory, under
+// its own time limit; every key and drop call then only loads them (#532).
 // A phase that cannot prove a claim fails the run naming that claim; the
 // remaining phases are skipped except uninstall, which runs after a failure
 // too, reports each cleanup step, and removes the app, its registry keys and
@@ -129,14 +132,19 @@ import {
 } from './installed-capture-lifecycle-checks.ts';
 import { nativeClickWebViewElement, nativeOpenDialogUiAutomation } from './installed-native-dialog.ts';
 import {
+  WINDOW_HELPER_COMPILE_TIMEOUT_MS,
+  WINDOW_HELPER_TYPES_FILE,
   appTreeCloseArguments,
   appTreeInventoryArguments,
+  compileWindowHelperTypes,
+  formatWindowHelperPhaseTimings,
   runWindowHelper,
   windowActivateArguments,
   windowDropArguments,
   windowHelperInvocation,
   windowKeyArguments,
   type AppProcess,
+  type WindowHelperEnvironment,
   type WindowHelperScript,
   type WindowKey,
 } from './installed-native-window.ts';
@@ -297,17 +305,22 @@ export async function runInstalledCaptureLifecycle({
 
   // ---------- window helpers and the fixture runtime ----------
 
-  const helper = (script: WindowHelperScript, args: string[]) => {
+  /** TEMP and this run's compiled helper types: both in the check's own temporary directory. */
+  const helperEnvironment = (): WindowHelperEnvironment => {
     const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
     const temporary = process.env.TEMP;
     if (!systemRoot || !temporary) throw new Error('The window helpers need SystemRoot and the check\'s TEMP.');
-    return firstValueFrom(runWindowHelper(windowHelperInvocation(script, args, {
+    return {
       systemRoot,
       path: process.env.Path ?? process.env.PATH ?? '',
       temporary,
       ownedRoot: paths.root,
-    }, HELPER_TIMEOUT_MS)));
+      helperTypesAssembly: join(checkTemporary.path, WINDOW_HELPER_TYPES_FILE),
+    };
   };
+
+  const helper = (script: WindowHelperScript, args: string[]) =>
+    firstValueFrom(runWindowHelper(windowHelperInvocation(script, args, helperEnvironment(), HELPER_TIMEOUT_MS)));
 
   const appPid = (): number => {
     const pid = state.app?.pid;
@@ -830,6 +843,20 @@ export async function runInstalledCaptureLifecycle({
   };
 
   const phases: Record<LifecyclePhase, (claims: PhaseClaims) => Promise<void>> = {
+    'prepare-window-helpers': async (claims) => {
+      claims.begin('window-helpers.compiled');
+      const started = Date.now();
+      await firstValueFrom(compileWindowHelperTypes(
+        windowHelperInvocation('installed-window-helper-compile.ps1', [], helperEnvironment(), WINDOW_HELPER_COMPILE_TIMEOUT_MS),
+        // Kept also when the compile fails or times out: how long each part took.
+        { onPhaseTimings: (timings) => claims.observe('compilePhaseTimings', formatWindowHelperPhaseTimings(timings)) },
+      ));
+      claims.prove(
+        'window-helpers.compiled',
+        true,
+        `Compiled in ${Date.now() - started} ms (limit ${WINDOW_HELPER_COMPILE_TIMEOUT_MS} ms).`,
+      );
+    },
     install: async (claims) => {
       claims.begin('install.scoped');
       const { manifest } = await firstValueFrom(assertStagedRuntime('deterministic'));

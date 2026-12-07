@@ -1,9 +1,10 @@
 // Command line of the installed capture-lifecycle check
 // (installed-capture-lifecycle.ts; run it through the Nx target
 // capture-workbench-desktop:diagnostic-installed-deterministic-capture-lifecycle).
-// Playwright fixes its temporary folder when it loads, and PowerShell compiles
-// the window helpers in TEMP, so TEMP and TMP point at a directory of this run
-// under the check's root before the check loads. Before the first write, the
+// Playwright fixes its temporary folder when it loads, and the check compiles
+// the window helper types in TEMP and keeps the compiled types there for its
+// key and drop calls, so TEMP and TMP point at a directory of this run under
+// the check's root before the check loads. Before the first write, the
 // workspace root itself and every component from it down to the run tree must
 // be a real directory: no link, junction or other redirecting reparse point.
 // The check's cleanup phase removes the temporary directory and reports it;
