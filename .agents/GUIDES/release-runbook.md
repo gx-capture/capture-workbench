@@ -134,13 +134,9 @@ source of truth for inputs.
     「沒有辨識到語音。」.
   - Neither bump workflow updates the pinned capture document schema digest or
     the test fixtures that embed the schema; both were changed by hand after
-    the consumers' `ci:local` failed on them (Cert Prep:
-    `apps/cert-prep-desktop/scripts/package-qa/constants.mts`,
-    `apps/cert-prep-desktop/src-tauri/src/constants.rs`,
-    `apps/cert-prep-desktop/test-fixtures/capture-document-v2.schema.json`;
-    LAW: `apps/tauri/src-tauri/src/runtime/capture.rs`,
-    `tools/scripts/stage-capture-runtime/stage-capture-runtime.ts` and the
-    schema embedded in its spec). Take the schema from the release asset
+    the consumers' `ci:local` failed on them. Cert Prep issue #176 and LAW
+    issue #485 list the files and track making the bump update them; until
+    they are done, update them by hand. Take the schema from the release asset
     `capture-document-v2.schema.json` and compare its SHA-256 with the
     changelog.
   - LAW's runtime responses were re-recorded from the published 0.12.0
