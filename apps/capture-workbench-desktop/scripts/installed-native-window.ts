@@ -52,7 +52,9 @@ export interface WindowHelperEnvironment {
   readonly ownedRoot: string;
   /** This run's compiled window helper types, which the key and drop helpers load; inside the owned root. */
   readonly helperTypesAssembly?: string;
+  /** PowerShell's module path (`PSModulePath`) of the process that runs the check, when it has one. */
   readonly powerShellModulePath?: string;
+  /** PowerShell's module analysis cache (`PSModuleAnalysisCachePath`) of the process that runs the check, when it has one. */
   readonly powerShellModuleAnalysisCachePath?: string;
 }
 
