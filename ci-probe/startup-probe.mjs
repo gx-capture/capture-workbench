@@ -32,19 +32,20 @@ const groups = {
 };
 const pick = (names) => Object.fromEntries(
   Object.entries(process.env).filter(([key]) => names.some((name) => name.toLowerCase() === key.toLowerCase())));
-const allStandard = Object.values(groups).flat();
-const variants = { 'minimal (as the helpers)': (t) => minimal(t) };
-for (const [name, names] of Object.entries(groups)) {
-  variants[`minimal + ${name}`] = (t) => ({ ...minimal(t), ...pick(names) });
-}
-variants['full minus every standard group'] = (t) => ({
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !allStandard.some((name) => name.toLowerCase() === key.toLowerCase()))),
-  TEMP: t,
-  TMP: t,
-});
-variants['full environment'] = (t) => ({ ...process.env, TEMP: t, TMP: t });
-console.log(`PROBE_ENV_NAMES ${Object.keys(process.env).sort().join(' ')}`);
+void groups;
+// Round 3: the round-2 result pointed at a non-standard variable. The runner sets
+// PSModuleAnalysisCachePath (a prepared cache) and PSModulePath; SystemDrive was in no group.
+const without = (names) => Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  !names.some((name) => name.toLowerCase() === key.toLowerCase())));
+const variants = {
+  'minimal (as the helpers)': (t) => minimal(t),
+  'minimal + PSModuleAnalysisCachePath (runner value)': (t) => ({ ...minimal(t), ...pick(['PSModuleAnalysisCachePath']) }),
+  'minimal + PSModulePath (runner value)': (t) => ({ ...minimal(t), ...pick(['PSModulePath']) }),
+  'minimal + SystemDrive': (t) => ({ ...minimal(t), ...pick(['SystemDrive']) }),
+  'full minus PSModuleAnalysisCachePath': (t) => ({ ...without(['PSModuleAnalysisCachePath']), TEMP: t, TMP: t }),
+  'full environment': (t) => ({ ...process.env, TEMP: t, TMP: t }),
+};
+console.log(`PROBE_CACHE_PATH ${process.env.PSModuleAnalysisCachePath ?? '(unset)'}`);
 
 function runOnce(env) {
   return new Promise((resolve) => {
