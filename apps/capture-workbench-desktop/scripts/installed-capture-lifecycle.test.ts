@@ -81,6 +81,7 @@ import {
   DROP_HELPER_DEADLINE_MS,
   formatWindowHelperPhaseTimings,
   parseWindowHelperOutput,
+  powerShellModuleSettings,
   runWindowHelper,
   WINDOW_HELPER_COMPILE_TIMEOUT_MS,
   WINDOW_HELPER_TYPES_FILE,
@@ -735,6 +736,7 @@ const helperEnvironment = (helperTypesAssembly?: string): WindowHelperEnvironmen
     temporary,
     ownedRoot: dirname(temporary),
     helperTypesAssembly: helperTypesAssembly ?? join(temporary, WINDOW_HELPER_TYPES_FILE),
+    ...powerShellModuleSettings(process.env),
   };
 };
 
@@ -977,6 +979,21 @@ test('a helper runs by its path next to the scripts, with a minimal environment,
     '-HelperTypesAssembly', helperTypesAssembly, '-AppPid', '1',
   ]);
   assert.deepEqual(invocation.env, { SystemRoot: 'C:\\Windows', Path: 'C:\\Windows\\System32', TEMP: temporary, TMP: temporary });
+  assert.deepEqual(
+    windowHelperInvocation('installed-window-input.ps1', ['-AppPid', '1'], {
+      ...environment,
+      powerShellModulePath: 'C:\\Modules',
+      powerShellModuleAnalysisCachePath: 'C:\\Cache\\ModuleAnalysisCache',
+    }, 30_000).env,
+    {
+      SystemRoot: 'C:\\Windows',
+      Path: 'C:\\Windows\\System32',
+      TEMP: temporary,
+      TMP: temporary,
+      PSModulePath: 'C:\\Modules',
+      PSModuleAnalysisCachePath: 'C:\\Cache\\ModuleAnalysisCache',
+    },
+  );
   // The preparation writes the same file the key and drop helpers load; the process-tree helper takes none.
   assert.deepEqual(windowHelperInvocation('installed-window-helper-compile.ps1', [], environment, 30_000).args.slice(-2), [
     '-HelperTypesAssembly', helperTypesAssembly,
@@ -987,6 +1004,35 @@ test('a helper runs by its path next to the scripts, with a minimal environment,
   assert.ok(!windowHelperInvocation('installed-app-tree.ps1', [], environment, 30_000).args.includes('-HelperTypesAssembly'));
   assert.throws(() => windowHelperInvocation('installed-window-input.ps1', [], { ...environment, temporary: tmpdir() }, 30_000), /strict descendant/u);
   assert.throws(() => windowHelperInvocation('installed-window-input.ps1', [], environment, 0), /positive timeout/u);
+});
+
+test('powerShellModuleSettings reads both PowerShell module settings case-insensitively and skips empty or missing ones', () => {
+  assert.deepEqual(powerShellModuleSettings({}), {});
+  assert.deepEqual(
+    powerShellModuleSettings({
+      PSModulePath: 'C:\\Modules',
+      PSModuleAnalysisCachePath: 'C:\\Cache\\ModuleAnalysisCache',
+      SECRET_TOKEN: 'x',
+    }),
+    {
+      powerShellModulePath: 'C:\\Modules',
+      powerShellModuleAnalysisCachePath: 'C:\\Cache\\ModuleAnalysisCache',
+    },
+  );
+  assert.deepEqual(
+    powerShellModuleSettings({
+      psmodulepath: 'C:\\Modules',
+      PSMODULEANALYSISCACHEPATH: '',
+    }),
+    { powerShellModulePath: 'C:\\Modules' },
+  );
+  assert.deepEqual(
+    powerShellModuleSettings({
+      PSModulePath: '',
+      psmoduleanalysiscachepath: 'C:\\Cache\\ModuleAnalysisCache',
+    }),
+    { powerShellModuleAnalysisCachePath: 'C:\\Cache\\ModuleAnalysisCache' },
+  );
 });
 
 test('a helper given compiled helper types outside the check\'s own root, or none, is refused before it starts', () => {
@@ -1051,7 +1097,13 @@ test('the app-tree inventory of a run without processes is an empty list', { ski
   const result = await firstValueFrom(runWindowHelper(windowHelperInvocation(
     'installed-app-tree.ps1',
     appTreeInventoryArguments({ runRoot: missingRun, webViewDataDirectory: join(missingRun, 'webview2') }),
-    { systemRoot: process.env.SystemRoot || 'C:\\Windows', path: process.env.Path || process.env.PATH || '', temporary, ownedRoot: dirname(temporary) },
+    {
+      systemRoot: process.env.SystemRoot || 'C:\\Windows',
+      path: process.env.Path || process.env.PATH || '',
+      temporary,
+      ownedRoot: dirname(temporary),
+      ...powerShellModuleSettings(process.env),
+    },
     60_000,
   )));
   assert.deepEqual(result, { ok: true, action: 'inventory', appCreatedFileTime: null, processes: [] });

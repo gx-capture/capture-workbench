@@ -462,9 +462,12 @@ The key and drop helpers' C# types live in `scripts/installed-window-input.cs` a
 `scripts/installed-window-helper-compile.ps1` into one assembly in the check's own
 temporary directory, before anything is installed and before any window or input;
 every key and drop call only loads that assembly and keeps its 60 s timeout. The
-compile has its own limit of 180 s: on the GitHub Windows runner it took 17–28 s
-per call when each call compiled, and calls ran past 60 s (#532); locally it takes
-well under a second. The phase records how long each part took
+helpers receive PowerShell's module settings (`PSModulePath` and
+`PSModuleAnalysisCachePath`) from the check's own environment. The compile has its
+own limit of 60 s (the same as a helper call): once PowerShell has those settings
+instead of analysing every installed module in each process (13–26 s on the GitHub
+Windows runner, #532), the compile itself takes about 0.35 s on the runner and well
+under a second locally. The phase records how long each part took
 (`compilePhaseTimings`). If the compile fails or runs out of time, the run fails on
 `window-helpers.compiled` and stops before any window or input. The assembly is
 written only into that run's directory, never over an existing file, and is removed
