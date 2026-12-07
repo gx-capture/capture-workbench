@@ -138,6 +138,7 @@ import {
   appTreeInventoryArguments,
   compileWindowHelperTypes,
   formatWindowHelperPhaseTimings,
+  powerShellModuleSettings,
   runWindowHelper,
   windowActivateArguments,
   windowDropArguments,
@@ -316,6 +317,7 @@ export async function runInstalledCaptureLifecycle({
       temporary,
       ownedRoot: paths.root,
       helperTypesAssembly: join(checkTemporary.path, WINDOW_HELPER_TYPES_FILE),
+      ...powerShellModuleSettings(process.env),
     };
   };
 

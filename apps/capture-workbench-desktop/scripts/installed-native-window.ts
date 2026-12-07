@@ -24,12 +24,11 @@ export const HELPER_STOP_GRACE_MS = 5_000;
 export const DROP_HELPER_DEADLINE_MS = 20_000;
 /**
  * How long the preparation step may take to compile the window helper types.
- * Measured on the GitHub Windows runner (#532, push CI run 47714275372): the
- * compile took 17.4–27.4 s, over 99 % of a helper call, and two earlier calls
- * ran past their 60 s timeout; locally it takes about 0.2 s. Three times the
- * call timeout leaves room for a slow runner and still ends a hung compile.
+ * The compile itself takes about 0.35 s on the GitHub Windows runner and well
+ * under a second locally once PowerShell has its module settings (#532); the
+ * 60 s limit (the same as a helper call) ends a compile that hangs.
  */
-export const WINDOW_HELPER_COMPILE_TIMEOUT_MS = 180_000;
+export const WINDOW_HELPER_COMPILE_TIMEOUT_MS = 60_000;
 /** The compiled window helper types: one file, in the check run's own directory. */
 export const WINDOW_HELPER_TYPES_FILE = 'window-helper-types.dll';
 
@@ -53,6 +52,32 @@ export interface WindowHelperEnvironment {
   readonly ownedRoot: string;
   /** This run's compiled window helper types, which the key and drop helpers load; inside the owned root. */
   readonly helperTypesAssembly?: string;
+  /** PowerShell's module path (`PSModulePath`) of the process that runs the check, when it has one. */
+  readonly powerShellModulePath?: string;
+  /** PowerShell's module analysis cache (`PSModuleAnalysisCachePath`) of the process that runs the check, when it has one. */
+  readonly powerShellModuleAnalysisCachePath?: string;
+}
+
+function environmentValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const direct = env[name];
+  if (direct !== undefined) return direct.length > 0 ? direct : undefined;
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === target && typeof value === 'string' && value.length > 0) return value;
+  }
+  return undefined;
+}
+
+/** PowerShell module settings from an environment, keeping only set non-empty values. */
+export function powerShellModuleSettings(
+  env: NodeJS.ProcessEnv,
+): Pick<WindowHelperEnvironment, 'powerShellModulePath' | 'powerShellModuleAnalysisCachePath'> {
+  const powerShellModulePath = environmentValue(env, 'PSModulePath');
+  const powerShellModuleAnalysisCachePath = environmentValue(env, 'PSModuleAnalysisCachePath');
+  return {
+    ...(powerShellModulePath === undefined ? {} : { powerShellModulePath }),
+    ...(powerShellModuleAnalysisCachePath === undefined ? {} : { powerShellModuleAnalysisCachePath }),
+  };
 }
 
 export type WindowKey = 'F5' | 'CtrlR';
@@ -122,11 +147,24 @@ export function windowHelperInvocation(
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
     throw new Error('A window helper needs a positive timeout.');
   }
+  // The environment stays minimal, but PowerShell's module settings are passed on
+  // because without them PowerShell analyses every installed module in each helper
+  // process (13–26 s on the runner, #532); they hold no secrets.
+  const env: Record<string, string> = {
+    SystemRoot: environment.systemRoot,
+    Path: environment.path,
+    TEMP: temporary,
+    TMP: temporary,
+    ...(environment.powerShellModulePath ? { PSModulePath: environment.powerShellModulePath } : {}),
+    ...(environment.powerShellModuleAnalysisCachePath
+      ? { PSModuleAnalysisCachePath: environment.powerShellModuleAnalysisCachePath }
+      : {}),
+  };
   return {
     command: windowsPowerShellExecutable(environment.systemRoot),
     // STA: the drop helper's OLE drag needs a single-threaded apartment.
     args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', scriptPath, ...typesArguments, ...scriptArguments],
-    env: { SystemRoot: environment.systemRoot, Path: environment.path, TEMP: temporary, TMP: temporary },
+    env,
     timeoutMs,
     stopGraceMs: HELPER_STOP_GRACE_MS,
     pressesMouseButton: script === 'installed-window-drop.ps1',
