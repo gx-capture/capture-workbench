@@ -20,24 +20,31 @@ const minimal = (temporary) => ({
   TEMP: temporary,
   TMP: temporary,
 });
-const variants = {
-  'minimal (as the helpers)': (t) => minimal(t),
-  'minimal + LOCALAPPDATA, APPDATA, USERPROFILE': (t) => ({
-    ...minimal(t),
-    LOCALAPPDATA: process.env.LOCALAPPDATA,
-    APPDATA: process.env.APPDATA,
-    USERPROFILE: process.env.USERPROFILE,
-  }),
-  'minimal + PSModulePath = $PSHOME\\Modules': (t) => ({
-    ...minimal(t),
-    PSModulePath: join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules'),
-  }),
-  'minimal + PSModuleAnalysisCachePath (kept across runs)': (t) => ({
-    ...minimal(t),
-    PSModuleAnalysisCachePath: join(cacheDir, 'ModuleAnalysisCache'),
-  }),
-  'full environment': (t) => ({ ...process.env, TEMP: t, TMP: t }),
+// Round 2: which standard Windows variable the minimal environment lacks.
+const groups = {
+  'program folders': ['ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'CommonProgramFiles',
+    'CommonProgramFiles(x86)', 'CommonProgramW6432', 'ProgramData', 'ALLUSERSPROFILE', 'PUBLIC'],
+  'windir, ComSpec, PATHEXT, OS': ['windir', 'ComSpec', 'PATHEXT', 'OS'],
+  'processor': ['PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL',
+    'PROCESSOR_REVISION', 'NUMBER_OF_PROCESSORS'],
+  'user and machine': ['COMPUTERNAME', 'USERNAME', 'USERDOMAIN', 'USERDOMAIN_ROAMINGPROFILE',
+    'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE'],
 };
+const pick = (names) => Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => names.some((name) => name.toLowerCase() === key.toLowerCase())));
+const allStandard = Object.values(groups).flat();
+const variants = { 'minimal (as the helpers)': (t) => minimal(t) };
+for (const [name, names] of Object.entries(groups)) {
+  variants[`minimal + ${name}`] = (t) => ({ ...minimal(t), ...pick(names) });
+}
+variants['full minus every standard group'] = (t) => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !allStandard.some((name) => name.toLowerCase() === key.toLowerCase()))),
+  TEMP: t,
+  TMP: t,
+});
+variants['full environment'] = (t) => ({ ...process.env, TEMP: t, TMP: t });
+console.log(`PROBE_ENV_NAMES ${Object.keys(process.env).sort().join(' ')}`);
 
 function runOnce(env) {
   return new Promise((resolve) => {
@@ -66,7 +73,7 @@ function runOnce(env) {
 }
 
 let run = 0;
-for (let round = 1; round <= 3; round += 1) {
+for (let round = 1; round <= 2; round += 1) {
   for (const [name, envFor] of Object.entries(variants)) {
     run += 1;
     const temporary = join(root, `temp-${run}`);
