@@ -5,6 +5,10 @@ The wrapper forwards apply_transcription_request(audio=..., language=...) as-is 
 the baseline and adds prompt= for the other conditions. Transformers' Qwen3-ASR
 processor encodes that argument as the system message. Model loading, decoding,
 generation and alignment still run through the adapter.
+
+With --token-scores, the loaded model's generate is wrapped too. It asks for
+token scores and keeps the probability of each chosen token for the generations
+whose text the adapter keeps. See TokenScoreRecorder in speech_token_confidence.
 """
 
 from __future__ import annotations
@@ -23,6 +27,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from statistics import median
 from typing import Any
+
+import speech_token_confidence as token_confidence
 
 from capture_runtime.speech.infrastructure.speech_recognition import TeaAsrAdapter
 
@@ -109,6 +115,16 @@ def outside_term_edits(reference: str, hypothesis: str, term_positions: set[int]
     return edits
 
 
+def reference_term_positions(reference: str, pattern: re.Pattern[str]) -> set[int]:
+    """Character indexes of term matches in the normalized reference."""
+    normalized = normalize(reference)
+    return {
+        position
+        for match in pattern.finditer(normalized)
+        for position in range(match.start(), match.end())
+    }
+
+
 def score_clip(reference: str, hypothesis: str, pattern: re.Pattern[str]) -> dict[str, Any]:
     ref, hyp = normalize(reference), normalize(hypothesis)
     spans = [match.span() for match in pattern.finditer(ref)]
@@ -123,7 +139,7 @@ def score_clip(reference: str, hypothesis: str, pattern: re.Pattern[str]) -> dic
         for term, count in reference_terms.items()
         if hypothesis_terms[term] > count
     }
-    term_positions = {position for start, end in spans for position in range(start, end)}
+    term_positions = reference_term_positions(reference, pattern)
     outside_edits = outside_term_edits(ref, hyp, term_positions)
     return {
         "referenceTermOccurrences": reference_terms.total(),
@@ -139,9 +155,15 @@ def score_clip(reference: str, hypothesis: str, pattern: re.Pattern[str]) -> dic
 
 
 class PromptProcessor:
-    def __init__(self, processor: Any, get_prompt: Callable[[], str | None]) -> None:
+    def __init__(
+        self,
+        processor: Any,
+        get_prompt: Callable[[], str | None],
+        token_scores: token_confidence.TokenScoreRecorder | None = None,
+    ) -> None:
         self.processor = processor
         self.get_prompt = get_prompt
+        self.token_scores = token_scores
 
     def apply_transcription_request(self, *, audio: Any, language: str) -> Any:
         prompt = self.get_prompt()
@@ -152,11 +174,16 @@ class PromptProcessor:
         )
 
     def decode(self, *args: Any, **kwargs: Any) -> Any:
-        return self.processor.decode(*args, **kwargs)
+        result = self.processor.decode(*args, **kwargs)
+        if self.token_scores is not None and kwargs.get("return_format") == "parsed":
+            generated = args[0] if args else kwargs.get("sequences")
+            self.token_scores.record_decode(generated, self.processor.tokenizer, result)
+        return result
 
 
 class PromptedSpeechAdapter(TeaAsrAdapter):
     prompt: str | None = None
+    token_scores: token_confidence.TokenScoreRecorder | None = None
     _recognizer_loaded = False
 
     def _resident(
@@ -175,7 +202,10 @@ class PromptedSpeechAdapter(TeaAsrAdapter):
                 raise RuntimeError("Recognizer was evicted during the benchmark.")
             processor, model = load()
             self._recognizer_loaded = True
-            return PromptProcessor(processor, lambda: self.prompt), model
+            recorder = getattr(self, "token_scores", None)
+            if recorder is not None:
+                model = token_confidence.ScoredModel(model, recorder)
+            return PromptProcessor(processor, lambda: self.prompt, recorder), model
 
         return super()._resident(role, key, load_with_prompt, device, torch)
 
@@ -256,6 +286,60 @@ def aggregate(rows: list[dict[str, Any]], prompt_length: int) -> dict[str, Any]:
     }
 
 
+def measured_clip(
+    adapter: PromptedSpeechAdapter,
+    clip: dict[str, Any],
+    audio_path: Path,
+    pattern: re.Pattern[str],
+    recorder: token_confidence.TokenScoreRecorder | None,
+    expected: tuple[str, str],
+) -> tuple[dict[str, Any], str, str]:
+    if recorder is not None:
+        recorder.begin()
+    result = adapter.transcribe(audio_path, should_cancel=lambda: False)
+    if (result.device, result.model) != expected:
+        raise RuntimeError("Adapter did not report the requested device and model.")
+    if result.stage_ms is None:
+        raise RuntimeError("Adapter did not report recognition timing.")
+    hypothesis = "".join(segment.text for segment in result.segments)
+    row: dict[str, Any] = {
+        **clip,
+        "hypothesis": hypothesis,
+        **score_clip(clip["text"], hypothesis, pattern),
+        "recognitionMs": result.stage_ms["transcription"],
+        "warning": result.warning,
+    }
+    if recorder is not None:
+        row["tokenConfidence"] = token_confidence.clip_token_confidence(
+            clip["text"],
+            hypothesis,
+            reference_term_positions(clip["text"], pattern),
+            recorder.take(),
+            result.duration_ms,
+            normalize,
+        )
+    return row, result.device, result.model
+
+
+def condition_report(
+    rows: list[dict[str, Any]],
+    prompt: str | None,
+    term_lists: dict[int, list[str]],
+    size: int,
+    token_scores: bool,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "promptTerms": term_lists.get(size, []),
+        "aggregate": aggregate(rows, len(prompt or "")),
+        "clips": rows,
+    }
+    if token_scores:
+        body["tokenConfidence"] = token_confidence.summarize_token_confidence(
+            [row["tokenConfidence"] for row in rows]
+        )
+    return body
+
+
 def measure(args: argparse.Namespace) -> dict[str, Any]:
     import torch
     import transformers
@@ -270,6 +354,7 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
         **{size: lead_in + "、".join(terms) for size, terms in term_lists.items()},
     }
     rows: dict[int, list[dict[str, Any]]] = {size: [] for size in prompts}
+    recorder = token_confidence.TokenScoreRecorder() if args.token_scores else None
     adapter = PromptedSpeechAdapter(
         args.model_dir,
         model=args.model,
@@ -279,9 +364,15 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
         allow_cpu_fallback=False,
         max_duration_ms=30_000,
     )
+    # Set before the first transcribe: the recognizer is wrapped when it is loaded.
+    adapter.token_scores = recorder
     # One untimed run first, so no condition absorbs model loading or device warm-up.
     adapter.prompt = None
+    if recorder is not None:
+        recorder.begin()
     adapter.transcribe(args.audio_dir / f"{clips[0]['id']}.wav", should_cancel=lambda: False)
+    if recorder is not None:
+        recorder.take()
     device = model = None
     conditions = list(prompts)
     for index, clip in enumerate(clips):
@@ -289,24 +380,12 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
         offset = index % len(conditions)
         for size in conditions[offset:] + conditions[:offset]:
             adapter.prompt = prompts[size]
-            result = adapter.transcribe(audio_path, should_cancel=lambda: False)
-            device, model = result.device, result.model
-            if (device, model) != (args.device, args.model):
-                raise RuntimeError("Adapter did not report the requested device and model.")
-            if result.stage_ms is None:
-                raise RuntimeError("Adapter did not report recognition timing.")
-            hypothesis = "".join(segment.text for segment in result.segments)
-            rows[size].append(
-                {
-                    **clip,
-                    "hypothesis": hypothesis,
-                    **score_clip(clip["text"], hypothesis, pattern),
-                    "recognitionMs": result.stage_ms["transcription"],
-                    "warning": result.warning,
-                }
+            row, device, model = measured_clip(
+                adapter, clip, audio_path, pattern, recorder, (args.device, args.model)
             )
+            rows[size].append(row)
 
-    return {
+    report = {
         "manifestSha256": digest,
         "clipCount": len(clips),
         "manifestClipCount": len(manifest["clips"]),
@@ -318,14 +397,14 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
         "promptSeed": PROMPT_SEED,
         "promptLeadIn": lead_in,
         "conditions": {
-            size: {
-                "promptTerms": term_lists.get(size, []),
-                "aggregate": aggregate(rows[size], len(prompt or "")),
-                "clips": rows[size],
-            }
+            size: condition_report(rows[size], prompt, term_lists, size, args.token_scores)
             for size, prompt in prompts.items()
         },
     }
+    if args.token_scores:
+        report["tokenScores"] = True
+        report["tokenScoreMethod"] = token_confidence.TOKEN_SCORE_METHOD
+    return report
 
 
 def percent(value: float | None) -> str:
@@ -357,6 +436,9 @@ def markdown(report: dict[str, Any]) -> str:
             f"{percent(stats['termSpanCer'])} | {stats['clipsWithWarning']} | "
             f"{stats['recognitionMedianMs']:g} | {stats['recognitionTotalMs']} |"
         )
+    section = token_confidence.confidence_markdown(report)
+    if section:
+        lines.extend(["", section])
     return "\n".join(lines) + "\n"
 
 
@@ -379,6 +461,11 @@ def main() -> int:
         "--prompt-lead-in",
         default="",
         help="Text placed before the term list in every prompted condition.",
+    )
+    parser.add_argument(
+        "--token-scores",
+        action="store_true",
+        help="Record greedy token probabilities and report how they rank recognition errors.",
     )
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)

@@ -106,9 +106,12 @@ Speech recognition and speaker diarization engine provenance records the result 
 `scripts/speech_benchmark.py` (opt-in, uncached Nx `capture-runtime:speech-benchmark`;
 its tests are `capture-runtime:test-speech-benchmark`) measures how a list of
 expected terms, given to the recognizer as its prompt, changes term recall,
-insertions, the other text and recognition time on synthetic speech; see
-[`scripts/speech_benchmark.md`](scripts/speech_benchmark.md) and the
-[research note](../../.agents/RESEARCH/speech-recognition-expected-terms-2026-12-09.md).
+insertions, the other text and recognition time on synthetic speech.
+`--token-scores` also records greedy token probabilities and reports how well
+they rank recognition errors, including the misheard invented terms. See
+[`scripts/speech_benchmark.md`](scripts/speech_benchmark.md) and the research notes on
+[expected terms](../../.agents/RESEARCH/speech-recognition-expected-terms-2026-12-09.md) and
+[token confidence](../../.agents/RESEARCH/speech-recognition-token-confidence-2026-12-09.md).
 It is a research tool, not a release gate.
 
 ## Public endpoints
