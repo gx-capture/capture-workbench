@@ -184,12 +184,12 @@ def test_a_merged_row_absorbs_a_short_turn_at_a_boundary() -> None:
     ]
     scored = score.score_timeline(
         utterances,
-        [_row("A", 0, 10200, "我們今天討論驗收範圍")],
+        [_row("A", 0, 10200, "我們今天討論驗收範圍對")],
         boundaries_ms=[10200],
     )
     short = scored["utterances"][1]
-    assert short["missing"] is True
-    assert short["characterRecall"] == 0
+    assert short["missing"] is False
+    assert short["characterRecall"] == 1
     assert short["absorbed"] is True
     assert short["boundaryDistanceMs"] == 0
     assert short["lengthBucket"] == "short"
@@ -198,13 +198,75 @@ def test_a_merged_row_absorbs_a_short_turn_at_a_boundary() -> None:
     assert scored["mergedRows"] == 1
     assert scored["absorbedShortTurns"] == 1
     stats = score.summarize([_dialogue(scored)])
-    assert stats["missingNearBoundary"] == 1
-    assert stats["missingBoundaryDistanceMedianMs"] == 0
-    assert stats["keptBoundaryDistanceMedianMs"] == 200
+    assert stats["missingUtterances"] == 0
+    assert stats["shortKeptBoundaryDistanceMedianMs"] == 0
+    assert stats["keptBoundaryDistanceMedianMs"] == 100
     assert [(row["length"], row["gap"]) for row in stats["byLengthAndGap"]] == [
         ("short", "overlap"),
         ("long", "opening"),
     ]
+
+
+def test_a_missing_turn_is_not_absorbed_and_is_measured_from_the_cut() -> None:
+    utterances = [
+        _utterance("A", 0, 10000, "我們今天討論驗收範圍", 0, "long"),
+        _utterance("B", 9700, 10200, "對", -300, "short"),
+        _utterance("A", 10300, 20000, "那就照這個範圍去做", 100, "long"),
+        _utterance("B", 20100, 20500, "好", 100, "short"),
+    ]
+    scored = score.score_timeline(
+        utterances,
+        [
+            _row("A", 0, 10200, "我們今天討論驗收範圍"),
+            _row("A", 10300, 20500, "那就照這個範圍去做"),
+        ],
+        boundaries_ms=[10200, 23000],
+    )
+    lost, far = scored["utterances"][1], scored["utterances"][3]
+    assert (lost["missing"], lost["absorbed"]) == (True, False)
+    assert (far["missing"], far["absorbed"]) == (True, False)
+    stats = score.summarize([_dialogue(scored)])
+    assert stats["missingNearBoundary"] == 1
+    assert stats["shortMissingFarFromCut"] == 1
+    assert stats["shortMissingFarFromCutMedianMs"] == 2500
+    assert stats["characters"] == 21
+    assert stats["charactersLost"] == 2
+
+
+def test_cut_losses_mark_a_dropped_stretch_inside_a_turn() -> None:
+    utterances = [_utterance("A", 0, 10000, "一二三四五六七八九十", 0, "long")]
+    kept = [[True] * 5 + [False] * 5]
+    losses = score.cut_losses(utterances, kept, [5000, 10000])
+    assert losses[0] == {
+        "cutMs": 5000,
+        "insideTurn": True,
+        "charactersAfter": 5,
+        "lostAfter": 5,
+        "dropped": True,
+    }
+    assert losses[1]["insideTurn"] is False
+    assert losses[1]["charactersAfter"] == 0
+    assert losses[1]["dropped"] is False
+
+
+def test_row_statistics_count_zero_length_rows_without_speaker() -> None:
+    rows = [
+        {**_row("A", 0, 900, "範圍"), "words": [{"startMs": 0, "endMs": 900, "text": "範圍"}]},
+        {**_row(None, 950, 951, "對"), "words": [{"startMs": 950, "endMs": 950, "text": "對"}]},
+        {
+            **_row("A", 950, 2000, "方很好"),
+            "words": [{"startMs": 950, "endMs": 2000, "text": "方很好"}],
+        },
+    ]
+    assert score.row_statistics(rows) == {
+        "rowCount": 3,
+        "rowsWithoutSpeaker": 1,
+        "zeroLengthRowsWithoutSpeaker": 1,
+        "rowsOfAtMostTwoCharacters": 2,
+    }
+    assert (
+        score.row_statistics([_row(None, 0, 10, "一句話")])["zeroLengthRowsWithoutSpeaker"] is None
+    )
 
 
 def test_a_planned_overlap_alone_does_not_merge_separate_rows() -> None:
@@ -273,6 +335,23 @@ def test_word_speaker_accuracy_maps_labels_and_skips_ties() -> None:
     assert tied["total"] == 0
     assert tied["uncovered"] == 1
     assert tied["accuracy"] is None
+
+
+def test_a_zero_length_word_without_speaker_counts_as_wrong() -> None:
+    utterances = [
+        {"speaker": "A", "startMs": 0, "endMs": 1000},
+        {"speaker": "B", "startMs": 1100, "endMs": 1500},
+    ]
+    words = [
+        {"startMs": 0, "endMs": 400, "text": "甲"},
+        {"startMs": 600, "endMs": 600, "text": "乙"},
+        {"startMs": 1200, "endMs": 1400, "text": "丙"},
+    ]
+    assert score.reference_speaker(words[1], utterances) == "A"
+    assert score.word_owner(words[1], utterances) == 0
+    scored = score.word_speaker_accuracy(words, ["S0", None, "S1"], utterances)
+    assert (scored["correct"], scored["total"]) == (2, 3)
+    assert (scored["zeroLength"], scored["zeroLengthWithoutSpeaker"]) == (1, 1)
 
 
 def test_assign_row_words_consumes_text_in_order() -> None:
@@ -345,7 +424,7 @@ def test_time_row_merges_when_it_covers_most_of_a_short_reply() -> None:
         _utterance("B", 10100, 10440, "對", 100, "short"),
         _utterance("A", 10600, 20000, "那就照這個範圍去做", 160, "long"),
     ]
-    joined = score.score_timeline(utterances, [_row(None, 0, 20000, "全部")])
+    joined = score.score_timeline(utterances, [_row(None, 0, 20000, "對")])
     assert joined["mergedRows"] == 1
     assert joined["utterances"][1]["absorbed"] is True
     split = score.score_timeline(

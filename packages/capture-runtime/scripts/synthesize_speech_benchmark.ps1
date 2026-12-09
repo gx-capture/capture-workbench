@@ -114,8 +114,22 @@ function Get-DialogueVoice {
     return $matched[0]
 }
 
+function Get-MixerCommand {
+    # The mixer needs numpy: the speech environment, then the default one, then uv.
+    $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
+    foreach ($environment in '.venv-speech-recognition', '.venv') {
+        $candidate = Join-Path $project "$environment\Scripts\python.exe"
+        if (Test-Path -LiteralPath $candidate) { return @($candidate) }
+    }
+    if (Get-Command uv -ErrorAction SilentlyContinue) {
+        return @('uv', 'run', '--project', $project, '--python', '3.13', 'python')
+    }
+    throw "No Python with numpy for mixing: create $project\.venv (uv sync) or install uv."
+}
+
 function Write-DialogueAudio {
     if ($null -eq $corpus.voices) { throw 'Manifest is missing speaker voices.' }
+    $mixerCommand = @(Get-MixerCommand)
     $voiceForA = Get-DialogueVoice 'A'
     $voiceForB = Get-DialogueVoice 'B'
     if ($voiceForA.DisplayName -eq $voiceForB.DisplayName) {
@@ -171,14 +185,12 @@ function Write-DialogueAudio {
         }
     }
 
-    $python = Join-Path $PSScriptRoot '..\.venv-speech-recognition\Scripts\python.exe'
-    if (-not (Test-Path -LiteralPath $python)) { $python = 'python' }
     $mixer = Join-Path $PSScriptRoot 'speech_dialogue_mix.py'
-    $arguments = @(
+    $arguments = @($mixerCommand | Select-Object -Skip 1) + @(
         $mixer, '--manifest', $manifestPath, '--utterance-dir', $directory, '--output-dir', $directory
     )
     if ($ClipId) { $arguments += @('--dialogue', ($ClipId -join ',')) }
-    $mixed = & $python @arguments 2>&1
+    $mixed = & $mixerCommand[0] @arguments 2>&1
     if ($LASTEXITCODE -ne 0) {
         $mixed | Out-String | Set-Content -LiteralPath (Join-Path $directory 'synthesis-error.log') -Encoding UTF8
         throw 'Dialogue mixing failed. See synthesis-error.log in the output directory.'

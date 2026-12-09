@@ -27,6 +27,7 @@ from speech_dialogue_score import (
     assign_row_words,
     compare_conditions,
     exclusive_reference_spans,
+    row_statistics,
     score_paired,
     score_timeline,
     summarize,
@@ -237,6 +238,9 @@ def pack_dialogue(
         "elapsedMs": elapsed_ms,
         "boundariesMs": list(boundaries),
         "rows": public_rows(rows),
+        **row_statistics(rows),
+        "recognizedSentences": None,
+        "cutLosses": scored["cutLosses"],
         "utterances": scored["utterances"],
         "mergedRows": scored["mergedRows"],
         "shortTurns": scored["shortTurns"],
@@ -244,7 +248,12 @@ def pack_dialogue(
         "wordSpeakerCorrect": None if accuracy is None else accuracy["correct"],
         "wordSpeakerTotal": None if accuracy is None else accuracy["total"],
         "wordSpeakerMapping": None if accuracy is None else accuracy["mapping"],
+        "zeroLengthWords": None if accuracy is None else accuracy["zeroLength"],
+        "zeroLengthWithoutSpeaker": (
+            None if accuracy is None else accuracy["zeroLengthWithoutSpeaker"]
+        ),
         "turns": None,
+        "words": None,
     }
 
 
@@ -385,6 +394,10 @@ def score_assigned(
         dialogue["id"], rows, scored, boundaries, warning, result.elapsed_ms, accuracy
     )
     packed["turns"] = turns
+    packed["recognizedSentences"] = len(result.segments)
+    packed["words"] = [
+        {**word, "speaker": label} for word, label in zip(words, labels, strict=True)
+    ]
     return packed
 
 
@@ -411,8 +424,9 @@ def windowed_rows(
         chunks.capture = False
         windows.close()
     session.finish()
-    # Events carry partial revisions of the same rows. After finish, the sealed
-    # rows and the accumulated warnings live on the session.
+    # Segment events announce only newly sealed rows; a duplicate heard again in
+    # the next window widens an existing row in place without an event. The
+    # final rows and warnings are the session's private lists after finish.
     rows = []
     for segment in session._segments:
         locator = segment.locator
@@ -578,8 +592,9 @@ def markdown(report: dict[str, Any]) -> str:
         f"{report['dialogueCount']} of {report['manifestDialogueCount']} dialogues.",
         "",
         "A missing turn has character recall below 0.2 in one alignment of the whole "
-        "dialogue. A short or mid turn is absorbed when the rows that cover at least half of "
-        "it each also contain another speaker. Near boundary counts missing turns within 2 s "
+        "dialogue. A short or mid turn is absorbed when its text is present and the rows that "
+        "cover at least half of it each also contain another speaker. Near boundary counts "
+        "missing turns within 2 s "
         "of a recognition-chunk cut (A, D) or of a chunk cut, window edge or overlap midpoint "
         "(B).",
         "",
@@ -597,6 +612,41 @@ def markdown(report: dict[str, Any]) -> str:
             f"{plain(stats['missingBoundaryDistanceMedianMs'])} | "
             f"{plain(stats['keptBoundaryDistanceMedianMs'])} | "
             f"{plain(stats['missingNearBoundary'])} |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Characters, rows and chunk cuts",
+            "",
+            "Zero-length words start and end at the same millisecond; they count as wrong in "
+            "Word speaker when they have no speaker. A cut drops speech when at least 40% of the "
+            "reference characters timed in the 5 s after it are lost. Far missing short turns "
+            "are more than 2 s from every cut.",
+            "",
+            "| Condition | Characters lost | Zero-length words without speaker | Rows | "
+            "Rows without speaker | Zero-length rows without speaker | Rows of at most two "
+            "characters | Recognized sentences | Cuts inside turns | Dropped after cuts inside "
+            "turns | Dropped after cuts between turns | Far missing short (median ms) | "
+            "Kept short median ms |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | "
+            "---: | ---: |",
+        ]
+    )
+    for condition, body in report["conditions"].items():
+        stats = body["aggregate"]
+        cuts = stats["cuts"]
+        lines.append(
+            f"| {condition} | {stats['charactersLost']} of {stats['characters']} | "
+            f"{plain(stats['zeroLengthWordsWithoutSpeaker'])} of "
+            f"{plain(stats['zeroLengthWords'])} | {plain(stats['rows'])} | "
+            f"{plain(stats['rowsWithoutSpeaker'])} | "
+            f"{plain(stats['zeroLengthRowsWithoutSpeaker'])} | "
+            f"{plain(stats['rowsOfAtMostTwoCharacters'])} | "
+            f"{plain(stats['recognizedSentences'])} | "
+            f"{stats['cutsInsideTurns']} of {cuts} | {stats['droppedAfterCutsInsideTurns']} | "
+            f"{stats['droppedAfterCutsBetweenTurns']} | {stats['shortMissingFarFromCut']} "
+            f"({plain(stats['shortMissingFarFromCutMedianMs'])}) | "
+            f"{plain(stats['shortKeptBoundaryDistanceMedianMs'])} |"
         )
     comparison = report.get("comparison") or []
     if comparison:

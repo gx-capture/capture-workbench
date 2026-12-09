@@ -19,6 +19,10 @@ MISSING_RECALL = 0.2
 # shares that planned overlap is not treated as a merged row.
 MERGED_OVERLAP_MS = 400
 BOUNDARY_NEAR_MS = 2_000
+# A chunk cut's loss is the share of the reference characters timed in this
+# stretch after the cut that the alignment does not keep.
+CUT_WINDOW_MS = 5_000
+CUT_DROP_SHARE = 0.4
 LENGTH_LIMITS = (("short", 2_000), ("mid", 8_000), ("long", None))
 GAP_LIMITS = (("overlap", -1), ("close", 299), ("near", 799), ("separated", None))
 LENGTH_ORDER = tuple(name for name, _limit in LENGTH_LIMITS)
@@ -74,8 +78,8 @@ def character_recall(reference: str, hypothesis: str) -> float:
     return sum(matched_positions(ref, hyp)) / len(ref)
 
 
-def aligned_recalls(texts: Sequence[str], hypothesis: str) -> list[float]:
-    """Recall of each reference text within one alignment of the whole dialogue.
+def aligned_kept(texts: Sequence[str], hypothesis: str) -> list[list[bool]]:
+    """Which normalized characters of each reference text one alignment keeps.
 
     The texts are in reference time order and the hypothesis in recognized time
     order. A character counts only where the alignment of the whole dialogue
@@ -84,11 +88,48 @@ def aligned_recalls(texts: Sequence[str], hypothesis: str) -> list[float]:
     """
     parts = [normalize(text) for text in texts]
     kept = matched_positions("".join(parts), normalize(hypothesis))
-    recalls, offset = [], 0
+    marks, offset = [], 0
     for part in parts:
-        recalls.append(sum(kept[offset : offset + len(part)]) / len(part) if part else 1.0)
+        marks.append(kept[offset : offset + len(part)])
         offset += len(part)
-    return recalls
+    return marks
+
+
+def aligned_recalls(texts: Sequence[str], hypothesis: str) -> list[float]:
+    """Recall of each reference text within one alignment of the whole dialogue."""
+    return [sum(kept) / len(kept) if kept else 1.0 for kept in aligned_kept(texts, hypothesis)]
+
+
+def cut_losses(
+    utterances: Sequence[Mapping[str, Any]],
+    kept: Sequence[Sequence[bool]],
+    boundaries_ms: Sequence[int],
+) -> list[dict[str, Any]]:
+    """Characters kept in the stretch after each cut, and whether the cut is inside a turn.
+
+    Each reference character is placed at its share of its utterance's time.
+    """
+    timed = []
+    for utterance, marks in zip(utterances, kept, strict=True):
+        start_ms, end_ms = int(utterance["startMs"]), int(utterance["endMs"])
+        for index, mark in enumerate(marks):
+            timed.append((start_ms + (end_ms - start_ms) * (index + 0.5) / len(marks), mark))
+    losses = []
+    for cut in boundaries_ms:
+        after = [mark for moment, mark in timed if cut <= moment < cut + CUT_WINDOW_MS]
+        lost = sum(not mark for mark in after)
+        losses.append(
+            {
+                "cutMs": int(cut),
+                "insideTurn": any(
+                    int(item["startMs"]) < cut < int(item["endMs"]) for item in utterances
+                ),
+                "charactersAfter": len(after),
+                "lostAfter": lost,
+                "dropped": bool(after) and lost >= CUT_DROP_SHARE * len(after),
+            }
+        )
+    return losses
 
 
 def length_bucket(duration_ms: int) -> str:
@@ -116,13 +157,24 @@ def overlap_ms(left: Mapping[str, Any], right: Mapping[str, Any]) -> int:
     return max(0, shared)
 
 
+def word_overlap(word: Mapping[str, Any], utterance: Mapping[str, Any]) -> int:
+    """Overlap in ms; a word whose start equals its end counts 1 inside an utterance."""
+    start_ms, end_ms = int(word["startMs"]), int(word["endMs"])
+    if start_ms == end_ms:
+        return int(int(utterance["startMs"]) <= start_ms <= int(utterance["endMs"]))
+    return overlap_ms(word, utterance)
+
+
 def reference_speaker(
     span: Mapping[str, Any], utterances: Sequence[Mapping[str, Any]]
 ) -> str | None:
-    """The reference speaker with the greatest overlap, or None when it is a tie."""
+    """The reference speaker with the greatest overlap, or None when it is a tie.
+
+    A zero-length span belongs to the utterance its moment lies in.
+    """
     best_speaker, best, tie = None, 0, False
     for utterance in utterances:
-        shared = overlap_ms(span, utterance)
+        shared = word_overlap(span, utterance)
         speaker = str(utterance["speaker"])
         if shared > best:
             best_speaker, best, tie = speaker, shared, False
@@ -279,22 +331,32 @@ def score_timeline(
     *,
     boundaries_ms: Sequence[int] | None = None,
 ) -> dict[str, Any]:
-    """Score rows that share one timeline with the reference utterances."""
+    """Score rows that share one timeline with the reference utterances.
+
+    A short or mid turn is absorbed only when its text is present (not missing)
+    and every row that covers at least half of it also holds another speaker.
+    """
     prepared = sorted(
         (dict(row) for row in rows), key=lambda row: (int(row["startMs"]), int(row["endMs"]))
     )
     for row in prepared:
         row["merged"] = len(row_reference_speakers(row, utterances)) >= 2
-    recalls = aligned_recalls(
+    kept = aligned_kept(
         [str(utterance["text"]) for utterance in utterances],
         "".join(str(row["text"]) for row in prepared),
     )
-    scored = [
-        describe_utterance(utterance, index, recall, _absorbed(utterance, prepared), boundaries_ms)
-        for index, (utterance, recall) in enumerate(zip(utterances, recalls, strict=True))
-    ]
+    scored = []
+    for index, (utterance, marks) in enumerate(zip(utterances, kept, strict=True)):
+        recall = sum(marks) / len(marks) if marks else 1.0
+        absorbed = _absorbed(utterance, prepared)
+        if absorbed and recall < MISSING_RECALL:
+            absorbed = False
+        item = describe_utterance(utterance, index, recall, absorbed, boundaries_ms)
+        item["characters"], item["charactersKept"] = len(marks), sum(marks)
+        scored.append(item)
     shorts = [item for item in scored if item["lengthBucket"] == "short"]
     return {
+        "cutLosses": cut_losses(utterances, kept, boundaries_ms or []),
         "utterances": scored,
         "mergedRows": sum(bool(row["merged"]) for row in prepared),
         "shortTurns": len(shorts),
@@ -308,13 +370,17 @@ def score_paired(
     """Score each utterance against the transcript of that utterance alone."""
     if len(utterances) != len(hypotheses):
         raise ValueError("Each utterance needs its own transcript.")
-    scored = [
-        describe_utterance(
-            utterance, index, character_recall(str(utterance["text"]), hypothesis), None, None
+    scored = []
+    for index, (utterance, hypothesis) in enumerate(zip(utterances, hypotheses, strict=True)):
+        reference = normalize(str(utterance["text"]))
+        kept = sum(matched_positions(reference, normalize(hypothesis)))
+        item = describe_utterance(
+            utterance, index, kept / len(reference) if reference else 1.0, None, None
         )
-        for index, (utterance, hypothesis) in enumerate(zip(utterances, hypotheses, strict=True))
-    ]
+        item["characters"], item["charactersKept"] = len(reference), kept
+        scored.append(item)
     return {
+        "cutLosses": [],
         "utterances": scored,
         "mergedRows": None,
         "shortTurns": None,
@@ -349,17 +415,23 @@ def word_speaker_accuracy(
     """Accuracy after the best mapping from hypothesis labels to A and B.
 
     A word with no single reference speaker, including one inside an overlap,
-    is counted as uncovered and left out of the rate.
+    is counted as uncovered and left out of the rate. A zero-length word (start
+    equals end) takes the reference speaker at its moment; when the recognizer
+    gave it no speaker it counts as wrong, and `zeroLengthWithoutSpeaker`
+    counts those words.
     """
     if len(words) != len(hypotheses):
         raise ValueError("Each word needs one hypothesis speaker.")
     pairs: list[tuple[str | None, str]] = []
-    uncovered = 0
+    uncovered = zero_length = zero_without_speaker = 0
     for word, hypothesis in zip(words, hypotheses, strict=True):
         reference = reference_speaker(word, utterances)
         if reference is None:
             uncovered += 1
             continue
+        if int(word["startMs"]) == int(word["endMs"]):
+            zero_length += 1
+            zero_without_speaker += hypothesis is None
         pairs.append((hypothesis, reference))
     mapping = best_label_map(pairs)
     correct = sum(
@@ -371,14 +443,36 @@ def word_speaker_accuracy(
         "correct": correct,
         "total": total,
         "uncovered": uncovered,
+        "zeroLength": zero_length,
+        "zeroLengthWithoutSpeaker": zero_without_speaker,
         "accuracy": correct / total if total else None,
         "mapping": mapping,
     }
 
 
+def row_statistics(rows: Sequence[Mapping[str, Any]]) -> dict[str, int | None]:
+    """How fragmented the rows are. Zero-length rows need the rows' words."""
+    worded = all("words" in row for row in rows)
+    return {
+        "rowCount": len(rows),
+        "rowsWithoutSpeaker": sum(row.get("speaker") is None for row in rows),
+        "zeroLengthRowsWithoutSpeaker": (
+            sum(
+                row.get("speaker") is None
+                and bool(row["words"])
+                and all(int(word["startMs"]) == int(word["endMs"]) for word in row["words"])
+                for row in rows
+            )
+            if worded
+            else None
+        ),
+        "rowsOfAtMostTwoCharacters": sum(len(normalize(str(row["text"]))) <= 2 for row in rows),
+    }
+
+
 def word_owner(word: Mapping[str, Any], utterances: Sequence[Mapping[str, Any]]) -> int | None:
     """The utterance a word overlaps most, or None when it is a tie or overlaps none."""
-    shares = [overlap_ms(word, utterance) for utterance in utterances]
+    shares = [word_overlap(word, utterance) for utterance in utterances]
     best = max(shares, default=0)
     if best == 0 or shares.count(best) > 1:
         return None
@@ -491,7 +585,7 @@ def compare_conditions(
 
 
 def _optional_sum(dialogues: Sequence[Mapping[str, Any]], key: str) -> int | None:
-    values = [dialogue[key] for dialogue in dialogues]
+    values = [dialogue.get(key) for dialogue in dialogues]
     if any(value is None for value in values):
         return None
     return sum(values)
@@ -520,6 +614,20 @@ def summarize(dialogues: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         for item in utterances
         if not item["missing"] and item["boundaryDistanceMs"] is not None
     ]
+    shorts = [item for item in utterances if item["lengthBucket"] == "short"]
+    far_missing = [
+        item["boundaryDistanceMs"]
+        for item in shorts
+        if item["missing"]
+        and item["boundaryDistanceMs"] is not None
+        and item["boundaryDistanceMs"] > BOUNDARY_NEAR_MS
+    ]
+    kept_short = [
+        item["boundaryDistanceMs"]
+        for item in shorts
+        if not item["missing"] and item["boundaryDistanceMs"] is not None
+    ]
+    cuts = [cut for dialogue in dialogues for cut in dialogue.get("cutLosses") or []]
     correct = _optional_sum(dialogues, "wordSpeakerCorrect")
     total = _optional_sum(dialogues, "wordSpeakerTotal")
     short_turns = _optional_sum(dialogues, "shortTurns")
@@ -538,6 +646,24 @@ def summarize(dialogues: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "wordSpeakerCorrect": correct,
         "wordSpeakerTotal": total,
         "wordSpeakerAccuracy": correct / total if correct is not None and total else None,
+        "characters": sum(item["characters"] for item in utterances),
+        "charactersLost": sum(item["characters"] - item["charactersKept"] for item in utterances),
+        "zeroLengthWords": _optional_sum(dialogues, "zeroLengthWords"),
+        "zeroLengthWordsWithoutSpeaker": _optional_sum(dialogues, "zeroLengthWithoutSpeaker"),
+        "rows": _optional_sum(dialogues, "rowCount"),
+        "rowsWithoutSpeaker": _optional_sum(dialogues, "rowsWithoutSpeaker"),
+        "zeroLengthRowsWithoutSpeaker": _optional_sum(dialogues, "zeroLengthRowsWithoutSpeaker"),
+        "rowsOfAtMostTwoCharacters": _optional_sum(dialogues, "rowsOfAtMostTwoCharacters"),
+        "recognizedSentences": _optional_sum(dialogues, "recognizedSentences"),
+        "cuts": len(cuts),
+        "cutsInsideTurns": sum(cut["insideTurn"] for cut in cuts),
+        "droppedAfterCutsInsideTurns": sum(cut["dropped"] and cut["insideTurn"] for cut in cuts),
+        "droppedAfterCutsBetweenTurns": sum(
+            cut["dropped"] and not cut["insideTurn"] for cut in cuts
+        ),
+        "shortMissingFarFromCut": len(far_missing),
+        "shortMissingFarFromCutMedianMs": _median(far_missing),
+        "shortKeptBoundaryDistanceMedianMs": _median(kept_short),
         "missingBoundaryDistanceMedianMs": _median(known_distances),
         "keptBoundaryDistanceMedianMs": _median(kept_distances),
         "causes": cause_summary(utterances),
