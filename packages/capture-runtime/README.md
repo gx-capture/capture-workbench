@@ -103,6 +103,14 @@ re-approval, private-output remeasurement and package-size checks.
 
 Speech recognition and speaker diarization engine provenance records the result device, total processing time in `elapsedMs` (including any failed CUDA attempt and CPU retry), and the successful attempt's stage times in `stageMs`.
 
+`scripts/speech_benchmark.py` (opt-in, uncached Nx `capture-runtime:speech-benchmark`;
+its tests are `capture-runtime:test-speech-benchmark`) measures how a list of
+expected terms, given to the recognizer as its prompt, changes term recall,
+insertions, the other text and recognition time on synthetic speech; see
+[`scripts/speech_benchmark.md`](scripts/speech_benchmark.md) and the
+[research note](../../.agents/RESEARCH/speech-recognition-expected-terms-2026-12-09.md).
+It is a research tool, not a release gate.
+
 ## Public endpoints
 
 All runtime endpoints require the configured Bearer token. `GET /v2/health/ready`
