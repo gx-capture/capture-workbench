@@ -35,11 +35,13 @@ What this data cannot show:
   independent. The recognizer has never seen these names, so their characters
   get lower probabilities whether they come out right or wrong.
 - The few errors outside the terms (12 characters for `tea-asr-1.1`, 17 for
-  mini) are mostly script and number formatting (帮 for 幫, 儘 for 盡, 区 for
-  區, 47 for 四十七, 7 for seven). Only four are meaning-changing mis-hearings
-  of ordinary words (時辰 for 時程, 對其 for 對齊, 以下 for 一下, 與 for 於).
-  That is too few to estimate how often fluent mis-hearings are caught; it is
-  enough to show that some are not.
+  mini) are half script and number formatting (帮 for 幫, 儘 for 盡, 記錄 for
+  紀錄, 区 for 區, 47 for 四十七, 7 for seven). The rest are ordinary words
+  replaced by other words: four for `tea-asr-1.1` (時辰 for 時程, 對其 for
+  對齊, 以下 for 一下, 與 for 於) and eight for mini (the same 時辰, 對其 and
+  與, and 時成績 for 時程寄, 彙報 for 回報, 里程表 for 里程碑, 下一半 for
+  下一版, 在 for 再). That is far too few to estimate how often such
+  mis-hearings are caught.
 - Each clip is one sentence. The product recognizes 30-second windows, where
   the model has more context and longer outputs.
 - A name occurs about every 4.4 seconds here, far more often than in a real
@@ -65,16 +67,26 @@ row whose argmax is not the generated token marks the generation as failed
 rather than pairing a probability with another token.
 
 Mapping. Each token's text is the suffix it adds when the token ids are
-decoded one prefix at a time. A Chinese character can be split into byte
-tokens: the first decodes to U+FFFD and the next rewrites it. Those tokens
-are held together and the character takes their lowest probability. Each
-kept generation's parsed transcription is located at the end of its own token
-text (after the `language Chinese<asr_text>` prefix), a character spanning
-several tokens takes the lowest of their probabilities, and the probabilities
-are carried through the benchmark's normalization (NFKC, case folded, spaces
-and punctuation removed). The normalized transcriptions must equal the
+decoded one prefix at a time, with special tokens such as the end-of-turn
+marker decoding to nothing. A Chinese character can be split into byte
+tokens: decoding up to the first of them ends in U+FFFD, and the next token
+rewrites it. Text that is complete before U+FFFD keeps its own token's
+probability; the split character takes the lowest probability of the tokens
+carrying its bytes. Each kept generation's parsed transcription must sit at
+the end of its own token text (after the `language Chinese<asr_text>`
+prefix, followed only by whitespace), a character spanning several tokens
+takes the lowest of their probabilities, and the probabilities are carried
+through the benchmark's normalization (NFKC, case folded, spaces and
+punctuation removed). The normalized transcriptions must equal the
 normalized hypothesis, or the clip is marked `mappingFailed`. In both runs
 every clip in every condition mapped (180 of 180).
+
+The unit is the token, not the character. A token that covers several
+characters gives all of them one probability: in 謝名單 for 謝洺單 (p13) the
+token 名單 gives the wrong 名 and the correct 單 the same 0.98, and in 時辰
+for 時程 (p10) the correct 時 shares 0.94 with the wrong 辰. Adjacent right
+and wrong characters are therefore coupled, which pulls the character AUCs,
+and especially the within-term AUC, towards 0.5.
 
 Labelling. The normalized reference and hypothesis are aligned character by
 character with the same alignment and backtrace as the term scores. A
@@ -106,7 +118,9 @@ the installed 0.12.0 `speech-recognition` model directory:
 Each run reported the requested model and device. Term recall, both
 outside-term CERs and the term-span CER of every condition equal those of the
 expected-terms runs to the last digit, so recording the scores did not change
-the transcripts. The recognition times are not comparable with those runs:
+the transcripts. Both runs were repeated after the special-token and
+split-character handling above was corrected; every transcript and every
+character probability came out identical. The recognition times are not comparable with those runs:
 copying the scores to the CPU token by token adds time. A `cpu` run would have
 taken over ten minutes and was not made.
 
@@ -158,6 +172,16 @@ character):
   1.00, 拓寬 0.99. Over the 15 negative clips (65 s) one character of 227 was
   below 0.5 and seven below 0.7.
 
+The ordinary words replaced by other words, without a prompt, taking the
+lowest probability among each word's wrong characters:
+
+| Model | Words | 0.9 or more | 0.7 to 0.9 | Below 0.7 |
+| --- | ---: | ---: | ---: | ---: |
+| `tea-asr-1.1` | 4 | 1 (時辰 0.94) | 0 | 3 (對其 0.69, 以下 0.68, 與 0.63) |
+| `tea-asr-1.1-mini` | 8 | 2 (時成績 0.92, 時辰 0.92) | 3 (對其 0.82, 彙報 0.75, 下一半 0.72) | 3 (在 0.69, 與 0.54, 里程表 0.53) |
+
+None of the twelve is below 0.5.
+
 At the clip level, flagging a clip whose minimum is below 0.5 picks 17 clips
 for `tea-asr-1.1`, 14 of them with an error, and misses 18 of the 32 clips
 with an error; for mini it picks 21 clips, 20 with an error, and misses 14
@@ -173,36 +197,49 @@ one (within-term AUC 0.56 and 0.36). A probability is the model's certainty
 about its own reading: low when the audio could be several unusual strings,
 high when the audio fits a common word.
 
-That is exactly why it misses the fluent mis-hearing. When the recognizer
-writes a common word that fits the sound (謝名單, 時辰, 錄信, 物流周), it is
-confident: a quarter of `tea-asr-1.1`'s wrong characters and over a third of
-mini's have 0.9 or more. The four meaning-changing errors in ordinary text
-have 0.63 to 0.94 on `tea-asr-1.1`, so a threshold of 0.5 catches none of
-them; 0.7 catches three, but flags only 35% of all errors and 39 correct
-characters with them; 0.9 flags three quarters of the errors together with
-106 correct characters, about 47 flags a minute on this dense data, and still
-misses 時辰.
+A confident wrong reading is common: 16 of `tea-asr-1.1`'s 65 wrong
+characters and 33 of mini's 87 have 0.9 or more, among them names written as
+common words (謝名單 0.98, 錄信 0.94). Of the ordinary words replaced by
+other words, 1 of 4 (`tea-asr-1.1`) and 2 of 8 (mini) have 0.9 or more and
+none is below 0.5. Twelve cases cannot say how often such mis-hearings get a
+high value; they show that some do.
+
+What decides the question is what a host could do with the value. On these
+clips no threshold gives a useful operating point:
+
+- Below 0.5, `tea-asr-1.1` flags 28 characters (8.4 a minute) and finds 20%
+  of the errors, with 46% precision; mini flags 45 (13.6 a minute), finds 21%,
+  with 40% precision. Neither catches any of the replaced ordinary words.
+- Below 0.7, `tea-asr-1.1` finds 35% of the errors with 37% precision (62
+  flags, 18.7 a minute); mini 44% with 38% (99 flags, 29.9 a minute).
+- Below 0.9, `tea-asr-1.1` finds 75% of the errors, but flags 155 characters
+  (46.7 a minute) of which 106 are correct; mini finds 62% with 173 flags (52.2
+  a minute).
+
+So a user would either be sent to a fifth of the errors, or be asked to
+re-listen to most names and many correct words, and in every case more than
+half of what is flagged (54% to 69%) is correct. These clips are much denser
+in hard words than real recordings, so the flags per minute would be lower
+there, but the recall and precision would not obviously be better.
 
 For #546 this means:
 
 - A `confidence` field presented as "where the recognition may be wrong" is
-  not justified by this measurement. It would not detect the fluent
-  mis-hearings that motivated the issue, and a host would be tempted to treat
-  a high value as "checked".
-- If the field is added for another reason (for example to point at
-  unfamiliar names and garbled passages), it should be described as the
-  recognizer's certainty, with the explicit limit that a fluent mis-hearing
-  usually gets a high value. The useful aggregate for "where to listen" is a
-  minimum over a word (aligned words already exist on the diarized path)
-  rather than a mean over a line: a line mean dilutes one unsure word among
-  confident ones. Between the line minimum and the line mean log-probability
-  the clip AUCs disagree by model (0.65 against 0.75 for `tea-asr-1.1`, 0.83
-  against 0.86 for mini), so this data does not choose between them.
+  not justified by this measurement, and a host would be tempted to treat a
+  high value as "checked". Consistent with this, the next contract release
+  adds only the located recognition issues of #546 (generation limit,
+  repetition stop, fallback) and no segment confidence.
+- If a confidence value is reconsidered later, it must be described as the
+  recognizer's certainty about its own reading, with the measured limit that
+  confident wrong readings exist (a quarter to a third of the wrong
+  characters here). This data does not establish which aggregate to use.
+  At the clip level the mean log-probability ranked error clips better than
+  the minimum on both models (0.750 against 0.651 for `tea-asr-1.1`, 0.864
+  against 0.832 for mini), but 11 to 13 clean clips is a small comparison, and
+  a per-word aggregate on the aligned words was not measured.
 - Calibration differs by model: mini gives correctly written rare characters
   much lower values than `tea-asr-1.1`, so one threshold would mean different
   things on the `cuda` and `cpu` packs.
-- The structured, position-bound warnings of #546 (generation limit,
-  repetition stop, fallback) do not depend on this result and can proceed.
 
 Not measured, and needed before any confidence value is offered to hosts:
 

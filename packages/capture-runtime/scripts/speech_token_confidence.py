@@ -102,12 +102,14 @@ def token_pieces(
 ) -> tuple[list[str], list[float]] | None:
     """Text piece of each token, as the suffix added when that token is decoded.
 
-    Byte-level tokens can split one character: decoding up to the first of them
-    ends in U+FFFD, and the next token rewrites it. Such tokens are held until
-    the character is complete and become one piece with their lowest
-    probability. Any other rewrite of earlier text returns None, so the caller
-    flags the clip instead of guessing which token produced which character.
-    The pieces concatenate to the full decode.
+    Special tokens (the end-of-turn marker) decode to nothing, so no text can be
+    located inside them. Byte-level tokens can split one character: decoding up
+    to the first of them ends in U+FFFD, and the next token rewrites it. The
+    complete text before U+FFFD becomes a piece at once; the split character
+    becomes one piece when it is complete, with the lowest probability of the
+    tokens that carry its bytes. Any other rewrite of earlier text returns None,
+    so the caller flags the clip instead of guessing which token produced which
+    character. The pieces concatenate to the full decode.
     """
     if len(token_ids) != len(probabilities):
         return None
@@ -117,16 +119,19 @@ def token_pieces(
     held: list[float] = []
     for end in range(1, len(token_ids) + 1):
         held.append(probabilities[end - 1])
-        current = tokenizer.decode(list(token_ids[:end]), skip_special_tokens=False)
+        current = tokenizer.decode(list(token_ids[:end]), skip_special_tokens=True)
         if not isinstance(current, str):
             return None
-        if current.endswith(REPLACEMENT_CHARACTER) and end < len(token_ids):
-            continue
+        incomplete = current.endswith(REPLACEMENT_CHARACTER) and end < len(token_ids)
+        if incomplete:
+            current = current.rstrip(REPLACEMENT_CHARACTER)
         if not current.startswith(stable):
             return None
-        pieces.append(current[len(stable) :])
-        piece_probabilities.append(min(held))
-        stable, held = current, []
+        if current != stable or not incomplete:
+            pieces.append(current[len(stable) :])
+            piece_probabilities.append(min(held))
+            # The token that ends here may also carry the first bytes of a split character.
+            stable, held = current, held[-1:] if incomplete else []
     return pieces, piece_probabilities
 
 
@@ -145,9 +150,10 @@ def locate_character_probabilities(
 ) -> list[float] | None:
     """Probability of each hypothesis character, located inside the token text.
 
-    The last occurrence wins: a language prefix precedes the transcription, so the
-    hypothesis sits at the end of the decoded tokens. A character takes the minimum
-    probability when its span meets more than one token.
+    A language prefix precedes the transcription, so the hypothesis must sit at
+    the end of the decoded tokens, followed by nothing but whitespace. A
+    character takes the minimum probability when its span meets more than one
+    token.
     """
     if len(token_texts) != len(probabilities):
         return None
@@ -158,8 +164,9 @@ def locate_character_probabilities(
     for text, probability in zip(token_texts, probabilities, strict=True):
         ranges.append((cursor, cursor + len(text), probability))
         cursor += len(text)
-    start = "".join(token_texts).rfind(hypothesis)
-    if start < 0:
+    text = "".join(token_texts)
+    start = text.rfind(hypothesis)
+    if start < 0 or text[start + len(hypothesis) :].strip():
         return None
     located: list[float] = []
     for index in range(len(hypothesis)):

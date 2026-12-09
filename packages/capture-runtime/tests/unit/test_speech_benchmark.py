@@ -212,20 +212,26 @@ class InputIds:
         self.shape = (1, length)
 
 
-class PieceTokenizer:
-    """Concatenates token pieces; a None piece stands for the first bytes of a character."""
+SPLIT = confidence.REPLACEMENT_CHARACTER
 
-    def __init__(self, pieces: dict[int, str | None]) -> None:
+
+class PieceTokenizer:
+    """Concatenates token pieces like a byte-level decoder.
+
+    A piece ending in SPLIT carries the first bytes of a character that a later
+    piece completes; until then the decode ends in U+FFFD. `special` ids are
+    dropped when `skip_special_tokens` is set.
+    """
+
+    def __init__(self, pieces: dict[int, str], special: frozenset[int] = frozenset()) -> None:
         self.pieces = pieces
+        self.special = special
 
     def decode(self, ids: list[int], skip_special_tokens: bool = False) -> str:
-        assert skip_special_tokens is False
-        incomplete = confidence.REPLACEMENT_CHARACTER
-        text = ""
-        for token_id in ids:
-            piece = self.pieces[token_id]
-            text = text + incomplete if piece is None else text.removesuffix(incomplete) + piece
-        return text
+        kept = [i for i in ids if not (skip_special_tokens and i in self.special)]
+        joined = "".join(self.pieces[token_id] for token_id in kept)
+        body = joined.rstrip(SPLIT)
+        return body.replace(SPLIT, "") + joined[len(body) :][:1]
 
 
 class RecordingModel:
@@ -245,7 +251,7 @@ def softmax_at(values: list[float], index: int) -> float:
 
 def test_a_misheard_term_character_carries_its_token_probability() -> None:
     generation = confidence.KeptGeneration(
-        ("language Chinese<asr_text>", "謝", "名單", "來了", "<|im_end|>"),
+        ("language Chinese<asr_text>", "謝", "名單", "來了", ""),
         (0.01, 0.99, 0.2, 0.9, 0.95),
         "謝名單來了",
     )
@@ -268,17 +274,39 @@ def test_a_misheard_term_character_carries_its_token_probability() -> None:
 
 
 def test_a_character_split_into_byte_tokens_takes_their_lowest_probability() -> None:
-    tokenizer = PieceTokenizer({1: "麻", 2: None, 3: "煩"})
+    tokenizer = PieceTokenizer({1: "麻", 2: SPLIT, 3: "煩", 4: "甲" + SPLIT, 5: "乙"})
     assert confidence.token_pieces(tokenizer, [1, 2, 3], [0.9, 0.4, 0.8]) == (
         ["麻", "煩"],
         [0.9, 0.4],
     )
+    # 甲 is complete when its token is decoded; only 乙 depends on both tokens.
+    # (A lower probability on the token that starts 乙 still reaches 乙.)
+    assert confidence.token_pieces(tokenizer, [4, 5], [0.99, 0.2]) == (["甲", "乙"], [0.99, 0.2])
+    assert confidence.token_pieces(tokenizer, [4, 5], [0.3, 0.9]) == (["甲", "乙"], [0.3, 0.3])
 
     class Rewriting:
         def decode(self, ids: list[int], skip_special_tokens: bool = False) -> str:
             return "Z" if len(ids) >= 2 else "A"
 
     assert confidence.token_pieces(Rewriting(), [1, 2], [0.9, 0.9]) is None
+
+
+def test_text_is_located_only_at_the_end_never_inside_the_end_of_turn_marker() -> None:
+    tokenizer = PieceTokenizer(
+        {1: "language English<asr_text>", 2: "end", 3: "<|im_end|>"}, special=frozenset({3})
+    )
+
+    def report(token_ids: list[int], probabilities: list[float]) -> dict[str, Any]:
+        pieces = confidence.token_pieces(tokenizer, token_ids, probabilities)
+        assert pieces is not None
+        generation = confidence.KeptGeneration(tuple(pieces[0]), tuple(pieces[1]), "end")
+        return confidence.clip_token_confidence(
+            "end", "end", set(), [generation], 1000, benchmark.normalize
+        )
+
+    spoken = report([1, 2, 3], [0.5, 0.6, 0.99])
+    assert [item["probability"] for item in spoken["characters"]] == [0.6, 0.6, 0.6]
+    assert report([1, 3], [0.5, 0.99])["mappingFailed"] is True
 
 
 def test_split_chunks_map_onto_the_hypothesis_without_its_punctuation() -> None:
