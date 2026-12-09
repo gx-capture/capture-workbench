@@ -1,0 +1,252 @@
+{
+  "description": "Invented two-speaker meeting speech for measuring short-turn loss. No recording of a real conversation.",
+  "notes": "designLength short plans a reply under two seconds; mid plans a question or answer of eight to thirteen characters; long plans a turn of at least eight seconds. Measured length uses the trimmed audio and can fall in the mid bucket. gapBeforeMs is the planned gap before that utterance, relative to the previous utterance's end; a negative gap overlaps it. d11-window-edge and d12-window-overlap are written long enough that a 120 second recognition window falls inside them. The other dialogues are sized for about 60 to 120 seconds of speech.",
+  "openingGap": "The first utterance of each dialogue is the opening bucket even when gapBeforeMs is 0.",
+  "voices": {
+    "A": "Microsoft Zhiwei",
+    "B": "Microsoft Yating"
+  },
+  "lengthBucketsMs": [
+    { "name": "short", "maxMs": 2000 },
+    { "name": "mid", "maxMs": 8000 },
+    { "name": "long", "maxMs": null }
+  ],
+  "gapBucketsMs": [
+    { "name": "overlap", "maxMs": -1 },
+    { "name": "close", "maxMs": 299 },
+    { "name": "near", "maxMs": 799 },
+    { "name": "separated", "maxMs": null }
+  ],
+  "dialogues": [
+    {
+      "id": "d01-close-gaps",
+      "intent": "Short replies after gaps of 40 to 250 ms, all in the close bucket.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "我們先看教室後面的佈告欄，左邊留給本週公告，右邊留給家長須知，舊海報下週一以前收走，釘槍和背膠放在教務處櫃子，我週五下午再去看一次。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 80, "text": "對" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 150, "text": "本週公告我想放三則，分別是園遊會改期、圖書館週三閉館、家長參觀改到下午，請對一下有沒有漏班，漏了今天傍晚前補上，寄給各班導師確認，我再看最後一版。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 200, "text": "好" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 250, "text": "家長須知改成一頁，上面只寫集合時間、雨天備案和聯絡窗口，字不要小於十二點，列印前再給我看一次，確認沒有舊的電話，然後才送到各班，不要再加其他說明。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 100, "text": "海報收下來先不要丟，還能用的放回美術教室，破掉的才拿去回收，繳回時在清單上簽名，並註明張數和班級，以免事後少算，架子在教室左邊，請今天就分好。" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 40, "text": "了解" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 220, "text": "沒問題" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 180, "text": "照片請站遠一點拍，要把整面佈告欄拍進去，不要只拍中間那一區，檔名寫上班級和日期，上傳到共用資料夾，覆蓋舊檔就可以，光線不夠就開燈，拍完把腳架收好。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 90, "text": "嗯" }
+      ]
+    },
+    {
+      "id": "d02-overlap",
+      "intent": "Short replies overlap the previous turn by 50 to 300 ms.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "早班請兩位守在門口收簽到，午班請兩位在教室裡巡視，週四前把能上的時段回我，不能到的請直接講，我週五早上公布名單，名牌我來印，放在教務處。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "對" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "候補名單留兩個名字就好，電話寫在同一格，臨時換班要前一天跟我說，當天早上才講我就來不及改表，請大家先自己找好對調的人，再在表格註明。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -200, "text": "嗯" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 150, "text": "門口桌子週五下午就定位，簽到表壓在板夾上，筆放兩枝，雨天把桌子往裡挪，不要擋到消防門，傘架放左側，結束後請歸位，鑰匙交回警衛室再走，我會去鎖門。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 100, "text": "名牌顏色早班用藍、午班用綠，別針放在同一個盒子，戴不穩的改掛繩，盒子放在教務處左側櫃子，用完請點一次數量，少了今天跟我說，不要帶回家，下週一再補印。" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": -100, "text": "好" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 80, "text": "可以" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 120, "text": "公布名單以後若還要改，請在週日晚上前寫信給我，星期一早上我不再改表，到班的人照表簽到，沒到的我傍晚會再確認一次，請勿代簽，這點請跟大家講。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -50, "text": "了解" }
+      ]
+    },
+    {
+      "id": "d03-near-gaps",
+      "intent": "Gaps from 300 ms through 800 ms, so near and separated buckets both appear.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "圖書室下週改成上午開放、下午閉館整理，星期一和星期四照舊全天，其餘日子十二點以後不借書，請各班導師先跟學生講，公告我來貼，貼在門口。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 300, "text": "對" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 450, "text": "閉館的時段請把窗戶鎖上，燈和冷氣關掉，還書箱留在門口，隔天早上第一節前清完，逾期的名單週五統一催，不要個別傳訊息，用班務聯絡就好，我來彙整。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 600, "text": "新書這週放在入口平台，一次展出三十本，借期仍是兩週，可以續借一次，熱門的不要預留，請學生自己排隊，老師不要代借超過五本，清單貼在櫃台，每週換一批。" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 800, "text": "哪天？" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 500, "text": "週五" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 350, "text": "閱讀課若要整班進來，請提前三天登記，同一節最多兩班，地毯區脫鞋，椅子用完排回去，講解聲音放到後面一排聽得見就好，不要用擴音，以免吵到自修。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 700, "text": "好" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 400, "text": "損毀的書請別自己黏，放到櫃台的紅盒子，我週三送修，遺失的照原價賠，收據開給家長，班級共讀的套書請整套歸還不要拆開，缺一本先跟我說，不要私補。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 799, "text": "嗯" }
+      ]
+    },
+    {
+      "id": "d04-mixed-gaps",
+      "intent": "One dialogue mixes overlap, close, near, and separated gaps.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "迎新攤位沿操場邊排開，一年級靠司令台，其他年級往右側延，每個攤位一張桌子，週五下午前就位，桌巾用學校的白布不要自備，名牌貼在桌前，我週四會去看。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "對" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "電源只開給需要示範的攤，延長線沿內側走，不要橫過走道，膠帶用完撕掉，跳電的話先關自己的機器，不要去動總開關，我會在現場，有問題直接找我。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 200, "text": "好" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 500, "text": "遊戲規則寫在直立板上，字要大，獎品每人限一份，集點卡蓋章不要連蓋，結束時把剩下的獎品交回我，不要讓學生帶回教室，清單我已經印好，放在總務箱裡。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 800, "text": "嗯" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": -100, "text": "可以" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 350, "text": "廣播每節開始前提醒一次，內容只報時間和下一個集合點，不要加臨時活動，稿子我放在共用資料夾，請照稿念，不要發揮，音量維持中間，試音在九點前完成。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 50, "text": "攤位在四點前收完，垃圾分三類，桌子擦乾歸位，電源拔掉繞好，地面掃過，遺失物放在司令台，鑰匙交回警衛室才算結束，紙箱壓扁再回收，我會最後巡一圈。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -50, "text": "了解" }
+      ]
+    },
+    {
+      "id": "d05-short-runs",
+      "intent": "Several short replies in a row between longer turns.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "這次文具只補快用完的項目，紅筆、膠水、影印紙和白板筆先盤點，請各班週三前把數量填進表格，不要先各自去買，統一由總務訂，發票留給我，下週一可以領。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 100, "text": "對" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 0, "text": "好" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 50, "text": "嗯" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 40, "text": "可以" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "影印紙估兩箱就好，不要一次領一學期，放在教務處櫃子，領的時候簽名和寫張數，用完再申請，以免過期受潮，箱子不要拆開放走廊，請蓋上蓋子。" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 0, "text": "了解" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 80, "text": "收到" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 150, "text": "白板筆顏色各領兩支，舊的先用完再拆新的，寫不出來的放到回收盒，不要丟進一般垃圾，盒滿了我週五拿去處理，請別用水泡，筆頭會壞，蓋子蓋回再放，以免乾掉。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -50, "text": "沒問題" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 100, "text": "膠水改用替換瓶，空瓶交回才能領新的，不要整瓶丟掉，標籤寫上班級，放在教室櫃子裡小孩拿不到的層，我下週會抽查，破掉的另外裝袋，不要混進紙類，總務才收。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "數量若和表格不符，以簽名那張為準，多領的這週內退回，少領的週四前補申請，過了這週就等下個月，請不要先墊錢，收據沒有不能報，這點請跟導師說，我週五對一次帳。" }
+      ]
+    },
+    {
+      "id": "d06-dates",
+      "intent": "A short question, then an answer that overlaps it, including the fixed short replies.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "校外教學我們先定日子再談地點，一天來回，不過夜，每班自行選日但不要撞到段考，請先看行事曆上已經畫掉的日期，我把表放在資料夾。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 180, "text": "保險名冊提前十天給總務，姓名和身分證字號對過再交，臨時加人要在三天前講，當天不能加保，請導師自己再核一次，錯字會退回，不要用暱稱，我週一催收。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 220, "text": "行前說明併進班親會，不要另找一天，雨天備案寫在同一張計畫，費用維持去年的上限，超過的部分請先跟我說再發單，收據統一開學校，不要開個人。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 150, "text": "那是哪一天？" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": -200, "text": "三月五號" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 80, "text": "好，沒問題" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 0, "text": "對" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 250, "text": "車輛每班一台，集合時間寫在通知單上，遲到不另叫車，家長若要跟車請提前登記人數，座位先給學生，老師坐最後一排，不要超載，名單貼在車門，我早上會到。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 120, "text": "回來以後請把照片和意外紀錄放進共用資料夾，沒有意外也寫一句話，費用結算一週內給我，發票黏在同一張紙上，下週例會只報告例外，不要重講行程。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 200, "text": "早上九點" }
+      ]
+    },
+    {
+      "id": "d07-backchannel",
+      "intent": "Backchannels of 對, 嗯, and 好 overlap a long turn by 100 or 300 ms.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "彩排週四下午開始，每班五分鐘含上下台，音樂先給十秒就停，道具預先放側台，不要在走廊試唱，鞋子輕一點以免刮地板，膠帶記號不要踩掉，我會在側台看。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "對" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": -100, "text": "燈光先暗再亮，換場不要全黑超過三秒，操作的人坐在台側不要走動，耳機音量先試，電池下午換新的，以免走到一半沒電，腳本放在譜架上，不要手持晃動。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "嗯" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "主持人稿我已經寫好，放在第一排桌子，開場一分鐘，串場各三十秒，不要臨時加感謝，念名字只念班級，個人的名字會後再說，稿用大字列印，我週三送去印。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -100, "text": "好" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 80, "text": "可以" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 150, "text": "來賓坐第一排中間，名牌我來寫，茶水放側邊不要拿上台，致謝每人一句，司儀看我手勢再請下一位，臨時加座就加在兩側，不要加在走道，攝影請站最後。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 100, "text": "結束後十分鐘內清台，椅子排回，譜架折好，延長線繞起來，服裝掛回架上，遺失物放在後台桌，鑰匙交回我再鎖門，垃圾帶走，明天還要用場地，請恢復原狀。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "了解" }
+      ]
+    },
+    {
+      "id": "d08-zero-gap",
+      "intent": "Every later utterance starts exactly when the previous one ends.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "下週菜單先把油炸減兩天，星期一和星期三改蒸烤，湯每天都有，青菜不要連續用同一種，請廚房週四前把表貼出來，我看過再公告，家長有問我就回。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 0, "text": "對" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "過敏名單以導師交的那張為準，花生和蝦要分開鍋，替換菜寫在菜單旁邊，不要只口頭說，學生若臨時不吃先給白飯和湯，再通知導師，不要讓他餓著。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 0, "text": "好" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "份量維持現在的標準，飯可以添，菜添第二次以前先看有沒有剩，不要一開始就給雙倍，剩餘的不要當天倒掉，能留的放冷藏，明天中午前用完，標上日期。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 0, "text": "餐具改成週三和週五盤點，缺的先寫數量，不要先買，破掉的另外裝箱，我跟總務一起看，學生打破的照原來的規定處理，不要當場責罵，登記就好，單子放在廚房。" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 0, "text": "嗯" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 0, "text": "可以" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "用餐時間維持二十分鐘，吃得慢的可以留到下一節前，老師不要催到不能嚼，地板的飯粒請該班掃乾淨再走，桌子擦過再收椅子，抹布用完洗淨，掛回原處。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 0, "text": "收到" }
+      ]
+    },
+    {
+      "id": "d09-questions",
+      "intent": "Short questions, one of them overlapping the answer.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "場地鑰匙從下週改掛在警衛室，借用要登記時間和班級，用完當天歸還，不要放在導師桌上過夜，遺失的請立刻講，不要等盤點，備份只有一把，我親自保管。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 200, "text": "哪一間？" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": -100, "text": "南棟" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 300, "text": "禮堂和活動中心不能同時外借，校內優先，校外的申請提前一週，週末要另外寫申請，警衛不代開，請借的人自己到場，開門後不要離開，結束自己鎖門，再去登記。" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 180, "text": "現在嗎？" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 100, "text": "等一下" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 400, "text": "鑰匙牌換新的顏色，禮堂是紅、教室是藍、倉庫是黃，不要混掛，斷掉的牌子放到盒子裡，我週三補，暫時先用手寫標籤，字要寫大，貼牢再掛，以免拿錯，舊牌先別丟。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 250, "text": "誰去拿？" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "晚間借用最晚九點，超過請事先講，冷氣和燈要關，窗戶鎖上，椅子排回再走，警衛會巡，沒關好的隔天該班自己處理，不要請學生留下鎖門，老師要在場，這點請注意。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 80, "text": "備用鑰匙不外借，只有活動當天下午能借，用完立刻還我，不要轉交下一班，轉交最容易漏登記，若真的要連著用，回來重辦一次，我才知道在誰手上，請不要怕麻煩。" }
+      ]
+    },
+    {
+      "id": "d10-control-long",
+      "control": true,
+      "intent": "Long turns only, each gap at least one second, so rapid exchange is not the cause.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "上學期的行事曆我們先定大項，期初說明會、期中親師座談和期末成果展三個日期今天就要定下來，其他活動下週再補，請先空出禮堂。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 1000, "text": "期初說明會放在開學第二週的週二下午，一年級先場，其他年級後場，通知單週五前發出，回條由導師收齊交給教務處，不要再改時段。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 1200, "text": "期中親師座談每人十分鐘，預約表用共用表格，一位家長一個時段，超時不順延，下一位準時開始，導師只談該生的學習，不要比較別的學生。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 1500, "text": "期末成果展維持在學期最後第二週，上午班級呈現，下午攤位參觀，獎狀數量各班下週回報，經費沿用去年的項目不再加開，請先估人數。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 1800, "text": "校外教學每班一天，地點不重複去年，行前說明會併入班親會，保險名冊提前十天給總務，雨天備案寫在同一張計畫裡，不要另開一天，車輛下週再問。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 2000, "text": "這些日期定了以後就寫進行事曆公開，臨時停課只因天氣或公告，其他理由下週例會再談，今天先不要加新的全校活動，紀錄由我發出。" }
+      ]
+    },
+    {
+      "id": "d11-window-edge",
+      "windowCrossing": true,
+      "intent": "Long enough that a 120 second window boundary falls inside, then short replies with 200 ms gaps.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "下週二的說明會我們先從報到開始講，請兩位在門口收簽到表，座位依班級排，投影機提前半小時開機測試，講義放在第一排，問答留到最後十五分鐘，沒講完的會後再補。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "報到桌放在川堂左側，名牌依班級字母排，遲到的人直接入座，不要在門口停留，簽到表最後交回教務處，請兩位提前二十分鐘到，茶水和杯子放在桌下，用完記得歸位，不要擋住通道。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "投影機的線我週一放在櫃子裡，遙控器電池昨天換過，若畫面偏藍就換另一條線，測試時把窗簾拉上，電腦密碼貼在主機旁邊，講完先關投影再關電腦，以免機器過熱。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "講義印八十份就好，雙面黑白，第一頁是議程，第二頁是提問單，裝訂夾在左上角，多餘的放回教務處櫃子，不要用彩色以免超支，頁碼我已經排好，印完請數一次，封面不要再改了。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "座位這次依班級排，一年級靠窗，二年級中間，三年級靠門，保留最後兩排給家長，椅子不夠再從活動中心搬，走道要留一個人的寬度，不要把椅子並排堵住，結束後歸回原處，標籤先貼好。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "雨天的話說明會改到禮堂，路線圖貼在川堂，傘放在門口架子，地板濕的時候請先拖乾，廣播詞我放在共用資料夾，請提前播兩次，第一次在十二點，第二次在十二點二十，語氣不要太趕。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "志工兩人一組，一組收提問單，一組計時，每題最多一分鐘，超時就先記下，會後由我統一回覆，不要在台上爭論，計時用手機就好，鈴響再請下一位，名單按舉手順序，重複的問題合併。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "拍照只拍舞台和座位全景，不要拍小朋友正面，照片當天上傳到共用資料夾，檔名寫上日期和場次，拍完把腳架收好，閃光燈請關掉，站在最後一排拍，不要擋住後面的人，原檔保留就好。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "問卷放在離開的門口，單面一頁，寫班級不寫姓名，收齊後交給我，空白的不要催，統計下週例會再看，箱子用完歸還，筆準備二十枝，放在箱子旁邊，寫完的投入箱內，不要帶走問卷。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "結束後請把椅子排回原位，關冷氣和投影機，窗戶鎖上，簽到表和提問單一起交給我，垃圾分類帶走，大門確認鎖好再離開，燈也一起關掉，鑰匙放回警衛室，有遺失物放在桌上，明天我再去收。" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 200, "text": "對" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 200, "text": "好" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 200, "text": "了解" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 200, "text": "哪個時段？" },
+        { "speaker": "A", "designLength": "short", "gapBeforeMs": 200, "text": "嗯" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": 200, "text": "可以" }
+      ]
+    },
+    {
+      "id": "d12-window-overlap",
+      "windowCrossing": true,
+      "intent": "Long enough to cross a 120 second window, with short replies overlapping the previous turn by 300 ms.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "成果展的攤位我們沿走廊排開，一年級靠川堂，二年級在中段，三年級靠近禮堂，每個攤位留一條走道，桌子週五下午就位，桌巾用學校的白布，不要自備桌巾，名牌貼在桌前。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "時程表印出來貼在入口，上午十點開始，十二點休息，下午兩點頒獎，每個班上台五分鐘，超時由計時的人舉牌，鈴響就換下一位，順序依班級號碼，不要臨時對調，表改了要重印。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "音響週四先試，麥克風兩支，一台給主持人，一台給上台的班，電池多備一組，若有雜音就換線，喇叭不要對著麥克風，音量先調到中間，試的時候請清場，以免回授很刺耳，線材收在箱子。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "海報週三前交稿，尺寸對齊攤位的板子，標題寫大一點，照片不要用太暗的，檔名寫班級，印完放在教務處我來取，不要加太多字，留白讓人看得完，顏色跟去年不同，以免看起來一樣。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "入場券發給全校，一人一張，家長要另領，遺失不補，門口核對班級印章，不要收現金，多餘的券交回我，券上寫著場次，上午和下午分開，顏色不同以免混，發放名單我已做好，請照名單發。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "彩排排在週四下午，每班走一次上台和下來的動線，音樂先播十秒就停，道具預先放在側台，不要在走廊試音，鞋子不要在台上拖，走位看膠帶記號，彩排完把道具歸位，不要留在側台。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "來賓席留在第一排，名牌我來寫，校長和主任坐中間，其餘依到場順序，茶水放在側邊，不要在台上致謝太久，每位來賓一句就好，司儀稿我已寫好，放在主持人桌上，臨時加人不改座。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "停車請引導到後門空地，機車靠圍牆，汽車留通道，雨天改停體育館側門，錐子和反光條在警衛室，兩點後不再進車，請兩位穿識別背心，指揮時站在視線內，不要站在車道中間。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "點心只準備水和小餅乾，放在走廊盡頭，一次拿一份，過敏的班級我另做清單，垃圾桶放在桌旁，吃完請自行收拾，不要把食物帶進禮堂，桌子用完擦乾，剩的餅乾不要打開，明天可以再發。" },
+        { "speaker": "B", "designLength": "long", "gapBeforeMs": 200, "text": "指標從校門貼到禮堂，箭頭統一向右，高低跟小朋友的視線，轉角多貼一張，展後全部撕掉，背膠不要留在牆上，顏色用黃色就好，字大到遠看得到，不要遮住原有的牌子，貼之前先擦牆。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "頒獎順序是班級合唱、攤位票選、然後個人感謝狀，獎狀我週三去印，名字請再校對一次，念錯的話當場更正，司儀手稿用大字，獎杯放在側台桌子，頒完合照再下台，不要在台上拆封。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "對" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "拍照這次只留全景和上台的背影，家長若要拍請站在指定區，閃光燈關掉，腳架不要放走道，拍完原檔上傳資料夾，檔名寫場次和時間，不要拍證件和名牌，工作人員也可以入鏡。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "嗯" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "這次不額外買器材，音響和桌子都用學校的，海報紙向教務處領，請先登記數量，發票沒有的項目不要先墊，超支我不能報，清單貼在公告欄，領用時簽名，用完能退的就退，下週一把帳結清。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "好" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "緊急出口保持淨空，滅火器前面不要堆箱子，廣播詞印兩份，一份在主持人，一份在門口，若要疏散就往操場走，不要跑，集合點在籃球場，點名用簽到表，聯絡人電話貼在後台，先報我再報警衛。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "可以" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "展後三十分鐘內把攤位拆完，垃圾分三類，桌子擦乾歸位，膠帶殘膠刮掉，地板掃過再拖，鑰匙交回警衛室才算結束，紙箱壓扁再回收，名牌收集交回我，遺失物放在櫃台，明天中午前清完。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "了解" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "最後謝謝大家這週的幫忙，下週例會我用十分鐘回顧照片和意見，有要改的流程請今天提出，確定後就不再加項目，會議紀錄我來寫，放上共用資料夾，沒出席的人請自讀，下個月不再討論。" },
+        { "speaker": "B", "designLength": "short", "gapBeforeMs": -300, "text": "收到" }
+      ]
+    },
+    {
+      "id": "d13-quick-questions",
+      "intent": "Questions and answers of eight to thirteen characters in quick turns, gaps from -200 to 300 ms.",
+      "utterances": [
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 0, "text": "上週那份採購合約我想先確認幾件事，對方寄來的版本跟我們上次談的不太一樣，付款期限、驗收方式和違約金都改了，我們今天先把差異整理出來，明天再回覆他們。" },
+        { "speaker": "B", "designLength": "mid", "gapBeforeMs": 150, "text": "那份合約是誰簽的？" },
+        { "speaker": "A", "designLength": "mid", "gapBeforeMs": -150, "text": "是業務經理簽的，上週三。" },
+        { "speaker": "B", "designLength": "mid", "gapBeforeMs": 200, "text": "他有沒有先問過法務？" },
+        { "speaker": "A", "designLength": "mid", "gapBeforeMs": 100, "text": "沒有，他說時間來不及。" },
+        { "speaker": "B", "designLength": "mid", "gapBeforeMs": -200, "text": "那付款條件有改嗎？" },
+        { "speaker": "A", "designLength": "mid", "gapBeforeMs": 250, "text": "改成驗收後六十天付款。" },
+        { "speaker": "B", "designLength": "mid", "gapBeforeMs": 50, "text": "原本不是三十天嗎？" },
+        { "speaker": "A", "designLength": "mid", "gapBeforeMs": -100, "text": "對，對方堅持要延長。" },
+        { "speaker": "B", "designLength": "mid", "gapBeforeMs": 300, "text": "這個要先跟主管報告。" },
+        { "speaker": "A", "designLength": "mid", "gapBeforeMs": 0, "text": "我今天下午就去講。" },
+        { "speaker": "B", "designLength": "mid", "gapBeforeMs": 120, "text": "報告前把合約影本給我一份。" },
+        { "speaker": "A", "designLength": "long", "gapBeforeMs": 200, "text": "好，我等一下就影印給你，連同對方寄來的信和我們上次的會議紀錄，你看完以後把有問題的條款標出來，下午三點以前給我，我帶著一起去找主管報告。" }
+      ]
+    }
+  ]
+}

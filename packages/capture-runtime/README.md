@@ -114,6 +114,15 @@ they rank recognition errors, including the misheard invented terms. See
 [token confidence](../../.agents/RESEARCH/speech-recognition-token-confidence-2026-12-09.md).
 It is a research tool, not a release gate.
 
+`scripts/speech_dialogue_benchmark.py` (opt-in, uncached Nx
+`capture-runtime:speech-dialogue-benchmark`, after
+`capture-runtime:speech-dialogue-diarization`; its tests are
+`capture-runtime:test-speech-dialogue-benchmark`) measures lost turns and
+merged speaker rows on synthetic two-speaker dialogue; see
+[`scripts/speech_benchmark.md`](scripts/speech_benchmark.md) and the research note on
+[dialogue turns](../../.agents/RESEARCH/speech-recognition-dialogue-turns-2026-12-09.md).
+It is a research tool, not a release gate.
+
 ## Public endpoints
 
 All runtime endpoints require the configured Bearer token. `GET /v2/health/ready`
