@@ -179,8 +179,13 @@ What the numbers show:
 - With the 12 expected terms alone, every run wrote more terms correctly, and
   no term got worse. Per term, 4 of 12 improved and none declined for
   `tea-asr-1.1` without the lead-in, 7 with the lead-in, 7 for mini on `cuda`
-  and 6 for mini on `cpu`. The gain comes from a few terms: 拓葵, 潮梭匣,
-  霧柳洲, VD82, QX47, and with the lead-in 謝洺單 (2 of 3) and 溫宛橞 (1 of 3).
+  and 6 for mini on `cpu`. The gain comes from a few terms (correct of 3,
+  without → with the 12-term list). `tea-asr-1.1` without the lead-in: 拓葵
+  0 → 3, VD82 1 → 3, 謝洺單 and 潮梭匣 0 → 1; QX47 was already 3 of 3. With
+  the lead-in it also gained 霧柳洲 0 → 3, 溫宛橞 and Taybella 0 → 1, and
+  reached 2 of 3 for 謝洺單 and 潮梭匣. Mini, on both devices: 拓葵 and 潮梭匣
+  0 → 3, 霧柳洲 0 → 2, QX47 1 → 2, Taybella and 方桉妤 0 → 1, and on `cuda`
+  also VD82 0 → 1.
   璐荇, 昀衡 and Sivenn were never written correctly, and 謝洺單 stayed 謝名單
   in most clips.
 - The lead-in raised the 12-term recall of `tea-asr-1.1` from 11 to 18 of 36.
@@ -250,6 +255,8 @@ recordings:
   including the diarized path, and the time cost per window there;
 - real host vocabularies (real names, English names spoken by Mandarin
   speakers), and term lists between 12 and 50;
+- the lead-in on `tea-asr-1.1-mini`: it was measured on `tea-asr-1.1` / `cuda`
+  only, so the recommendation of a fixed lead-in rests on one model;
 - other lead-in phrasings, and whether the prompt changes number and script
   formatting in longer text;
 - GPU memory per condition on long windows, where the `tea-asr-1.1` run
@@ -266,11 +273,10 @@ output directory (see `packages/capture-runtime/scripts/speech_benchmark.md`):
   -OutputDirectory tmp/speech-benchmark-audio
 ```
 
-```bash
-cd packages/capture-runtime
-PYTHONPATH=src .venv-speech-recognition/Scripts/python.exe scripts/speech_benchmark.py \
-  --manifest scripts/speech_benchmark_expected_terms.json \
-  --audio-dir ../../tmp/speech-benchmark-audio --model-dir <installed model directory> \
+```powershell
+pnpm nx run capture-runtime:speech-benchmark -- `
+  --manifest scripts/speech_benchmark_expected_terms.json `
+  --audio-dir ../../tmp/speech-benchmark-audio --model-dir "<installed model directory>" `
   --model tea-asr-1.1 --device cuda --output-dir ../../tmp/speech-benchmark-full-cuda
 ```
 
