@@ -9,6 +9,32 @@
     "type:backend"
   ],
   "targets": {
+    "test-speech-benchmark": {
+      "cache": true,
+      "executor": "nx:run-commands",
+      "inputs": [
+        "default"
+      ],
+      "options": {
+        "cwd": "packages/capture-runtime",
+        "command": "uv run --python 3.13 pytest tests/unit/test_speech_benchmark.py"
+      }
+    },
+    "speech-benchmark": {
+      "cache": false,
+      "executor": "nx:run-commands",
+      "metadata": {
+        "description": "Runs the expected-terms benchmark on synthetic audio with the local speech recognition model."
+      },
+      "options": {
+        "cwd": "packages/capture-runtime",
+        "command": "uv run --no-sync --python 3.13 python scripts/speech_benchmark.py",
+        "env": {
+          "PYTHONPATH": "src",
+          "UV_PROJECT_ENVIRONMENT": ".venv-speech-recognition"
+        }
+      }
+    },
     "test-ocr-benchmark": {
       "cache": true,
       "executor": "nx:run-commands",
