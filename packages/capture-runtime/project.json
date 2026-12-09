@@ -35,6 +35,47 @@
         }
       }
     },
+    "test-speech-dialogue-benchmark": {
+      "cache": true,
+      "executor": "nx:run-commands",
+      "inputs": [
+        "default"
+      ],
+      "options": {
+        "cwd": "packages/capture-runtime",
+        "command": "uv run --python 3.13 pytest tests/unit/test_speech_dialogue_benchmark.py"
+      }
+    },
+    "speech-dialogue-benchmark": {
+      "cache": false,
+      "executor": "nx:run-commands",
+      "metadata": {
+        "description": "Runs the two-speaker dialogue benchmark on synthetic audio with the local speech recognition model."
+      },
+      "options": {
+        "cwd": "packages/capture-runtime",
+        "command": "uv run --no-sync --python 3.13 python scripts/speech_dialogue_benchmark.py",
+        "env": {
+          "PYTHONPATH": "src",
+          "UV_PROJECT_ENVIRONMENT": ".venv-speech-recognition"
+        }
+      }
+    },
+    "speech-dialogue-diarization": {
+      "cache": false,
+      "executor": "nx:run-commands",
+      "metadata": {
+        "description": "Diarizes the mixed synthetic dialogues with the diarization worker's run function, for the dialogue benchmark."
+      },
+      "options": {
+        "cwd": "packages/capture-runtime",
+        "command": "uv run --no-sync --python 3.13 python scripts/speech_dialogue_diarize.py",
+        "env": {
+          "PYTHONPATH": "src",
+          "UV_PROJECT_ENVIRONMENT": ".venv-diarization"
+        }
+      }
+    },
     "test-ocr-benchmark": {
       "cache": true,
       "executor": "nx:run-commands",

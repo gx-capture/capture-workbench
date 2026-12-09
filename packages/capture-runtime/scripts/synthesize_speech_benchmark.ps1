@@ -1,4 +1,5 @@
 # Requires Windows PowerShell 5.1 and the three installed zh-TW OneCore voices.
+# A manifest with dialogues mixes one recording per dialogue. Clip manifests are unchanged.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Manifest,
@@ -97,10 +98,110 @@ function Write-MonoWave {
     }
 }
 
+function Get-DialogueVoice {
+    param([string]$Label)
+
+    $requested = [string]$corpus.voices.$Label
+    if (-not $requested) {
+        throw "Manifest is missing the voice for speaker $Label."
+    }
+    $matched = @($voices | Where-Object {
+        $_.DisplayName -match ('^' + [regex]::Escape($requested) + '\b')
+    })
+    if ($matched.Count -ne 1) {
+        throw "Required offline zh-TW voice is unavailable: $requested"
+    }
+    return $matched[0]
+}
+
+function Get-MixerCommand {
+    # The mixer needs numpy: the speech environment, then the default one, then uv.
+    $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
+    foreach ($environment in '.venv-speech-recognition', '.venv') {
+        $candidate = Join-Path $project "$environment\Scripts\python.exe"
+        if (Test-Path -LiteralPath $candidate) { return @($candidate) }
+    }
+    if (Get-Command uv -ErrorAction SilentlyContinue) {
+        return @('uv', 'run', '--project', $project, '--python', '3.13', 'python')
+    }
+    throw "No Python with numpy for mixing: create $project\.venv (uv sync) or install uv."
+}
+
+function Write-DialogueAudio {
+    if ($null -eq $corpus.voices) { throw 'Manifest is missing speaker voices.' }
+    $mixerCommand = @(Get-MixerCommand)
+    $voiceForA = Get-DialogueVoice 'A'
+    $voiceForB = Get-DialogueVoice 'B'
+    if ($voiceForA.DisplayName -eq $voiceForB.DisplayName) {
+        throw 'The two speakers must use different voices.'
+    }
+    $voiceFor = @{ A = $voiceForA; B = $voiceForB }
+    if ($ClipId) {
+        foreach ($id in $ClipId) {
+            if ($id -cnotin $corpus.dialogues.id) { throw 'Clip selection contains an unknown ID.' }
+        }
+    }
+    foreach ($dialogue in @($corpus.dialogues)) {
+        if ($ClipId -and $dialogue.id -cnotin $ClipId) { continue }
+        if ([string]$dialogue.id -cnotmatch '^[a-z0-9-]+$') { throw 'Manifest has an invalid dialogue ID.' }
+        if ($null -eq $dialogue.utterances) {
+            throw "Dialogue $($dialogue.id) has an invalid utterance count."
+        }
+        $utterances = @($dialogue.utterances)
+        if ($utterances.Count -lt 1 -or $utterances.Count -gt 100) {
+            throw "Dialogue $($dialogue.id) has an invalid utterance count."
+        }
+        for ($index = 0; $index -lt $utterances.Count; $index++) {
+            $utterance = $utterances[$index]
+            $speaker = [string]$utterance.speaker
+            if ($speaker -cnotin @('A', 'B')) { throw "Dialogue $($dialogue.id) has an invalid speaker." }
+            if ([string]$utterance.designLength -cnotin @('short', 'mid', 'long')) {
+                throw "Dialogue $($dialogue.id) has an invalid design length."
+            }
+            if ($null -eq $utterance.gapBeforeMs) { throw "Dialogue $($dialogue.id) is missing a gap." }
+            if ($index -eq 0 -and [int]$utterance.gapBeforeMs -ne 0) {
+                throw "Dialogue $($dialogue.id) must start at zero."
+            }
+            if (-not [string]$utterance.text) { throw "Dialogue $($dialogue.id) has an empty utterance." }
+            $synth.Voice = $voiceFor[$speaker]
+            $destination = Join-Path $directory ('{0}-u{1:d2}.wav' -f $dialogue.id, $index)
+            try {
+                $operation = $synth.SynthesizeTextToStreamAsync([string]$utterance.text)
+                $speech = $awaitSynthesis.Invoke($null, @($operation)).GetAwaiter().GetResult()
+                $buffer = [System.IO.MemoryStream]::new()
+                try {
+                    $audioInput = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($speech.GetInputStreamAt(0))
+                    try { $audioInput.CopyTo($buffer) } finally { $audioInput.Dispose() }
+                    $buffer.Position = 0
+                    Write-MonoWave $buffer $destination
+                } finally {
+                    $buffer.Dispose()
+                    $speech.Dispose()
+                }
+            } catch {
+                $_.ToString() | Set-Content -LiteralPath (Join-Path $directory 'synthesis-error.log') -Encoding UTF8
+                throw "Synthesis failed for dialogue $($dialogue.id). See synthesis-error.log in the output directory."
+            }
+        }
+    }
+
+    $mixer = Join-Path $PSScriptRoot 'speech_dialogue_mix.py'
+    $arguments = @($mixerCommand | Select-Object -Skip 1) + @(
+        $mixer, '--manifest', $manifestPath, '--utterance-dir', $directory, '--output-dir', $directory
+    )
+    if ($ClipId) { $arguments += @('--dialogue', ($ClipId -join ',')) }
+    $mixed = & $mixerCommand[0] @arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $mixed | Out-String | Set-Content -LiteralPath (Join-Path $directory 'synthesis-error.log') -Encoding UTF8
+        throw 'Dialogue mixing failed. See synthesis-error.log in the output directory.'
+    }
+}
+
 $manifestPath = (Resolve-Path -LiteralPath $Manifest).ProviderPath
 $manifestDigest = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $corpus = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($ClipId) {
+$isDialogue = $null -ne $corpus.dialogues
+if ($ClipId -and -not $isDialogue) {
     foreach ($id in $ClipId) {
         if ($id -cnotin $corpus.clips.id) { throw 'Clip selection contains an unknown ID.' }
     }
@@ -132,6 +233,14 @@ $voices = foreach ($name in 'Microsoft Hanhan', 'Microsoft Yating', 'Microsoft Z
 
 $directory = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $synth = $synthType::new()
+if ($isDialogue) {
+    try {
+        Write-DialogueAudio
+    } finally {
+        $synth.Dispose()
+    }
+    return
+}
 $entries = try {
     for ($index = 0; $index -lt $corpus.clips.Count; $index++) {
         $clip = $corpus.clips[$index]
