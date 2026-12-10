@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from capture_runtime.constants import VERTICAL_READER_REQUIREMENT_ID
-from capture_runtime.contracts import OcrProvenance
+from capture_runtime.contracts import OcrProvenance, RecognitionIssue
 
 SHA256_PROVENANCE = re.compile(r"^sha256:[a-f0-9]{64}$")
 SUGGESTABLE_REQUIREMENT_IDS = frozenset({VERTICAL_READER_REQUIREMENT_ID})
@@ -63,6 +63,7 @@ class WorkerRunResult:
     suggested_requirement_ids: tuple[str, ...] = ()
     elapsed_ms: int | None = None
     stage_ms: dict[str, int] | None = None
+    recognition_issues: tuple[RecognitionIssue, ...] = ()
 
 
 def bounded_string(value: object, label: str, *, maximum: int = 500) -> str:

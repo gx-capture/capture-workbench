@@ -3098,7 +3098,7 @@ class FakeSpeechRecognitionAdapter:
     def probe(self) -> EngineProbe:
         return EngineProbe(True, True, True, "ready")
 
-    def transcribe(self, source_path: Path, *, should_cancel, language=None):
+    def transcribe(self, source_path: Path, *, should_cancel, language=None, expected_terms=None):
         assert not should_cancel()
         assert source_path.is_file()
         self.paths.append(source_path)

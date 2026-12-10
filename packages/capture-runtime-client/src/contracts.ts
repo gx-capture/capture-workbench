@@ -26,6 +26,7 @@ export interface OpenIngestion extends Generated.OpenIngestion {}
 export interface PartialCapture extends Generated.PartialCapture {}
 export interface RawCaptureSegment extends Generated.RawCaptureSegment {}
 export interface RawCapture extends Generated.RawCapture {}
+export interface RecognitionIssue extends Generated.RecognitionIssue {}
 export interface ReportStructuringFailure extends Generated.ReportStructuringFailure {}
 export interface RuntimeArtifactDescriptor extends Generated.RuntimeArtifactDescriptor {}
 export interface RuntimeInstallation extends Generated.RuntimeInstallation {}
@@ -69,6 +70,7 @@ export interface RuntimeCapabilities extends Generated.RuntimeCapabilities {}
 export type CaptureLocator = Generated.CaptureLocator;
 export type PageLocator = Generated.PageLocator;
 export type TimeLocator = Generated.TimeLocator;
+export type RecognitionIssueCode = Generated.RecognitionIssueCode;
 export type CaptureRequirementId = Generated.CaptureRequirementId;
 /**
  * The requirements a general installation installs. The structuring model is
@@ -110,7 +112,7 @@ export {
 
 /** Approved current runtime contract-set identity; update only with a release. */
 export const CAPTURE_CONTRACT_SET_SHA256 =
-  'dada065e622a6d261c8946a2e949359e31775627886b4df13583a029eb811010';
+  '422f35c03378d7f17219f8e592412519a085be3a76b294e90a8297eb643e8ad2';
 
 export interface RuntimeDiscovery {
   readonly ready: RuntimeReady;
@@ -142,6 +144,8 @@ export interface CaptureUpload {
    * speech model's default.
    */
   readonly spokenLanguage?: SpokenLanguage;
+  /** Chinese recordings only. Up to 20 distinct terms likely to occur in this recording. */
+  readonly expectedTerms?: readonly string[] | null;
   readonly clientRequestId: string;
   readonly signal?: AbortSignal;
 }

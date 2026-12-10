@@ -20,6 +20,8 @@ from capture_runtime.contracts import (
     CaptureSource,
     CaptureSpeaker,
     RawCapture,
+    RecognitionIssue,
+    RecognitionIssueCode,
     TimeLocator,
 )
 from capture_runtime.diarization.infrastructure.speaker_turns import SpeakerTurn
@@ -46,11 +48,12 @@ def _report(kwargs: dict[str, Any]) -> None:
 
 
 class _WorkerClient:
-    def __init__(self, *, silent: bool = False) -> None:
+    def __init__(self, *, silent: bool = False, hit_limit: bool = False) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.sources: list[Path] = []
         # A recording without speech: no words, and no speaker turns.
         self.silent = silent
+        self.hit_limit = hit_limit
 
     async def run(self, engine: InstalledEngine, **kwargs: Any) -> WorkerRunResult:
         self.calls.append((engine.requirement_id, kwargs["options"]))
@@ -78,9 +81,19 @@ class _WorkerClient:
             model="tea-asr-1.1",
             digest=f"sha256:{'2' * 64}",
             device="cuda",
-            warnings=(),
+            warnings=("Speech recognition generation limit reached in 1 chunk(s).",)
+            if self.hit_limit
+            else (),
             elapsed_ms=1500,
             stage_ms={"modelLoad": 200, "transcription": 800, "alignerLoad": 100, "alignment": 300},
+            recognition_issues=(
+                RecognitionIssue(
+                    code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+                    locator=TimeLocator(start_ms=0, end_ms=2_000),
+                ),
+            )
+            if self.hit_limit
+            else (),
         )
 
     async def diarize(self, engine: InstalledEngine, **kwargs: Any) -> WorkerDiarizationResult:
@@ -120,8 +133,10 @@ def _extract(
     outcomes: list[CaptureExtractionOutcome] | None = None,
     diarization_times_out: bool = False,
     silent: bool = False,
+    expected_terms: list[str] | None = None,
+    hit_limit: bool = False,
 ) -> tuple[RawCapture, _WorkerClient]:
-    worker_client = _WorkerClient(silent=silent)
+    worker_client = _WorkerClient(silent=silent, hit_limit=hit_limit)
 
     class EngineManager:
         async def resolve_active_engine(self, requirement_id: str) -> InstalledEngine | None:
@@ -174,6 +189,7 @@ def _extract(
             asyncio.Event(),
             identify_speakers=identify_speakers,
             staged_progress=staged_progress,
+            expected_terms=expected_terms,
         )
     )
     if outcomes is not None:
@@ -236,6 +252,48 @@ def test_identified_speakers_split_the_transcript_and_get_a_listening_sample(
     assert not any(path.exists() for path in worker_client.sources)
 
 
+def test_diarized_capture_records_only_the_speech_expected_term_count(tmp_path: Path) -> None:
+    terms = ["霧禾環", "澄梧塔"]
+    raw, worker_client = _extract(
+        tmp_path,
+        installed={"speech-recognition", "speaker-diarization"},
+        identify_speakers=True,
+        expected_terms=terms,
+    )
+    assert worker_client.calls[0][1]["expectedTerms"] == terms
+    assert "expectedTerms" not in worker_client.calls[1][1]
+    wire = raw.model_dump(mode="json", by_alias=True)
+    assert wire["extractionEngine"]["expectedTermCount"] == 2
+    assert "expectedTermCount" not in wire["diarizationEngine"]
+    assert all(term not in raw.model_dump_json(by_alias=True) for term in terms)
+
+
+def test_diarized_raw_capture_and_document_preserve_the_recognition_chunk(tmp_path: Path) -> None:
+    raw, _ = _extract(
+        tmp_path,
+        installed={"speech-recognition", "speaker-diarization"},
+        identify_speakers=True,
+        hit_limit=True,
+    )
+    payload = asyncio.run(
+        FakeCaptureStructuringProvider(SystemClock()).structure(
+            raw, target_language=None, cancel_event=asyncio.Event()
+        )
+    )
+
+    assert raw.recognition_issues == [
+        RecognitionIssue(
+            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+            locator=TimeLocator(start_ms=0, end_ms=2_000),
+        ),
+    ]
+    assert CaptureDocument.model_validate(payload).recognition_issues == raw.recognition_issues
+    assert raw.warnings == [
+        "Speech recognition generation limit reached in 1 chunk(s).",
+        "Diarization GPU fallback: cuda_out_of_memory",
+    ]
+
+
 def test_a_recording_without_speech_has_no_segments_and_no_speakers(tmp_path: Path) -> None:
     raw, worker_client = _extract(
         tmp_path,
@@ -247,6 +305,7 @@ def test_a_recording_without_speech_has_no_segments_and_no_speakers(tmp_path: Pa
     assert raw.segments == []
     assert raw.source_text == ""
     assert raw.speakers == []
+    assert raw.recognition_issues == []
     assert raw.diarization_engine is not None
     assert raw.diarization_engine.engine == "speaker-diarization"
     assert [name for name, _ in worker_client.calls] == [

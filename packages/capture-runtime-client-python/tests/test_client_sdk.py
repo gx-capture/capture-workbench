@@ -468,9 +468,13 @@ def test_upload_path_forwards_the_structuring_mode_and_readiness_chunk_size(
     assert started[0]["structuringMode"] == "host"
 
 
-@pytest.mark.parametrize("spoken_language", [None, "ja"])
-def test_start_capture_names_the_spoken_language_only_when_given(
+@pytest.mark.parametrize(
+    ("spoken_language", "expected_terms"),
+    [(None, None), ("ja", None), ("zh", ["霧禾環", "澄梧塔"])],
+)
+def test_start_capture_forwards_recording_options_when_given(
     spoken_language: str | None,
+    expected_terms: list[str] | None,
 ) -> None:
     content = b"audio-bytes"
     digest = hashlib.sha256(content).hexdigest()
@@ -540,12 +544,15 @@ def test_start_capture_names_the_spoken_language_only_when_given(
             "recording",
             media_type="audio/mpeg",
             spoken_language=spoken_language,
+            expected_terms=expected_terms,
         ),
         client_request_id="request-language-1",
     )
 
     assert sent[0].get("spokenLanguage") == spoken_language
     assert ("spokenLanguage" in sent[0]) is (spoken_language is not None)
+    assert sent[0].get("expectedTerms") == expected_terms
+    assert ("expectedTerms" in sent[0]) is (expected_terms is not None)
 
 
 def _ocr_projection(*, status: str = "completed") -> dict[str, object]:
@@ -1817,11 +1824,14 @@ def test_pull_session_rejects_extra_response_fields() -> None:
 
 
 def test_decodes_what_the_runtime_sends_for_speakers() -> None:
-    from capture_runtime_client.private.generated_models import (
+    from capture_runtime_client import (
         CaptureDocument,
         RawCapture,
+        RecognitionIssue,
+        RecognitionIssueCode,
         RuntimeInstallation,
         RuntimeRequirements,
+        TimeLocator,
     )
 
     samples = json.loads(
@@ -1838,11 +1848,25 @@ def test_decodes_what_the_runtime_sends_for_speakers() -> None:
     assert raw.speakers[0].sample is not None
     assert (raw.speakers[0].sample.start_ms, raw.speakers[0].sample.end_ms) == (0, 1000)
     assert raw.diarization_engine is not None
+    assert raw.extraction_engine.expected_term_count == 2
+    assert raw.diarization_engine.expected_term_count is None
 
-    assert CaptureDocument.model_validate(samples["captureDocument"]).speakers == raw.speakers
+    document = CaptureDocument.model_validate(samples["captureDocument"])
+    assert document.speakers == raw.speakers
+    assert document.extraction_engine.expected_term_count == 2
+    assert raw.recognition_issues == [
+        RecognitionIssue(
+            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+            locator=TimeLocator(start_ms=0, end_ms=2_000),
+        ),
+        RecognitionIssue(code=RecognitionIssueCode.REPETITION_STOPPED, locator=None),
+    ]
+    assert document.recognition_issues == raw.recognition_issues
     plain = RawCapture.model_validate(samples["rawCaptureWithoutSpeakers"])
     assert plain.speakers == []
     assert plain.diarization_engine is None
+    assert plain.extraction_engine.expected_term_count is None
+    assert plain.recognition_issues == []
     requirements = RuntimeRequirements.model_validate(samples["runtimeRequirements"])
     assert requirements.items[0].optional is True
     assert requirements.items[1].download_bytes == 10_480_000_000

@@ -30,6 +30,7 @@ from typing import Any
 
 import speech_token_confidence as token_confidence
 
+from capture_runtime.speech.application.use_cases import expected_terms_prompt
 from capture_runtime.speech.infrastructure.speech_recognition import TeaAsrAdapter
 
 PROMPT_SIZES = (12, 50, 200)
@@ -351,7 +352,10 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
     lead_in = args.prompt_lead_in
     prompts = {
         0: None,
-        **{size: lead_in + "、".join(terms) for size, terms in term_lists.items()},
+        **{
+            size: expected_terms_prompt(terms, lead_in=lead_in)
+            for size, terms in term_lists.items()
+        },
     }
     rows: dict[int, list[dict[str, Any]]] = {size: [] for size in prompts}
     recorder = token_confidence.TokenScoreRecorder() if args.token_scores else None

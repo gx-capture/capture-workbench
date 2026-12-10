@@ -7,10 +7,13 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from capture_runtime.contracts import (
+    MAX_RECOGNITION_ISSUES,
     CaptureEngine,
     CaptureEventType,
     OperationFailure,
     RawCaptureSegment,
+    RecognitionIssue,
+    RecognitionIssueCode,
     TimeLocator,
 )
 from capture_runtime.speech.application.use_cases import TranscribeAudioWindow
@@ -20,6 +23,7 @@ from capture_runtime.speech.domain import (
     MAX_PROGRESSIVE_WINDOW_BYTES,
     AudioWindow,
 )
+from capture_runtime.speech.domain.transcript.models import unfinished_chunk_warning
 from capture_runtime.speech.domain.window.models import WindowTranscript, WindowTranscriptSegment
 
 DEFAULT_CHECKPOINT_MS = 300_000
@@ -56,6 +60,8 @@ class ProgressiveSessionEvent:
     progress: float | None = None
     # The recording's length, which the runtime sets from its container probe.
     duration_ms: int | None = None
+    warnings: tuple[str, ...] = ()
+    recognition_issues: tuple[RecognitionIssue, ...] = ()
 
 
 class ProgressiveAudioSession:
@@ -84,7 +90,10 @@ class ProgressiveAudioSession:
         # or dropped once the next window arrives (see _release_held_tail).
         self._held_tail: list[tuple[int, int, str]] = []
         self._engine: CaptureEngine | None = None
-        self._warnings: list[str] = []
+        self._warnings: dict[str, None] = {}
+        self._recognition_issues: dict[
+            tuple[RecognitionIssueCode, tuple[int, int] | None], RecognitionIssue
+        ] = {}
         self._pending_events: list[ProgressiveSessionEvent] = []
         self._terminal = False
         self._finished = False
@@ -108,8 +117,17 @@ class ProgressiveAudioSession:
         if self._covered_until_ms > 0 and self._covered_until_ms < self._next_checkpoint_ms:
             self._emit_checkpoint(self._covered_until_ms)
         self._terminal = True
+        issues = tuple(self._recognition_issues.values())
+        warnings = tuple(self._warnings)
+        if issues:
+            warnings += (unfinished_chunk_warning(len(issues)),)
         self._pending_events.append(
-            ProgressiveSessionEvent(CaptureEventType.COMPLETED, "completed")
+            ProgressiveSessionEvent(
+                CaptureEventType.COMPLETED,
+                "completed",
+                warnings=warnings,
+                recognition_issues=issues,
+            )
         )
         return self.drain_events()
 
@@ -128,13 +146,32 @@ class ProgressiveAudioSession:
 
     def _consume_result(self, window: DecodedAudioWindow, result: WindowTranscript) -> None:
         self._engine = result.extraction_engine
-        for warning in result.warnings:
-            if warning not in self._warnings:
-                self._warnings.append(warning)
+        self._warnings.update(dict.fromkeys(result.warnings))
+        self._collect_recognition_issues(window, result.recognition_issues)
         boundary_ms = self._release_held_tail(window)
         self._merge_segments(window, result.segments, from_ms=boundary_ms)
         self._covered_until_ms = max(self._covered_until_ms, window.end_ms)
         self._emit_due_checkpoints()
+
+    def _collect_recognition_issues(
+        self, window: DecodedAudioWindow, issues: tuple[RecognitionIssue, ...]
+    ) -> None:
+        for issue in issues:
+            if len(self._recognition_issues) == MAX_RECOGNITION_ISSUES:
+                break
+            locator = issue.locator
+            if locator is None:
+                self._recognition_issues.setdefault((issue.code, None), issue)
+                continue
+            start_ms = min(window.start_ms + locator.start_ms, window.end_ms - 1)
+            end_ms = min(window.start_ms + locator.end_ms, window.end_ms)
+            key = (issue.code, (start_ms, end_ms))
+            self._recognition_issues.setdefault(
+                key,
+                RecognitionIssue(
+                    code=issue.code, locator=TimeLocator(start_ms=start_ms, end_ms=end_ms)
+                ),
+            )
 
     def _release_held_tail(self, window: DecodedAudioWindow) -> int:
         """Split the overlap with the previous window at its middle.

@@ -46,10 +46,7 @@ export async function startCapture(
   const bytes = await bodyBytes(upload.body);
   const digest = await sha256(bytes);
   const { capabilities } = (await context.discover(upload.signal)).ready;
-  const maxChunk = Math.max(
-    1,
-    Math.min(CHUNK_BYTES, capabilities.maxChunkBytes),
-  );
+  const maxChunk = Math.max(1, Math.min(CHUNK_BYTES, capabilities.maxChunkBytes));
   const open = await context.json<Ingestion>(
     {
       path: '/v2/ingestions',
@@ -130,7 +127,8 @@ export async function startCapture(
           startPolicy: 'eager',
           ...(pdfPageNumbers === undefined ? {} : { pdfPageNumbers }),
           ...(upload.identifySpeakers ? { identifySpeakers: true } : {}),
-          ...(upload.spokenLanguage ? { spokenLanguage: upload.spokenLanguage } : {}),
+          spokenLanguage: upload.spokenLanguage || undefined,
+          expectedTerms: upload.expectedTerms ?? undefined,
         }),
       },
       'CaptureOperation',

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import math
+import unicodedata
 from datetime import datetime
 from enum import StrEnum
 from itertools import pairwise
 from typing import Annotated, Any, Final, Literal, Self, get_args
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -52,6 +54,46 @@ PdfPageNumber = Annotated[int, Field(ge=1)]
 # forced aligner can time, as lower-case ISO 639 codes ("yue" is Cantonese).
 SpokenLanguage = Literal["zh", "yue", "en", "ja", "ko", "fr", "de", "it", "pt", "ru", "es"]
 SPOKEN_LANGUAGES: Final[frozenset[str]] = frozenset(get_args(SpokenLanguage))
+
+
+def _validate_expected_term(value: str) -> str:
+    if any(unicodedata.category(character) in {"Cc", "Cs", "Zl", "Zp"} for character in value):
+        raise ValueError("Expected terms must contain neither control characters nor line breaks.")
+    if value != value.strip():
+        raise ValueError("Expected terms must not begin or end with whitespace.")
+    return value
+
+
+def _unique_expected_terms(values: list[str]) -> list[str]:
+    if len(set(values)) != len(values):
+        raise ValueError("Expected terms must be unique.")
+    return values
+
+
+# The published schema's approximation of _validate_expected_term: it rejects C0 and C1
+# control characters and the line and paragraph separators. A JSON Schema regex cannot
+# reject lone surrogates (Cs) or surrounding whitespace the same way in every engine, so
+# the validator stays the rule that runs.
+EXPECTED_TERM_SCHEMA_PATTERN: Final = r"^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+# A term is checked as sent, never trimmed, so the schema's minLength, maxLength and
+# uniqueItems state the same rule as the validator.
+ExpectedTerm = Annotated[
+    str,
+    StringConstraints(strict=True, strip_whitespace=False, min_length=1, max_length=64),
+    Field(json_schema_extra={"pattern": EXPECTED_TERM_SCHEMA_PATTERN}),
+    AfterValidator(_validate_expected_term),
+]
+ExpectedTerms = Annotated[
+    list[ExpectedTerm],
+    Field(strict=True, min_length=1, max_length=20, json_schema_extra={"uniqueItems": True}),
+    AfterValidator(_unique_expected_terms),
+]
+# mypy cannot type an Annotated list as TypeAdapter's argument under every pydantic
+# release the client allows; the adapter's own type parameter states what it validates.
+_OPTIONAL_EXPECTED_TERMS: Any = ExpectedTerms | None
+EXPECTED_TERMS_ADAPTER: Final = TypeAdapter[list[str] | None](
+    _OPTIONAL_EXPECTED_TERMS, config=ConfigDict(hide_input_in_errors=True)
+)
 
 
 def _ascending_page_numbers(values: list[int]) -> bool:
@@ -168,6 +210,30 @@ class TimeLocator(StrictModel):
         return self
 
 
+class RecognitionIssueCode(StrEnum):
+    """Reason a speech recognition chunk may need review."""
+
+    GENERATION_LIMIT_REACHED = "generation_limit_reached"
+    REPETITION_STOPPED = "repetition_stopped"
+
+
+class RecognitionIssue(StrictModel):
+    """A known issue in a speech recognition chunk."""
+
+    code: RecognitionIssueCode = Field(
+        description=(
+            "generation_limit_reached means the chunk may be missing text at its end. "
+            "repetition_stopped means a repetition loop was stopped and collapsed."
+        )
+    )
+    locator: TimeLocator | None = Field(
+        description="The affected chunk's range in the recording, or null if unknown."
+    )
+
+
+MAX_RECOGNITION_ISSUES = 1_000
+
+
 CaptureLocator = Annotated[PageLocator | TimeLocator, Field(discriminator="kind")]
 
 
@@ -188,6 +254,13 @@ class CaptureEngine(StrictModel):
     device_name: NonEmptyString | None = None
     elapsed_ms: int | None = Field(default=None, ge=0)
     stage_ms: dict[NonEmptyString, Annotated[int, Field(ge=0)]] | None = None
+    expected_term_count: int | None = Field(
+        default=None,
+        strict=True,
+        ge=1,
+        exclude_if=lambda value: value is None,
+        description="Number of expected terms used by speech recognition, or null when unused.",
+    )
 
 
 class StructuringSessionStatus(StrEnum):
@@ -388,6 +461,11 @@ class RawCapture(StrictModel):
         default_factory=list, max_length=8
     )
     warnings: list[WarningText] = Field(default_factory=list, max_length=1_000)
+    recognition_issues: list[RecognitionIssue] = Field(
+        default_factory=list,
+        max_length=MAX_RECOGNITION_ISSUES,
+        description="Known speech recognition issues with their affected chunk ranges.",
+    )
     ocr_page_scope: OcrPageScope | None = None
     created_at: datetime
 
@@ -441,6 +519,11 @@ class CaptureDocument(StrictModel):
     )
     structuring_engine: CaptureEngine | None
     warnings: list[WarningText] = Field(default_factory=list, max_length=1_000)
+    recognition_issues: list[RecognitionIssue] = Field(
+        default_factory=list,
+        max_length=MAX_RECOGNITION_ISSUES,
+        description="Known speech recognition issues copied from the raw capture.",
+    )
     created_at: datetime
     completed_at: datetime
 
@@ -733,6 +816,8 @@ class Ingestion(StrictModel):
 
 
 class StartCapture(StrictModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     protocol_version: Literal["2"] = "2"
     client_request_id: NonEmptyString
     ingestion_id: NonEmptyString
@@ -755,6 +840,19 @@ class StartCapture(StrictModel):
     # Recordings only: the language spoken in the recording. Omit it for Chinese, the
     # speech model's default.
     spoken_language: SpokenLanguage | None = None
+    expected_terms: ExpectedTerms | None = Field(
+        default=None,
+        repr=False,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Expected terms likely to occur in this Chinese recording (zh or omitted language). "
+            "Supply 1 to 20 distinct terms, each 1 to 64 characters, without surrounding "
+            "whitespace, control characters or line breaks; terms are checked as sent, never "
+            "trimmed. The item pattern approximates the character rule; the runtime validator "
+            "is the authority. The effect was measured only on Chinese. "
+            "Omit or send null to use no terms."
+        ),
+    )
 
     @field_validator("target_language")
     @classmethod

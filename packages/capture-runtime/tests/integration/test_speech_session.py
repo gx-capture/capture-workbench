@@ -2,25 +2,47 @@ from __future__ import annotations
 
 import json
 import struct
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from capture_runtime.contracts import CaptureEventType
+import capture_runtime.workers.speech_recognition_main as speech_main
+from capture_runtime.clock import SystemClock
+from capture_runtime.contracts import (
+    CaptureEventType,
+    CaptureSource,
+    RecognitionIssue,
+    RecognitionIssueCode,
+    TimeLocator,
+)
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
+    ProgressiveAudioSession,
     ProgressiveSessionEvent,
 )
+from capture_runtime.speech.infrastructure.progressive_capture import (
+    _completion_event,
+    _ProgressiveState,
+    _segment_event,
+)
+from capture_runtime.speech.infrastructure.progressive_speech import (
+    ProgressiveSpeechWorkerBackend,
+    SpeechRecognitionWindowTranscriber,
+)
+from capture_runtime.speech.infrastructure.speech_recognition import TeaAsrAdapter
 from capture_runtime.speech.infrastructure.speech_session import (
     MAX_SESSION_FRAME_PAYLOAD,
     SessionFrameDecoder,
     SessionFrameType,
+    SpeechSessionBackend,
     SpeechSessionProtocol,
     SpeechSessionProtocolError,
     encode_audio_input,
     encode_control,
     encode_credit,
 )
+from tests.speech_model_fakes import FakeModels, adapter, model_tree
 
 
 class FakeBackend:
@@ -109,6 +131,57 @@ def test_a_completed_session_accepts_the_next_start_and_cancel_is_terminal() -> 
     assert backend.started["sessionId"] == "session-2"
 
 
+@pytest.mark.parametrize("transcript", ["invented signal", ""])
+def test_progressive_completion_carries_the_chunk_range_to_raw_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transcript: str
+) -> None:
+    fake = FakeModels(monkeypatch)
+    fake.hit_limit = lambda _samples: True
+    fake.transcript = transcript
+    transcriber = SpeechRecognitionWindowTranscriber(
+        adapter(tmp_path, fake, audio=[0.0] * 16_000), temp_dir=tmp_path
+    )
+    backend = ProgressiveSpeechWorkerBackend(
+        lambda _metadata: ProgressiveAudioSession(transcriber=transcriber)
+    )
+    protocol = SpeechSessionProtocol(backend)
+    decoder = SessionFrameDecoder()
+    window = DecodedAudioWindow(90_000, 91_000, b"\x00\x00" * 16_000)
+    incoming = (
+        _start()
+        + encode_credit(1)
+        + encode_audio_input(window)
+        + encode_control(SessionFrameType.FINISH)
+    )
+    frames = [
+        result
+        for request in decoder.feed(incoming)
+        for wire in protocol.handle(request)
+        for result in decoder.feed(wire)
+    ]
+    source = CaptureSource(
+        sha256="a" * 64, file_name="sample.wav", media_type="audio/wav", bytes=1_000
+    )
+    state = _ProgressiveState(source, "capture-1", SystemClock())
+    for frame in frames:
+        if frame.frame_type is SessionFrameType.SEALED_SEGMENT:
+            state.apply(_segment_event(frame.payload))
+    terminal = next(frame for frame in frames if frame.frame_type is SessionFrameType.COMPLETED)
+    completion = _completion_event(terminal.payload)
+    state.apply(completion)
+    raw = state.raw([completion])
+
+    assert raw.source_text == transcript
+    assert raw.recognition_issues == [
+        RecognitionIssue(
+            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+            locator=TimeLocator(start_ms=90_000, end_ms=91_000),
+        ),
+    ]
+    assert raw.warnings == ["Speech recognition generation limit reached in 1 chunk(s)."]
+    assert list(tmp_path.glob("*.wav")) == []
+
+
 def test_session_protocol_rejects_a_previous_version_or_a_missing_source() -> None:
     for wire in (
         _start(version="2"),
@@ -151,6 +224,96 @@ def test_session_start_rejects_a_spoken_language_outside_the_list(language: obje
     error = SpeechSessionProtocol(backend).handle(next(iter(SessionFrameDecoder().feed(wire))))
     assert error[0][0] == ord(SessionFrameType.ERROR.value)
     assert backend.started is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"expectedTerms": "霧禾環"},
+        {"expectedTerms": ["霧禾環", "霧禾環 "]},
+        {"expectedTerms": ["霧禾環"], "spokenLanguage": "ja"},
+        {"expectedTerms": ["霧禾環"], "unexpected": True},
+    ],
+)
+def test_session_start_rejects_invalid_expected_terms_options(extra: dict[str, object]) -> None:
+    backend = FakeBackend()
+    start = SessionFrameDecoder().feed(_start(**extra))[0]
+    response = SpeechSessionProtocol(backend).handle(start)[0]
+    frame = SessionFrameDecoder().feed(response)[0]
+    assert frame.frame_type is SessionFrameType.ERROR
+    assert json.loads(frame.payload)["code"] == "session_start_invalid"
+    assert "霧禾環" not in json.dumps(json.loads(frame.payload), ensure_ascii=False)
+    assert backend.started is None
+
+
+@pytest.mark.parametrize("pack", ["cpu", "cuda"])
+def test_progressive_session_prompts_every_window_and_clears_terms_on_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pack: str
+) -> None:
+    fake = FakeModels(monkeypatch)
+    model_root = tmp_path / "models"
+    model_tree(model_root)
+    monkeypatch.setenv("CAPTURE_SESSION_MODEL_PATH", str(model_root))
+    monkeypatch.setenv("CAPTURE_SESSION_TEMP_DIR", str(tmp_path / "audio"))
+    monkeypatch.setenv("CAPTURE_SESSION_SPEECH_CONTENT", pack)
+    monkeypatch.setenv("CAPTURE_SESSION_PREFER_GPU", "1")
+    monkeypatch.delenv("CAPTURE_SESSION_SPEECH_MODEL", raising=False)
+
+    class TestAdapter(TeaAsrAdapter):
+        def __init__(self, model_path: Path, **kwargs: Any) -> None:
+            super().__init__(
+                model_path,
+                torch_module=fake._torch(),
+                transformers_module=fake._transformers(),
+                decoder=lambda *_args, **_kwargs: [0.0] * 16_000,
+                **kwargs,
+            )
+
+    def run_sessions(backend: SpeechSessionBackend, **_kwargs: Any) -> None:
+        protocol = SpeechSessionProtocol(backend)
+        decoder = SessionFrameDecoder()
+        pcm = b"\x00\x00" * 16_000
+        input_frames = (
+            encode_credit(2)
+            + encode_audio_input(DecodedAudioWindow(0, 1000, pcm))
+            + encode_audio_input(DecodedAudioWindow(1000, 2000, pcm))
+            + encode_control(SessionFrameType.FINISH)
+        )
+        for start, expected_count in (
+            (_start(expectedTerms=["霧禾環", "澄梧塔"]), 2),
+            (_start("session-2"), None),
+        ):
+            responses = [
+                output
+                for frame in decoder.feed(start + input_frames)
+                for response in protocol.handle(frame)
+                for output in decoder.feed(response)
+            ]
+            assert responses[-1].frame_type is SessionFrameType.COMPLETED
+            engines = [
+                json.loads(frame.payload)["extractionEngine"]
+                for frame in responses
+                if frame.frame_type is SessionFrameType.SEALED_SEGMENT
+            ]
+            assert engines
+            assert all(engine.get("expectedTermCount") == expected_count for engine in engines)
+            assert all(
+                "霧禾環" not in json.dumps(json.loads(frame.payload), ensure_ascii=False)
+                for frame in responses
+            )
+
+    monkeypatch.setattr(speech_main, "TeaAsrAdapter", TestAdapter)
+    monkeypatch.setattr(speech_main, "_import_speech_runtime", lambda: None)
+    monkeypatch.setattr("capture_runtime.workers.speech_session_server.serve_session", run_sessions)
+
+    speech_main._session()
+
+    assert fake.transcription_options == [
+        {"prompt": "錄音中可能出現的專有名詞：霧禾環、澄梧塔"},
+        {"prompt": "錄音中可能出現的專有名詞：霧禾環、澄梧塔"},
+        {},
+        {},
+    ]
 
 
 def test_session_protocol_adds_only_allowlisted_failure_context() -> None:

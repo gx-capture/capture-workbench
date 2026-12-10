@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import wave
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ class SpeechRecognitionWindowTranscriber:
         temp_dir: Path,
         sample_rate: int = 16_000,
         language: str | None = None,
+        expected_terms: list[str] | None = None,
     ) -> None:
         if sample_rate <= 0:
             raise ValueError("Speech recognition sample rate must be positive")
@@ -39,6 +41,7 @@ class SpeechRecognitionWindowTranscriber:
         self.temp_dir = temp_dir
         self.sample_rate = sample_rate
         self.language = language
+        self._expected_terms = expected_terms
         # Provenance times the whole recording, so add up every window.
         self._elapsed_ms = 0
         self._stage_ms: dict[str, int] = {}
@@ -62,6 +65,7 @@ class SpeechRecognitionWindowTranscriber:
                 path,
                 should_cancel=lambda: False,
                 language=self.language,
+                expected_terms=self._expected_terms,
             )
             self._elapsed_ms += result.elapsed_ms or 0
             for stage, milliseconds in (result.stage_ms or {}).items():
@@ -78,8 +82,10 @@ class SpeechRecognitionWindowTranscriber:
                     device=result.device,
                     elapsed_ms=self._elapsed_ms if result.elapsed_ms is not None else None,
                     stage_ms=dict(self._stage_ms) or None,
+                    expected_term_count=len(self._expected_terms or ()) or None,
                 ),
-                warnings=(result.warning,) if result.warning else (),
+                warnings=(result.device_warning,) if result.device_warning else (),
+                recognition_issues=result.recognition_issues,
             )
         finally:
             path.unlink(missing_ok=True)
@@ -107,25 +113,23 @@ class ProgressiveSpeechWorkerBackend:
         return tuple(self._with_provenance(self.session.consume_window(window)))
 
     def finish(self) -> Iterable[ProgressiveSessionEvent]:
-        return tuple(self._with_provenance(self.session.finish()))
+        try:
+            return tuple(self._with_provenance(self.session.finish()))
+        finally:
+            self._session = None
 
     def cancel(self) -> None:
-        self.session.cancel()
+        try:
+            self.session.cancel()
+        finally:
+            self._session = None
 
     def _with_provenance(
         self,
         events: Iterable[ProgressiveSessionEvent],
     ) -> Iterable[ProgressiveSessionEvent]:
         for event in events:
-            yield ProgressiveSessionEvent(
-                event_type=event.event_type,
-                stage=event.stage,
-                partial_revision=event.partial_revision,
-                covered_until_ms=event.covered_until_ms,
-                segments=event.segments,
-                error=event.error,
-                extraction_engine=self.session.extraction_engine,
-            )
+            yield replace(event, extraction_engine=self.session.extraction_engine)
 
 
 __all__ = [

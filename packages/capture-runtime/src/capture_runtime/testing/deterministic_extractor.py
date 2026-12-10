@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 from collections.abc import Callable
 from pathlib import Path
+from typing import Unpack
 
 from capture_runtime._pdf_source import PdfPageSelectionError
 from capture_runtime.capture.infrastructure.capture_extraction import CaptureExtractionOutcome
@@ -27,6 +28,7 @@ from capture_runtime.contracts import (
     project_source_text,
 )
 from capture_runtime.pdf_page_selection import is_pdf_page_selection
+from capture_runtime.speech.application.use_cases import SpeechCaptureOptions
 
 
 def _engine_digest(engine: str, model: str) -> str:
@@ -54,7 +56,7 @@ class DeterministicCaptureExtractor:
         ocr_progress: Callable[[int, int], None] | None = None,
         identify_speakers: bool = False,
         staged_progress: Callable[[str, int], None] | None = None,
-        spoken_language: str | None = None,
+        **speech_options: Unpack[SpeechCaptureOptions],
     ) -> CaptureExtractionOutcome:
         if isinstance(content, Path):
             with content.open("rb") as recording:
@@ -92,6 +94,7 @@ class DeterministicCaptureExtractor:
                 model="deterministic-speech-v1",
                 digest=_engine_digest("speech-recognition", "deterministic-speech-v1"),
                 device="fake",
+                expected_term_count=len(speech_options.get("expected_terms") or ()) or None,
             )
         else:
             source_pages = [part.strip() for part in text.split("\f")]

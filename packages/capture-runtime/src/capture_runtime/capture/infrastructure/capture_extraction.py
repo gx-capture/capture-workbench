@@ -13,7 +13,7 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Literal, Protocol, Unpack, cast
 
 from capture_runtime._pdf_source import (
     PdfPageSelectionError,
@@ -54,6 +54,7 @@ from capture_runtime.contracts import (
     PageLocator,
     RawCapture,
     RawCaptureSegment,
+    RecognitionIssue,
     TimeLocator,
     project_source_text,
 )
@@ -109,7 +110,7 @@ from capture_runtime.provisioning.infrastructure.engine_installation import (
     RequirementResolutionTimeoutError,
     SpeechModelNotInstalledError,
 )
-from capture_runtime.speech.application.use_cases import TranscribeAudio
+from capture_runtime.speech.application.use_cases import SpeechCaptureOptions, TranscribeAudio
 from capture_runtime.worker_client import InstalledEngine
 from capture_runtime.worker_probe import EngineRuntimeUnavailableError
 from capture_runtime.worker_process import (
@@ -232,7 +233,7 @@ class CaptureExtractor(Protocol):
         ocr_progress: Callable[[int, int], None] | None = None,
         identify_speakers: bool = False,
         staged_progress: Callable[[str, int], None] | None = None,
-        spoken_language: str | None = None,
+        **speech_options: Unpack[SpeechCaptureOptions],
     ) -> CaptureExtractionOutcome: ...
 
 
@@ -488,7 +489,7 @@ class StandaloneRuntimeCaptureExtractor:
         ocr_progress: Callable[[int, int], None] | None = None,
         identify_speakers: bool = False,
         staged_progress: Callable[[str, int], None] | None = None,
-        spoken_language: str | None = None,
+        **speech_options: Unpack[SpeechCaptureOptions],
     ) -> CaptureExtractionOutcome:
         if self.engine_manager is not None:
             return await self._extract_with_workers(
@@ -499,7 +500,7 @@ class StandaloneRuntimeCaptureExtractor:
                 ocr_progress=ocr_progress,
                 identify_speakers=identify_speakers,
                 staged_progress=staged_progress,
-                spoken_language=spoken_language,
+                **speech_options,
             )
         if identify_speakers or isinstance(content, Path):
             raise ExtractionRuntimeUnavailableError(
@@ -512,7 +513,7 @@ class StandaloneRuntimeCaptureExtractor:
                 source,
                 cancel_event,
                 pdf_page_numbers,
-                spoken_language,
+                **speech_options,
             )
         except InterruptedError as error:
             raise asyncio.CancelledError from error
@@ -527,7 +528,7 @@ class StandaloneRuntimeCaptureExtractor:
         ocr_progress: Callable[[int, int], None] | None = None,
         identify_speakers: bool = False,
         staged_progress: Callable[[str, int], None] | None = None,
-        spoken_language: str | None = None,
+        **speech_options: Unpack[SpeechCaptureOptions],
     ) -> CaptureExtractionOutcome:
         sniffed = self.sniff(self._source_prefix(content))
         self._checkpoint(cancel_event)
@@ -537,6 +538,7 @@ class StandaloneRuntimeCaptureExtractor:
         execution_proof: OcrExecutionDeviceProofV1 | None = None
         diarization_engine: CaptureEngine | None = None
         speakers: list[CaptureSpeaker] = []
+        recognition_issues: list[RecognitionIssue] = []
         duration_ms: int | None = None
         suggested_requirement_ids: set[str] = set()
         try:
@@ -649,26 +651,20 @@ class StandaloneRuntimeCaptureExtractor:
                     SPEECH_RECOGNITION_REQUIREMENT_ID,
                     content,
                     sniffed.media_type,
-                    {
-                        "maxDurationMs": self.config.max_audio_duration_ms,
-                        "preferGpu": self.config.speech_prefer_gpu,
-                        "allowCpuFallback": self.config.speech_recognition_allow_cpu_fallback,
-                        **({"wordTimestamps": True} if identify_speakers else {}),
-                        **({"language": spoken_language} if spoken_language else {}),
-                        **(
-                            {"model": self.config.speech_recognition_model}
-                            if self.config.speech_recognition_model != "auto"
-                            else {}
-                        ),
-                    },
+                    self._speech_worker_options(identify_speakers, **speech_options),
                     cancel_event,
                     progress=_stage_progress(staged_progress, "transcribing", 0, 450),
                     timeout_seconds=audio_run_timeout_seconds(
                         content, self.config.max_audio_duration_ms
                     ),
                 )
-                engine = self._capture_engine(speech_result, expected_engine="speech-recognition")
+                engine = self._capture_engine(
+                    speech_result,
+                    expected_engine="speech-recognition",
+                    expected_term_count=len(speech_options.get("expected_terms") or ()) or None,
+                )
                 warnings = list(speech_result.warnings)
+                recognition_issues = list(speech_result.recognition_issues)
                 if identify_speakers:
                     diarization = await self._run_diarization(
                         content,
@@ -715,6 +711,7 @@ class StandaloneRuntimeCaptureExtractor:
                 list[CaptureRequirementId], sorted(suggested_requirement_ids)
             ),
             warnings=_unique_warnings(warnings),
+            recognition_issues=recognition_issues,
             ocr_page_scope=ocr_page_scope,
             created_at=self._clock.now(),
         )
@@ -1207,8 +1204,29 @@ class StandaloneRuntimeCaptureExtractor:
             for page in progress.pages
         )
 
+    def _speech_worker_options(
+        self, identify_speakers: bool, **speech_options: Unpack[SpeechCaptureOptions]
+    ) -> dict[str, object]:
+        spoken_language = speech_options.get("spoken_language")
+        expected_terms = speech_options.get("expected_terms")
+        return {
+            "maxDurationMs": self.config.max_audio_duration_ms,
+            "preferGpu": self.config.speech_prefer_gpu,
+            "allowCpuFallback": self.config.speech_recognition_allow_cpu_fallback,
+            **({"wordTimestamps": True} if identify_speakers else {}),
+            **({"language": spoken_language} if spoken_language else {}),
+            **({"expectedTerms": expected_terms} if expected_terms is not None else {}),
+            **(
+                {"model": self.config.speech_recognition_model}
+                if self.config.speech_recognition_model != "auto"
+                else {}
+            ),
+        }
+
     @staticmethod
-    def _capture_engine(result: WorkerRunResult, *, expected_engine: str) -> CaptureEngine:
+    def _capture_engine(
+        result: WorkerRunResult, *, expected_engine: str, expected_term_count: int | None = None
+    ) -> CaptureEngine:
         if result.engine != expected_engine:
             raise ValueError("worker returned incompatible engine provenance")
         if expected_engine == "text-recognition" and result.device not in {
@@ -1223,6 +1241,7 @@ class StandaloneRuntimeCaptureExtractor:
             device=result.device,
             elapsed_ms=result.elapsed_ms if expected_engine == "speech-recognition" else None,
             stage_ms=result.stage_ms if expected_engine == "speech-recognition" else None,
+            expected_term_count=expected_term_count,
         )
 
     def _capture_ocr_provenance(self, result: WorkerRunResult) -> OcrProvenance:
@@ -1300,11 +1319,12 @@ class StandaloneRuntimeCaptureExtractor:
         source: CaptureSource,
         cancel_event: asyncio.Event,
         pdf_page_numbers: tuple[int, ...] | None = None,
-        spoken_language: str | None = None,
+        **speech_options: Unpack[SpeechCaptureOptions],
     ) -> CaptureExtractionOutcome:
         sniffed = self.sniff(content)
         self._checkpoint(cancel_event)
         ocr_page_scope: OcrPageScope | None = None
+        recognition_issues: list[RecognitionIssue] = []
         if sniffed.kind is CaptureSourceKind.PDF:
             segments, ocr_projection = self._extract_pdf(
                 content,
@@ -1340,8 +1360,8 @@ class StandaloneRuntimeCaptureExtractor:
         else:
             if pdf_page_numbers is not None:
                 raise ValueError("PDF page selection is only valid for PDF sources.")
-            segments, engine, warnings = self._extract_audio(
-                content, source.media_type, cancel_event, spoken_language
+            segments, engine, warnings, recognition_issues = self._extract_audio(
+                content, source.media_type, cancel_event, **speech_options
             )
             ocr_projection = None
         self._checkpoint(cancel_event)
@@ -1351,6 +1371,7 @@ class StandaloneRuntimeCaptureExtractor:
             source_text=project_source_text(segments),
             extraction_engine=engine,
             warnings=warnings,
+            recognition_issues=recognition_issues,
             ocr_page_scope=ocr_page_scope,
             created_at=self._clock.now(),
         )
@@ -1440,8 +1461,8 @@ class StandaloneRuntimeCaptureExtractor:
         content: bytes,
         media_type: str,
         cancel_event: asyncio.Event,
-        spoken_language: str | None = None,
-    ) -> tuple[list[RawCaptureSegment], CaptureEngine, list[str]]:
+        **speech_options: Unpack[SpeechCaptureOptions],
+    ) -> tuple[list[RawCaptureSegment], CaptureEngine, list[str], list[RecognitionIssue]]:
         suffix = _SOURCE_SUFFIXES.get(media_type, ".audio")
         self.config.temp_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
@@ -1458,7 +1479,10 @@ class StandaloneRuntimeCaptureExtractor:
                     "Speech recognition worker is not configured."
                 )
             result = TranscribeAudio(self.speech_recognition_adapter).execute(
-                path, should_cancel=cancel_event.is_set, language=spoken_language
+                path,
+                should_cancel=cancel_event.is_set,
+                language=speech_options.get("spoken_language"),
+                expected_terms=speech_options.get("expected_terms"),
             )
         finally:
             path.unlink(missing_ok=True)
@@ -1481,8 +1505,10 @@ class StandaloneRuntimeCaptureExtractor:
                 device=result.device,
                 elapsed_ms=result.elapsed_ms,
                 stage_ms=result.stage_ms,
+                expected_term_count=len(speech_options.get("expected_terms") or ()) or None,
             ),
             warnings,
+            list(result.recognition_issues),
         )
 
     @staticmethod

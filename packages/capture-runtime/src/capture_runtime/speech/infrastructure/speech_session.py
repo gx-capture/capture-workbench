@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
 
-from capture_runtime.contracts import SPOKEN_LANGUAGES, CaptureEventType
+from pydantic import ValidationError
+
+from capture_runtime.contracts import EXPECTED_TERMS_ADAPTER, SPOKEN_LANGUAGES, CaptureEventType
 from capture_runtime.problem_registry import failure_retryable
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
@@ -184,9 +186,9 @@ class SpeechSessionProtocol:
             "overlapMs",
             "source",
         }
-        # spokenLanguage is optional; without it the speech model's default applies.
+        # With no spokenLanguage the speech model's default applies.
         if (
-            not expected <= set(metadata) <= expected | {"spokenLanguage"}
+            not expected <= set(metadata) <= expected | {"spokenLanguage", "expectedTerms"}
             or metadata["protocolVersion"] != SESSION_PROTOCOL_VERSION
         ):
             raise SpeechSessionProtocolError(
@@ -228,6 +230,8 @@ class SpeechSessionProtocol:
             raise SpeechSessionProtocolError(
                 "session_start_invalid", "Speech recognition session language is invalid."
             )
+        if "expectedTerms" in metadata:
+            metadata["expectedTerms"] = _session_expected_terms(metadata["expectedTerms"], language)
         self.backend.start(metadata)
         self._started = True
 
@@ -327,6 +331,20 @@ def _json_bytes(payload: object) -> bytes:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
+def _session_expected_terms(value: object, language: str | None) -> list[str] | None:
+    try:
+        terms = EXPECTED_TERMS_ADAPTER.validate_python(value)
+    except ValidationError:
+        raise SpeechSessionProtocolError(
+            "session_start_invalid", "Speech recognition session expected terms are invalid."
+        ) from None
+    if terms is not None and language not in (None, "zh"):
+        raise SpeechSessionProtocolError(
+            "session_start_invalid", "Speech recognition session expected terms require Chinese."
+        )
+    return terms
+
+
 def _json_object(payload: bytes) -> dict[str, Any]:
     try:
         value = json.loads(payload.decode("utf-8"))
@@ -372,7 +390,24 @@ def _event_frame(event: ProgressiveSessionEvent) -> bytes:
             ),
         )
     if event.event_type is CaptureEventType.COMPLETED:
-        return _frame(SessionFrameType.COMPLETED, _json_bytes({"stage": event.stage}))
+        return _frame(
+            SessionFrameType.COMPLETED,
+            _json_bytes(
+                {
+                    "stage": event.stage,
+                    "warnings": list(event.warnings),
+                    "recognitionIssues": [
+                        issue.model_dump(mode="json", by_alias=True)
+                        for issue in event.recognition_issues
+                    ],
+                    "extractionEngine": (
+                        event.extraction_engine.model_dump(mode="json", by_alias=True)
+                        if event.extraction_engine is not None
+                        else None
+                    ),
+                }
+            ),
+        )
     if event.event_type is CaptureEventType.FAILED:
         assert event.error is not None
         return _frame(

@@ -256,14 +256,14 @@
     "rule": "complexity",
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "validateCaptureOcrProjection",
-    "value": 41
+    "value": 40
   },
   {
     "tool": "eslint",
     "rule": "complexity",
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "validateModelShape",
-    "value": 32
+    "value": 29
   },
   {
     "tool": "eslint",
@@ -292,13 +292,6 @@
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "validateRuntimeReady",
     "value": 32
-  },
-  {
-    "tool": "eslint",
-    "rule": "complexity",
-    "file": "packages/capture-runtime-client/src/codec.ts",
-    "symbol": "validateStructuringSession",
-    "value": 20
   },
   {
     "tool": "eslint",
@@ -333,7 +326,7 @@
     "rule": "complexity",
     "file": "packages/capture-workbench-ui/src/lib/capture-helpers.ts",
     "symbol": "validateStructuringCandidateImpl",
-    "value": 42
+    "value": 38
   },
   {
     "tool": "eslint",
@@ -396,14 +389,14 @@
     "rule": "max-lines",
     "file": "apps/capture-workbench/src/app/services/desktop-capture.service.ts",
     "symbol": "<file>",
-    "value": 677
+    "value": 664
   },
   {
     "tool": "eslint",
     "rule": "max-lines",
     "file": "apps/capture-workbench/src/app/services/result-review.store.ts",
     "symbol": "<file>",
-    "value": 629
+    "value": 628
   },
   {
     "tool": "eslint",
@@ -417,7 +410,7 @@
     "rule": "max-lines",
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "<file>",
-    "value": 924
+    "value": 917
   },
   {
     "tool": "eslint",
@@ -473,14 +466,14 @@
     "rule": "max-lines-per-function",
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "validateCaptureOcrProjection",
-    "value": 128
+    "value": 123
   },
   {
     "tool": "eslint",
     "rule": "max-lines-per-function",
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "validateModelShape",
-    "value": 65
+    "value": 61
   },
   {
     "tool": "eslint",
@@ -515,14 +508,14 @@
     "rule": "max-lines-per-function",
     "file": "packages/capture-runtime-client/src/private/streaming.ts",
     "symbol": "startCapture",
-    "value": 107
+    "value": 105
   },
   {
     "tool": "eslint",
     "rule": "max-lines-per-function",
     "file": "packages/capture-workbench-ui/src/lib/capture-helpers.ts",
     "symbol": "validateStructuringCandidateImpl",
-    "value": 133
+    "value": 122
   },
   {
     "tool": "eslint",
@@ -746,14 +739,14 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/capture/application/streaming_capture_service.py",
     "symbol": "StreamingCaptureService._extract_finalized_source",
-    "value": 20
+    "value": 18
   },
   {
     "tool": "ruff",
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/capture/application/streaming_capture_service.py",
     "symbol": "StreamingCaptureService._process",
-    "value": 33
+    "value": 28
   },
   {
     "tool": "ruff",
@@ -767,7 +760,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/capture/infrastructure/capture_extraction.py",
     "symbol": "StandaloneRuntimeCaptureExtractor._extract_with_workers",
-    "value": 20
+    "value": 19
   },
   {
     "tool": "ruff",
@@ -921,7 +914,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/progressive_capture.py",
     "symbol": "ProgressiveCaptureProcessor.process",
-    "value": 29
+    "value": 28
   },
   {
     "tool": "ruff",
@@ -935,14 +928,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/speech_recognition.py",
     "symbol": "TeaAsrAdapter._attempt",
-    "value": 22
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/speech_worker_result.py",
-    "symbol": "parse_run_result",
-    "value": 16
+    "value": 20
   },
   {
     "tool": "ruff",
@@ -984,7 +970,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/workers/ocr_main.py",
     "symbol": "_run",
-    "value": 27
+    "value": 26
   },
   {
     "tool": "ruff",
@@ -998,7 +984,7 @@
     "rule": "PLR0913",
     "file": "packages/capture-runtime-client-python/src/capture_runtime_client/client.py",
     "symbol": "CaptureRuntimeClient.upload_path",
-    "value": 9
+    "value": 8
   },
   {
     "tool": "ruff",
@@ -1054,7 +1040,7 @@
     "rule": "PLR0913",
     "file": "packages/capture-runtime/src/capture_runtime/capture/infrastructure/capture_extraction.py",
     "symbol": "CaptureExtractor.extract",
-    "value": 8
+    "value": 7
   },
   {
     "tool": "ruff",
@@ -1068,7 +1054,7 @@
     "rule": "PLR0913",
     "file": "packages/capture-runtime/src/capture_runtime/capture/infrastructure/capture_extraction.py",
     "symbol": "StandaloneRuntimeCaptureExtractor._extract_with_workers",
-    "value": 8
+    "value": 7
   },
   {
     "tool": "ruff",
@@ -1096,7 +1082,7 @@
     "rule": "PLR0913",
     "file": "packages/capture-runtime/src/capture_runtime/capture/infrastructure/capture_extraction.py",
     "symbol": "StandaloneRuntimeCaptureExtractor.extract",
-    "value": 8
+    "value": 7
   },
   {
     "tool": "ruff",
@@ -1304,13 +1290,6 @@
   {
     "tool": "ruff",
     "rule": "PLR0913",
-    "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/progressive_capture.py",
-    "symbol": "ProgressiveCaptureProcessor.process",
-    "value": 6
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR0913",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/progressive_decoder.py",
     "symbol": "PyAVFileDecoder.__init__",
     "value": 7
@@ -1327,7 +1306,7 @@
     "rule": "PLR0913",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/speech_recognition.py",
     "symbol": "TeaAsrAdapter._attempt",
-    "value": 8
+    "value": 6
   },
   {
     "tool": "ruff",
@@ -1460,7 +1439,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/capture/application/streaming_capture_service.py",
     "symbol": "StreamingCaptureService._process",
-    "value": 85
+    "value": 71
   },
   {
     "tool": "ruff",
@@ -1544,7 +1523,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/progressive_capture.py",
     "symbol": "ProgressiveCaptureProcessor.process",
-    "value": 106
+    "value": 104
   },
   {
     "tool": "ruff",
@@ -1558,7 +1537,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/speech_recognition.py",
     "symbol": "TeaAsrAdapter._attempt",
-    "value": 109
+    "value": 103
   },
   {
     "tool": "ruff",
@@ -1593,7 +1572,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/workers/ocr_main.py",
     "symbol": "_run",
-    "value": 94
+    "value": 91
   },
   {
     "tool": "ruff",
