@@ -15,6 +15,13 @@
   the raw capture. Hosts can use each range to offer playback for review.
   Human-readable summaries remain in `warnings`.
 
+### Fixed
+
+- With `identifySpeakers: true`, words whose start and end round to the same
+  millisecond take a speaker from the diarization turns or neighboring words.
+  This avoids splitting a transcript row around a word assigned to the same
+  speaker. Hosts can consume the resulting rows through the existing contract.
+
 ### Compatibility policy
 
 Capture Workbench follows an explicit 0.x compatibility policy:
