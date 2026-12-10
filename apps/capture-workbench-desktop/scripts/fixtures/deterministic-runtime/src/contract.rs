@@ -475,7 +475,7 @@ impl FixtureState {
         {
             return validation_error("Capture start metadata is invalid.");
         }
-        let expected_term_count = match normalize_expected_terms(&mut payload, &ingestion.kind) {
+        let expected_term_count = match validate_expected_terms(&mut payload, &ingestion.kind) {
             Ok(count) => count,
             Err(message) => return validation_error(message),
         };
@@ -1124,10 +1124,7 @@ fn build_result(raw: &Value, target_language: Option<&str>) -> Value {
     })
 }
 
-fn normalize_expected_terms(
-    payload: &mut Value,
-    kind: &str,
-) -> Result<Option<usize>, &'static str> {
+fn validate_expected_terms(payload: &mut Value, kind: &str) -> Result<Option<usize>, &'static str> {
     let value = &payload["expectedTerms"];
     if value.is_null() {
         if let Some(fields) = payload.as_object_mut() {
@@ -1144,26 +1141,23 @@ fn normalize_expected_terms(
         .as_array()
         .filter(|terms| (1..=20).contains(&terms.len()))
         .ok_or("Expected terms must be an array of 1 to 20 strings.")?;
-    let mut normalized = Vec::with_capacity(terms.len());
+    // Terms are checked as sent, never trimmed, like the runtime's validator.
     let mut seen = HashSet::new();
     for term in terms {
-        let term = term.as_str().unwrap_or_default().trim();
+        let term = term.as_str().unwrap_or_default();
         if !(1..=64).contains(&term.chars().count())
+            || term.trim() != term
             || term.chars().any(|character| {
                 character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
             })
             || !seen.insert(term)
         {
             return Err(
-                "Expected terms must be unique strings of 1 to 64 characters without control characters or line breaks.",
+                "Expected terms must be unique strings of 1 to 64 characters without surrounding whitespace, control characters or line breaks.",
             );
         }
-        normalized.push(term);
     }
-    let count = normalized.len();
-    let normalized = json!(normalized);
-    payload["expectedTerms"] = normalized;
-    Ok(Some(count))
+    Ok(Some(terms.len()))
 }
 
 fn validation_error(message: &str) -> Response {

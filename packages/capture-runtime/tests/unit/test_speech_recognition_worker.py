@@ -175,7 +175,7 @@ def test_one_pass_worker_prompts_speech_recognition_with_speaker_timestamps(
     options = request.payload["options"]
     options["wordTimestamps"] = True
     if with_terms:
-        options["expectedTerms"] = [" 霧禾環 ", "澄梧塔"]
+        options["expectedTerms"] = ["霧禾環", "澄梧塔"]
     fake = FakeModels(monkeypatch)
 
     result, _, _ = _run_with_factory(monkeypatch, request, fail_cuda=False, fake=fake)

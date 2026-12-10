@@ -64,7 +64,7 @@ sequenceDiagram
 
 主機可在 `StartCapture.expectedTerms` 傳入這段錄音可能出現的詞彙。請只傳這段錄音可能出現的詞，避免傳入整份詞彙表。此欄位只接受中文錄音，`spokenLanguage` 可省略或設為 `zh`，量測也只涵蓋中文。
 
-清單接受 1 到 20 個詞，每個詞去除前後空白後須有 1 到 64 個字元，且不得有控制字元、換行或重複的詞。省略欄位或傳入 null 時沿用原本的辨識方式。runtime 依清單順序組成提示，在分窗與說話者分離兩條路徑都交給語音辨識。在[合成中文語音量測](../../.agents/RESEARCH/speech-recognition-expected-terms-2026-12-09.md#conclusion)中，提示帶來的改善有限，正確寫出的詞約一半或更少。
+清單接受 1 到 20 個詞，每個詞須有 1 到 64 個字元，前後不得有空白，且不得有控制字元、換行或重複的詞。runtime 依送出的原樣檢查，不會去除空白，因此結構描述的長度與不重複限制和 runtime 的檢查相同；結構描述另以 `pattern` 排除控制字元與換行，但無法完整表達字元限制，實際以 runtime 的驗證為準。省略欄位或傳入 null 時沿用原本的辨識方式。runtime 依清單順序組成提示，在分窗與說話者分離兩條路徑都交給語音辨識。在[合成中文語音量測](../../.agents/RESEARCH/speech-recognition-expected-terms-2026-12-09.md#conclusion)中，提示帶來的改善有限，正確寫出的詞約一半或更少。
 
 預期詞彙隨該次擷取的請求保存，擷取刪除或到期時一併移除。語音擷取出處僅記錄 `expectedTermCount`，逐字稿仍呈現模型辨識的內容。
 

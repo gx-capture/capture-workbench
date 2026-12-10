@@ -64,18 +64,28 @@ SPOKEN_LANGUAGES: Final[frozenset[str]] = frozenset(get_args(SpokenLanguage))
 def _validate_expected_term(value: str) -> str:
     if any(unicodedata.category(character) in {"Cc", "Cs", "Zl", "Zp"} for character in value):
         raise ValueError("Expected terms must contain neither control characters nor line breaks.")
+    if value != value.strip():
+        raise ValueError("Expected terms must not begin or end with whitespace.")
     return value
 
 
 def _unique_expected_terms(values: list[str]) -> list[str]:
     if len(set(values)) != len(values):
-        raise ValueError("Expected terms must be unique after trimming.")
+        raise ValueError("Expected terms must be unique.")
     return values
 
 
+# The published schema's approximation of _validate_expected_term: it rejects C0 and C1
+# control characters and the line and paragraph separators. A JSON Schema regex cannot
+# reject lone surrogates (Cs) or surrounding whitespace the same way in every engine, so
+# the validator stays the rule that runs.
+EXPECTED_TERM_SCHEMA_PATTERN: Final = r"^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]*$"
+# A term is checked as sent, never trimmed, so the schema's minLength, maxLength and
+# uniqueItems state the same rule as the validator.
 ExpectedTerm = Annotated[
     str,
-    StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=64),
+    StringConstraints(strict=True, strip_whitespace=False, min_length=1, max_length=64),
+    Field(json_schema_extra={"pattern": EXPECTED_TERM_SCHEMA_PATTERN}),
     AfterValidator(_validate_expected_term),
 ]
 ExpectedTerms = Annotated[
@@ -841,8 +851,10 @@ class StartCapture(StrictModel):
         exclude_if=lambda value: value is None,
         description=(
             "Expected terms likely to occur in this Chinese recording (zh or omitted language). "
-            "Supply 1 to 20 distinct terms, each 1 to 64 characters after trimming, without "
-            "control characters or line breaks. The effect was measured only on Chinese. "
+            "Supply 1 to 20 distinct terms, each 1 to 64 characters, without surrounding "
+            "whitespace, control characters or line breaks; terms are checked as sent, never "
+            "trimmed. The item pattern approximates the character rule; the runtime validator "
+            "is the authority. The effect was measured only on Chinese. "
             "Omit or send null to use no terms."
         ),
     )

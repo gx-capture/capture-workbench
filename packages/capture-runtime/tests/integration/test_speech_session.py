@@ -280,7 +280,7 @@ def test_progressive_session_prompts_every_window_and_clears_terms_on_reuse(
             + encode_control(SessionFrameType.FINISH)
         )
         for start, expected_count in (
-            (_start(expectedTerms=[" 霧禾環 ", "澄梧塔"]), 2),
+            (_start(expectedTerms=["霧禾環", "澄梧塔"]), 2),
             (_start("session-2"), None),
         ):
             responses = [

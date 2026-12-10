@@ -6,6 +6,7 @@ tests, so a field the runtime adds must be accepted by every SDK.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,7 +39,10 @@ from capture_runtime.contracts import (
     project_source_text,
 )
 from capture_runtime.structuring.infrastructure.contracts import StructuringValidationError
-from capture_runtime.structuring.infrastructure.structuring import validate_structuring_candidate
+from capture_runtime.structuring.infrastructure.structuring import (
+    structure_capture,
+    validate_structuring_candidate,
+)
 
 SAMPLES = Path(__file__).parents[1] / "fixtures" / "speaker-wire-samples.json"
 CREATED = datetime(2026, 10, 13, 8, 0, tzinfo=UTC)
@@ -273,6 +277,38 @@ def test_structuring_preserves_the_raw_recognition_issues() -> None:
     assert error.value.issues == [
         {"location": ["recognitionIssues"], "message": "must equal raw capture"}
     ]
+
+
+@pytest.mark.parametrize("end_ms", [1_000, 500])
+@pytest.mark.parametrize("invalid", ["rawCapture", "captureDocument"])
+def test_structuring_rejects_recognition_issue_ranges_that_do_not_end_after_they_start(
+    end_ms: int, invalid: str
+) -> None:
+    samples = wire_samples()
+    issues = [
+        samples["rawCapture"]["recognitionIssues"][0],
+        {
+            "code": "repetition_stopped",
+            "locator": {"kind": "time", "startMs": 1_000, "endMs": end_ms},
+        },
+    ]
+    samples[invalid]["recognitionIssues"] = issues
+    raw, document = samples["rawCapture"], samples["captureDocument"]
+
+    with pytest.raises(StructuringValidationError) as error:
+        validate_structuring_candidate(document, raw)
+    assert [issue["location"] for issue in error.value.issues] == [
+        ["recognitionIssues", "1", "locator"]
+    ]
+    if invalid == "rawCapture":
+
+        def unused_generation(*_: object) -> bytes:
+            raise AssertionError("the raw capture is rejected before structuring")
+
+        with pytest.raises(StructuringValidationError, match="RawCapture"):
+            asyncio.run(
+                structure_capture(raw, llm_generate=unused_generation, structuring_engine={})
+            )
 
 
 if __name__ == "__main__":

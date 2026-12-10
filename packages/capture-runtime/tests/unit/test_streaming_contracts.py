@@ -5,6 +5,7 @@ import hashlib
 from datetime import UTC, datetime
 
 import pytest
+from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 from capture_runtime.capture.infrastructure.streaming import (
@@ -189,7 +190,11 @@ def test_pdf_page_selection_accepts_500_pages_spread_over_a_longer_source() -> N
         [f"霧禾環{index}" for index in range(21)],
         ["霧" * 65],
         ["　 "],
-        ["霧禾環", " 霧禾環 "],
+        ["霧禾環", "霧禾環"],
+        [" 霧禾環"],
+        ["霧禾環 "],
+        ["　霧禾環"],
+        ["霧" * 64 + " "],
         ["霧禾環", 7],
         ["霧禾環\n澄梧塔"],
         ["霧禾環\u2028澄梧塔"],
@@ -208,15 +213,42 @@ def test_expected_terms_reject_invalid_lists_without_echoing_the_input(terms: ob
         )
     assert error.value.errors()[0]["loc"][0] == "expectedTerms"
     assert "霧禾環" not in str(error.value)
-    assert "霧" * 65 not in str(error.value)
+    assert "霧" * 64 not in str(error.value)
 
 
-def test_expected_terms_are_trimmed_in_order_and_may_be_omitted_or_null() -> None:
+@pytest.mark.parametrize(
+    "terms",
+    [
+        ["霧禾環", "澄梧塔"],
+        ["霧" * 64],
+        ["霧" * 65],
+        [""],
+        ["霧禾環", "霧禾環"],
+        # Not a final line break: Python's `$` also matches before one, unlike the
+        # ECMA-262 regex dialect JSON Schema patterns use.
+        ["霧禾環\n澄梧塔"],
+        ["\x00霧禾環"],
+        ["霧禾環\x85澄梧塔"],
+        ["霧禾環" + chr(0x2029)],
+    ],
+)
+def test_expected_terms_schema_states_the_rule_the_model_runs(terms: list[str]) -> None:
     request = {"clientRequestId": "request", "ingestionId": "ingestion", "structuringMode": "host"}
-    terms = ["澄梧塔", "霧" * 64, *(f"霧禾環{index}" for index in range(18))]
-    parsed = StartCapture.model_validate(
-        {**request, "expectedTerms": [f"　{term} " for term in terms]}
-    )
+    payload = {**request, "expectedTerms": terms}
+    schema_accepts = Draft202012Validator(StartCapture.model_json_schema()).is_valid(payload)
+    try:
+        StartCapture.model_validate(payload)
+    except ValidationError:
+        model_accepts = False
+    else:
+        model_accepts = True
+    assert schema_accepts is model_accepts
+
+
+def test_expected_terms_are_kept_as_sent_in_order_and_may_be_omitted_or_null() -> None:
+    request = {"clientRequestId": "request", "ingestionId": "ingestion", "structuringMode": "host"}
+    terms = ["澄梧塔", "霧" * 64, "霧 禾環", *(f"霧禾環{index}" for index in range(17))]
+    parsed = StartCapture.model_validate({**request, "expectedTerms": terms})
     assert parsed.expected_terms == terms
     assert parsed.model_dump(by_alias=True)["expectedTerms"] == terms
     assert "澄梧塔" not in repr(parsed)

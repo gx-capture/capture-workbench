@@ -20,6 +20,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import ValidationError
 
 from capture_runtime.contract_set import default_contract_bundle
+from capture_runtime.contracts import TimeLocator
 from capture_runtime.structuring.domain.session import BatchPlanningPolicy
 
 from .constants import (
@@ -316,15 +317,41 @@ def _load_contract_schema(name: str) -> dict[str, object]:
     raise ValueError(f"Unknown runtime contract schema: {name}")
 
 
-def _validate_schema(value: Mapping[str, object], name: str) -> None:
-    """Validate one wire object against the runtime-pinned contract schema."""
+def _recognition_issue_locator_issues(value: Mapping[str, object]) -> list[dict[str, object]]:
+    """Check each recognition issue's time range, which a JSON Schema cannot express."""
+
+    issues = value.get("recognitionIssues")
+    if not isinstance(issues, list):
+        return []
+    problems: list[dict[str, object]] = []
+    for index, issue in enumerate(issues):
+        locator = issue.get("locator") if isinstance(issue, Mapping) else None
+        if locator is None:
+            continue
+        try:
+            TimeLocator.model_validate(locator)
+        except ValidationError as error:
+            problems.extend(
+                {
+                    "location": ["recognitionIssues", str(index), "locator"],
+                    "message": str(detail["msg"]),
+                }
+                for detail in error.errors()
+            )
+    return problems
+
+
+def _validate_wire_contract(value: Mapping[str, object], name: str) -> None:
+    """Validate one wire object against the runtime-pinned contract schema, and the
+    recognition issue ranges that the schema alone accepts even when end <= start."""
 
     validator = Draft202012Validator(_load_contract_schema(name), format_checker=FormatChecker())
     errors = sorted(validator.iter_errors(value), key=lambda error: list(error.absolute_path))
-    if errors:
+    issues = _schema_error_issues(errors) if errors else _recognition_issue_locator_issues(value)
+    if issues:
         raise StructuringValidationError(
             f"structuring output does not satisfy {name}",
-            issues=_schema_error_issues(errors),
+            issues=issues,
         )
 
 
@@ -336,8 +363,8 @@ def validate_structuring_candidate(
 
     document = _decode_candidate(candidate)
     raw_wire = _wire(raw)
-    _validate_schema(raw_wire, "RawCapture")
-    _validate_schema(document, "CaptureDocument")
+    _validate_wire_contract(raw_wire, "RawCapture")
+    _validate_wire_contract(document, "CaptureDocument")
 
     mismatches: list[str] = []
     provenance = {
@@ -508,7 +535,7 @@ async def structure_capture(
     """Structure a raw capture through a host-owned ``llm_generate`` callback."""
 
     raw_wire = _wire(raw)
-    _validate_schema(raw_wire, "RawCapture")
+    _validate_wire_contract(raw_wire, "RawCapture")
     raw_segments = raw_wire.get("segments")
     if not isinstance(raw_segments, list):
         raise StructuringValidationError("raw capture segments must be an array")
