@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 SPEAKER_LABEL: Final = re.compile(r"[A-Za-z0-9_]{1,32}")
@@ -63,15 +63,50 @@ class SpeakerSample:
 def _covering(
     spans: Sequence[tuple[int, int]], turns: Sequence[SpeakerTurn]
 ) -> Iterator[list[SpeakerTurn]]:
+    """Yield overlapping turns or turns containing a point, in start-time order."""
     ordered = sorted(turns, key=lambda turn: (turn.start_ms, turn.end_ms, turn.speaker))
     cursor = 0
     active: list[SpeakerTurn] = []
     for start_ms, end_ms in spans:
-        while cursor < len(ordered) and ordered[cursor].start_ms < end_ms:
+        while cursor < len(ordered) and ordered[cursor].start_ms <= end_ms:
             active.append(ordered[cursor])
             cursor += 1
-        active = [turn for turn in active if turn.end_ms > start_ms]
-        yield [turn for turn in active if turn.start_ms < end_ms and end_ms > start_ms]
+        active = [turn for turn in active if turn.end_ms >= start_ms]
+        if start_ms == end_ms:
+            yield [turn for turn in active if turn.start_ms <= start_ms]
+        else:
+            yield [turn for turn in active if turn.start_ms < end_ms and turn.end_ms > start_ms]
+
+
+def _speaker_by_overlap(start_ms: int, end_ms: int, primary: Sequence[SpeakerTurn]) -> str | None:
+    scores: dict[str, int] = {}
+    for turn in primary:
+        shared = min(end_ms, turn.end_ms) - max(start_ms, turn.start_ms)
+        scores[turn.speaker] = scores.get(turn.speaker, 0) + shared
+    best = max(scores.values(), default=0)
+    winners = [name for name, score in scores.items() if score == best]
+    return winners[0] if len(winners) == 1 else None
+
+
+def _speaker_assignment(
+    speaker: str | None, start_ms: int, end_ms: int, audible: Sequence[SpeakerTurn]
+) -> SpeakerAssignment:
+    overlap = any(
+        left.speaker != right.speaker
+        and (
+            max(left.start_ms, right.start_ms) < min(left.end_ms, right.end_ms)
+            if start_ms == end_ms
+            else max(start_ms, left.start_ms, right.start_ms)
+            < min(end_ms, left.end_ms, right.end_ms)
+        )
+        for index, left in enumerate(audible)
+        for right in audible[index + 1 :]
+    )
+    return SpeakerAssignment(
+        speaker=speaker,
+        candidates=tuple(sorted({turn.speaker for turn in audible})),
+        overlap=overlap,
+    )
 
 
 def assign_speakers(
@@ -79,35 +114,32 @@ def assign_speakers(
     exclusive_turns: Sequence[SpeakerTurn],
     turns: Sequence[SpeakerTurn],
 ) -> list[SpeakerAssignment]:
-    """Assign each ``(start_ms, end_ms)`` span the speaker who talks longest in it."""
+    """Assign speakers by duration overlap or by containment for zero-length spans."""
     if any(start_ms < 0 or end_ms < start_ms for start_ms, end_ms in spans):
         raise ValueError("Transcript spans must have non-negative, ordered times")
     if any(right[0] < left[0] for left, right in zip(spans, spans[1:], strict=False)):
         raise ValueError("Transcript spans must be ordered by start time")
     result: list[SpeakerAssignment] = []
+    preceding_speaker: str | None = None
+    leading_points: list[int] = []
     for (start_ms, end_ms), primary, audible in zip(
         spans, _covering(spans, exclusive_turns), _covering(spans, turns), strict=True
     ):
-        scores: dict[str, int] = {}
-        for turn in primary:
-            shared = min(end_ms, turn.end_ms) - max(start_ms, turn.start_ms)
-            scores[turn.speaker] = scores.get(turn.speaker, 0) + shared
-        best = max(scores.values(), default=0)
-        winners = [name for name, score in scores.items() if score == best]
-        overlap = any(
-            left.speaker != right.speaker
-            and max(start_ms, left.start_ms, right.start_ms)
-            < min(end_ms, left.end_ms, right.end_ms)
-            for index, left in enumerate(audible)
-            for right in audible[index + 1 :]
-        )
-        result.append(
-            SpeakerAssignment(
-                speaker=winners[0] if len(winners) == 1 else None,
-                candidates=tuple(sorted({turn.speaker for turn in audible})),
-                overlap=overlap,
-            )
-        )
+        if start_ms == end_ms:
+            speaker = preceding_speaker
+            if audible and all(turn.speaker != preceding_speaker for turn in audible):
+                speaker = audible[-1].speaker
+            if speaker is None:
+                leading_points.append(len(result))
+        else:
+            speaker = _speaker_by_overlap(start_ms, end_ms, primary)
+        if speaker is not None:
+            preceding_speaker = speaker
+            # Leading points outside all turns take the first following assignment.
+            for index in leading_points:
+                result[index] = replace(result[index], speaker=speaker)
+            leading_points.clear()
+        result.append(_speaker_assignment(speaker, start_ms, end_ms, audible))
     return result
 
 

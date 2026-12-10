@@ -12,13 +12,13 @@
 
 | 操作 | 程式名稱 | 說明 |
 | --- | --- | --- |
-| 對齊說話者 | `AlignSpeakerTurns` | 依片段重疊時間指派文字的說話者。 |
+| 對齊說話者 | `AlignSpeakerTurns` | 依重疊時間或詞的時間點指派說話者。 |
 | 分離說話者 | `DiarizeAudio` | 執行有界 worker 請求並傳回領域結果。 |
 | 挑選獨講樣本 | `ExtractSpeakerSamples` | 挑選符合長度及無重疊限制的命名樣本。 |
 
 ## 聚合與不變條件
 
-`SpeakerTurn` 驗證非負且有序的時間與匿名標籤。`TurnTimeline` 驗證 exclusive turns 不重疊，依時間重疊對齊文字。`DiarizationResult` 保留 worker 模型、裝置、摘要、警告與耗時。
+`SpeakerTurn` 驗證非負且有序的時間與匿名標籤。`TurnTimeline` 驗證 exclusive turns 不重疊，並依詞的時間對齊文字。`DiarizationResult` 保留 worker 模型、裝置、摘要、警告與耗時。
 
 ```mermaid
 classDiagram
@@ -52,6 +52,14 @@ sequenceDiagram
 ## 規則與資料來源
 
 原 worker frame 與公開輸出保持不變。無法明確指派或多位說話者同時發聲時，保留候選或重疊狀態；只有符合既有最長十秒規則的獨講片段才可作為命名樣本。
+
+有長度的詞依 exclusive turns 的重疊時間指派說話者。起訖時間四捨五入到同一毫秒的詞，使用允許重疊的說話者片段，起點與終點都算涵蓋該時間點。
+若有多個片段涵蓋該點，取前方最近一個已有說話者的詞的說話者，前提是該說話者也在涵蓋該點的片段中。否則取起點最晚的片段的說話者。
+若無片段涵蓋該點，取前方最近一個已有說話者的詞的說話者。前方找不到時，改用後方最近一個已有說話者的詞。前後都找不到時，說話者為 `null`。
+
+長度為零的詞以涵蓋該點的片段的說話者為候選。若其中兩位不同說話者的片段有正長度的交集，就標記為重疊，該行也不會成為獨講樣本。只在端點相接的片段仍提供候選，但不算重疊。
+
+[雙人對話量測報告](../../.agents/RESEARCH/speech-recognition-dialogue-turns-2026-12-09.md)的數字來自 #550 之前的指派規則。
 
 ## Recording path and memory
 
