@@ -1287,3 +1287,28 @@ fn model_options_match_catalog_profile_ids_and_active_scenario() {
         ]
     );
 }
+
+#[test]
+fn expected_terms_are_checked_as_sent_without_trimming() {
+    let mut accepted = json!({ "expectedTerms": ["霧禾環", "霧 禾環"] });
+    assert_eq!(
+        validate_expected_terms(&mut accepted, "recording"),
+        Ok(Some(2))
+    );
+    assert_eq!(accepted["expectedTerms"], json!(["霧禾環", "霧 禾環"]));
+
+    for terms in [
+        json!([" 霧禾環"]),
+        json!(["霧禾環 "]),
+        json!(["\u{3000}霧禾環"]),
+        json!(["霧禾環", "霧禾環"]),
+        json!(["霧禾環\n"]),
+    ] {
+        let mut payload = json!({ "expectedTerms": terms });
+        assert!(validate_expected_terms(&mut payload, "recording").is_err());
+    }
+
+    let mut omitted = json!({ "expectedTerms": null });
+    assert_eq!(validate_expected_terms(&mut omitted, "recording"), Ok(None));
+    assert_eq!(omitted, json!({}));
+}

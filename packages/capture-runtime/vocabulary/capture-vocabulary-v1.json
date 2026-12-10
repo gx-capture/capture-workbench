@@ -304,6 +304,20 @@
       "retired": false
     },
     {
+      "id": "speech.recognition-issue.generation-limit-reached",
+      "label": "達到生成上限",
+      "codeName": "RecognitionIssueCode.GENERATION_LIMIT_REACHED",
+      "enum": { "enumId": "RecognitionIssueCode", "value": "generation_limit_reached" },
+      "retired": false
+    },
+    {
+      "id": "speech.recognition-issue.repetition-stopped",
+      "label": "重複迴圈停止",
+      "codeName": "RecognitionIssueCode.REPETITION_STOPPED",
+      "enum": { "enumId": "RecognitionIssueCode", "value": "repetition_stopped" },
+      "retired": false
+    },
+    {
       "id": "capture.ingestion-status.open",
       "label": "匯入進行中",
       "codeName": "IngestionStatus.OPEN",
@@ -1995,6 +2009,13 @@
       "label": "失敗代碼：installation_unexpected",
       "codeName": "FailureCode.installation_unexpected",
       "enum": { "enumId": "FailureCode", "value": "installation_unexpected" },
+      "retired": false
+    },
+    {
+      "id": "FailureCode.invalid_expected_terms",
+      "label": "失敗代碼：invalid_expected_terms",
+      "codeName": "FailureCode.invalid_expected_terms",
+      "enum": { "enumId": "FailureCode", "value": "invalid_expected_terms" },
       "retired": false
     },
     {

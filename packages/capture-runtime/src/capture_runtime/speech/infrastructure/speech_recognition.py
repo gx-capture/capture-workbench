@@ -15,9 +15,15 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NotRequired, TypedDict, Unpack, cast
 
-from capture_runtime.speech.application.use_cases import DetectRepetitionLoop
+from capture_runtime.contracts import (
+    MAX_RECOGNITION_ISSUES,
+    RecognitionIssue,
+    RecognitionIssueCode,
+    TimeLocator,
+)
+from capture_runtime.speech.application.use_cases import DetectRepetitionLoop, expected_terms_prompt
 from capture_runtime.speech.domain import (
     LOOP_MAX_PERIOD,
     LOOP_REPEATS,
@@ -191,6 +197,21 @@ class _LoopStop:
         return False
 
 
+def _recognition_issue(
+    start_sample: int, sample_count: int, *, repetition_stopped: bool
+) -> RecognitionIssue:
+    start_ms = round(start_sample * 1000 / SAMPLE_RATE)
+    end_ms = round((start_sample + sample_count) * 1000 / SAMPLE_RATE)
+    return RecognitionIssue(
+        code=(
+            RecognitionIssueCode.REPETITION_STOPPED
+            if repetition_stopped
+            else RecognitionIssueCode.GENERATION_LIMIT_REACHED
+        ),
+        locator=TimeLocator(start_ms=start_ms, end_ms=max(start_ms + 1, end_ms)),
+    )
+
+
 class _Background:
     """A call on a daemon thread, so a cancelled capture's worker can still exit."""
 
@@ -347,6 +368,11 @@ def decode_audio(source: Path, *, max_duration_ms: int, should_cancel: Callable[
     if not pieces:
         raise ValueError("Source has no audio samples.")
     return np.concatenate(pieces).astype(np.float32) / 32768.0
+
+
+class _TranscriptionRequestOptions(TypedDict):
+    language: str
+    prompt: NotRequired[str]
 
 
 class TeaAsrAdapter:
@@ -538,15 +564,19 @@ class TeaAsrAdapter:
         *,
         should_cancel: Callable[[], bool],
         language: str | None = None,
+        expected_terms: list[str] | None = None,
     ) -> SpeechRecognitionResult:
         """Transcribe ``source_path``; ``language`` is the spoken language (default Chinese)."""
         started = time.perf_counter()
+        request_options: _TranscriptionRequestOptions = {"language": language or self.language}
+        if expected_terms:
+            request_options["prompt"] = expected_terms_prompt(expected_terms)
         callback_error: BaseException | None = None
         try:
             result = self._transcribe(
                 source_path,
                 should_cancel=should_cancel,
-                language=language or self.language,
+                **request_options,
             )
             return replace(result, elapsed_ms=round((time.perf_counter() - started) * 1000))
         except _ProgressError as error:
@@ -560,7 +590,7 @@ class TeaAsrAdapter:
         source_path: Path,
         *,
         should_cancel: Callable[[], bool],
-        language: str,
+        **request_options: Unpack[_TranscriptionRequestOptions],
     ) -> SpeechRecognitionResult:
         self._reject_uninstalled_model()
         self._report_stage(speech_stage("assets-probe-start"))
@@ -604,7 +634,7 @@ class TeaAsrAdapter:
                     transformers,
                     should_cancel,
                     warning,
-                    language=language,
+                    **request_options,
                 )
             except Exception as error:
                 reason = _cuda_failure_reason(error)
@@ -625,7 +655,7 @@ class TeaAsrAdapter:
             transformers,
             should_cancel,
             warning,
-            language=language,
+            **request_options,
         )
 
     def _attempt(
@@ -636,8 +666,7 @@ class TeaAsrAdapter:
         transformers: Any,
         should_cancel: Callable[[], bool],
         warning: str | None,
-        *,
-        language: str,
+        **request_options: Unpack[_TranscriptionRequestOptions],
     ) -> SpeechRecognitionResult:
         model = inputs = output = generated = None
 
@@ -685,7 +714,7 @@ class TeaAsrAdapter:
             stage_ms["modelLoad"] = round((time.perf_counter() - started) * 1000)
             self._report_stage(speech_model_load_stage(device, "complete"))
             started = time.perf_counter()
-            pending, pieces, unfinished = _split_audio(audio)[::-1], [], []
+            pending, pieces, issues = _split_audio(audio)[::-1], [], []
             self._report_stage(speech_stage("transcription-call-start"))
             while pending:
                 check_cancel()
@@ -695,7 +724,7 @@ class TeaAsrAdapter:
                     import numpy as np
 
                     request = np.pad(chunk, (0, SAMPLE_RATE // 2 - len(chunk)))
-                inputs = processor.apply_transcription_request(audio=request, language=language).to(
+                inputs = processor.apply_transcription_request(audio=request, **request_options).to(
                     torch.device(device), dtype
                 )
                 limit = int(len(request) / SAMPLE_RATE * 20) + 64
@@ -715,7 +744,9 @@ class TeaAsrAdapter:
                             [(start + offset, half) for offset, half in _halve(chunk)][::-1]
                         )
                         continue
-                    unfinished.append(start / SAMPLE_RATE)
+                    issues.append(
+                        _recognition_issue(start, len(chunk), repetition_stopped=loop.stopped)
+                    )
                 pieces.append(
                     (start, chunk, processor.decode(generated, return_format="parsed")[0])
                 )
@@ -754,13 +785,15 @@ class TeaAsrAdapter:
                 text = result["transcription"].strip()
                 if not text:
                     continue
-                if language == "ja":
+                if request_options["language"] == "ja":
                     # TEA-ASR learned Taiwan Mandarin and keeps many kanji in their old forms
                     # (會議 for 会議); align the Japanese forms so the words carry them too.
                     text = text.translate(JAPANESE_KANJI)
                 offset, chunk_end = start / SAMPLE_RATE, (start + len(chunk)) / SAMPLE_RATE
                 inputs, word_lists = aligner.prepare_forced_aligner_inputs(
-                    audio=chunk, transcript=text, language=_aligner_language(language)
+                    audio=chunk,
+                    transcript=text,
+                    language=_aligner_language(request_options["language"]),
                 )
                 inputs = inputs.to(torch.device(device), dtype)
                 with torch.inference_mode():
@@ -796,16 +829,18 @@ class TeaAsrAdapter:
             stage_ms["alignment"] = round((time.perf_counter() - started) * 1000)
             check_cancel()
             self._report_stage(speech_output_stage(bool(segments)))
-            if unfinished:
-                detail = (
-                    f"Speech recognition generation limit reached in {len(unfinished)} chunk(s)."
-                )
-                warning = f"{warning}; {detail}" if warning else detail
             try:
                 digest = digest_job.result()
             except BaseException:
                 self._digests.pop(selected, None)
                 raise
             return SpeechRecognitionResult(
-                tuple(segments), duration_ms, device, identity, digest, warning, stage_ms=stage_ms
+                tuple(segments),
+                duration_ms,
+                device,
+                identity,
+                digest,
+                device_warning=warning,
+                stage_ms=stage_ms,
+                recognition_issues=tuple(issues[:MAX_RECOGNITION_ISSUES]),
             )

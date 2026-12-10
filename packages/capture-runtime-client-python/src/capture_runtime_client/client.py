@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, TypedDict, Unpack, get_args
 from uuid import UUID
 
 import httpx
@@ -79,6 +79,8 @@ class CaptureUpload:
     # Audio only: the language spoken in the recording, one of zh, yue, en, ja,
     # ko, fr, de, it, pt, ru or es. Omit it for Chinese, the speech model's default.
     spoken_language: str | None = None
+    # Chinese recordings only: up to 20 distinct terms likely to occur in the recording.
+    expected_terms: list[str] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -95,6 +97,11 @@ class CaptureResult:
     operation: CaptureOperation
     raw: RawCapture
     result: CaptureDocument
+
+
+class _RecordingSpeechOptions(TypedDict, total=False):
+    spoken_language: str | None
+    expected_terms: list[str] | None
 
 
 class CaptureRuntimeClient:
@@ -331,6 +338,8 @@ class CaptureRuntimeClient:
                 start_payload["identifySpeakers"] = True
             if upload.spoken_language is not None:
                 start_payload["spokenLanguage"] = upload.spoken_language
+            if upload.expected_terms is not None:
+                start_payload["expectedTerms"] = upload.expected_terms
             return decode_model(
                 self._request(
                     "POST",
@@ -355,9 +364,13 @@ class CaptureRuntimeClient:
         target_language: str | None = None,
         pdf_page_numbers: Sequence[int] | None = None,
         identify_speakers: bool = False,
-        spoken_language: str | None = None,
+        **speech_options: Unpack[_RecordingSpeechOptions],
     ) -> CaptureOperation:
-        """Read a local file and start a capture for it (see :meth:`start_capture`)."""
+        """Read a local file and start a capture for it (see :meth:`start_capture`).
+
+        Recordings accept ``spoken_language``. Chinese recordings also accept
+        ``expected_terms``.
+        """
         return self.start_capture(
             CaptureUpload(
                 path.name,
@@ -368,7 +381,7 @@ class CaptureRuntimeClient:
                 target_language=target_language,
                 pdf_page_numbers=pdf_page_numbers,
                 identify_speakers=identify_speakers,
-                spoken_language=spoken_language,
+                **speech_options,
             ),
             client_request_id=client_request_id,
         )

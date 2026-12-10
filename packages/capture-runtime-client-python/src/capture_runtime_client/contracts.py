@@ -42,7 +42,7 @@ CAPTURE_RUNTIME_VERSION = _generated.RUNTIME_VERSION
 CAPTURE_DOCUMENT_SCHEMA_ID = (
     "https://github.com/gx-capture/capture-workbench/schema/capture-document-v2.schema.json"
 )
-CAPTURE_DOCUMENT_SCHEMA_SHA256 = "4fe300bdcf7a70dc8dd77b3a74a634b07cbd26251b2947b39b02883cb76a662a"
+CAPTURE_DOCUMENT_SCHEMA_SHA256 = "86ce56148ed6d1461595c8fbea7b5d131d1a2037f75579e4d874ee5bad3279b2"
 _CONTRACT_SET_ASSETS = files("capture_runtime_client.private.assets")
 CAPTURE_CONTRACT_SET_SHA256 = (
     _CONTRACT_SET_ASSETS.joinpath("contract-set.sha256").read_text(encoding="ascii").strip()
@@ -68,6 +68,10 @@ class CaptureEngine(_generated.CaptureEngine):
 
 class RawCaptureSegment(_generated.RawCaptureSegment):
     pass
+
+
+RecognitionIssue = _generated.RecognitionIssue
+RecognitionIssueCode = _generated.RecognitionIssueCode
 
 
 class CaptureBlock(_generated.CaptureBlock):
@@ -310,6 +314,8 @@ __all__ = [
     "CaptureSource",
     "CaptureEngine",
     "RawCaptureSegment",
+    "RecognitionIssue",
+    "RecognitionIssueCode",
     "CaptureBlock",
     "OperationFailure",
     "OcrRaster",

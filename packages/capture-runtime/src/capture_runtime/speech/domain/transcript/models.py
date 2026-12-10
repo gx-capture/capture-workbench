@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from capture_runtime.contracts import RecognitionIssue
+
 LOOP_REPEATS = 32
 LOOP_MAX_PERIOD = 16
+
+
+def unfinished_chunk_warning(count: int) -> str:
+    return f"Speech recognition generation limit reached in {count} chunk(s)."
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +63,7 @@ class SpeechTranscript:
     warning: str | None = None
     elapsed_ms: int | None = None
     stage_ms: dict[str, int] | None = None
+    recognition_issues: tuple[RecognitionIssue, ...] = ()
 
     def __post_init__(self) -> None:
         if self.duration_ms < 0:
@@ -107,6 +114,14 @@ class SpeechRecognitionResult:
     device: str
     model: str
     digest: str
-    warning: str | None = None
+    device_warning: str | None = None
     elapsed_ms: int | None = None
     stage_ms: dict[str, int] | None = None
+    recognition_issues: tuple[RecognitionIssue, ...] = ()
+
+    @property
+    def warning(self) -> str | None:
+        if not self.recognition_issues:
+            return self.device_warning
+        detail = unfinished_chunk_warning(len(self.recognition_issues))
+        return f"{self.device_warning}; {detail}" if self.device_warning else detail

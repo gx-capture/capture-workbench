@@ -985,6 +985,27 @@ def test_start_route_rejects_a_pdf_page_selection_that_is_not_ascending_source_p
     assert response.json()["error"]["code"] == "validation_error"
 
 
+@pytest.mark.parametrize("terms", [["霧禾環" * 22], [" 霧禾環", "霧禾環"]])
+def test_start_route_does_not_echo_invalid_expected_terms(
+    client: TestClient, terms: list[str]
+) -> None:
+    response = client.post(
+        "/v2/captures",
+        json={
+            "clientRequestId": "invalid-expected-terms",
+            "ingestionId": "unused",
+            "structuringMode": "host",
+            "expectedTerms": terms,
+        },
+        headers={"X-Idempotency-Key": "invalid-expected-terms"},
+    )
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "validation_error"
+    assert error["details"]["issues"][0]["location"][:2] == ["body", "expectedTerms"]
+    assert "霧禾環" not in json.dumps(response.json(), ensure_ascii=False)
+
+
 def test_ocr_route_requires_bearer_authentication(client: TestClient) -> None:
     response = client.get(
         "/v2/captures/unauthorized/ocr",

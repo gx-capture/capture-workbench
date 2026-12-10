@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Contract changes
+
+- Hosts can supply `StartCapture.expectedTerms` for Chinese recordings. Send up
+  to 20 distinct terms likely to occur in the recording, or omit the field to
+  keep the existing recognition behavior. The runtime applies the terms with
+  or without speaker identification and reports only the count in speech engine
+  provenance. Update the runtime and host SDK together for the new contract set.
+- `RawCapture` and `CaptureDocument` add `recognitionIssues` with recording
+  ranges for generation limits and repetition stops. Upgrade the runtime and
+  SDK together. Hosts that submit structured documents must copy the list from
+  the raw capture. Hosts can use each range to offer playback for review.
+  Human-readable summaries remain in `warnings`.
+
 ### Fixed
 
 - With `identifySpeakers: true`, words whose start and end round to the same

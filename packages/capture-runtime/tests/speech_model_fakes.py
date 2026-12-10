@@ -66,9 +66,11 @@ class FakeModels:
         self.transcript = "complete"
         self.language = "Chinese"
         self.alignment = None
-        # Whether a transcription request of this many samples loops to the length limit.
+        # Whether a transcription request of this many samples enters a repetition loop.
         self.runaway = lambda samples: False
+        self.hit_limit = lambda samples: False
         self.requested = 0
+        self.transcription_options = []
         self.probabilities = [[0.9, 0.1]]
         # One frame per second of 16 kHz audio keeps the expected turns readable.
         self.hop_length = 16_000
@@ -151,7 +153,13 @@ class FakeModels:
             def generate(self, **inputs):
                 assert inputs["do_sample"] is False
                 looping = fake.runaway(fake.requested)
-                tokens = [7] * inputs["max_new_tokens"] if looping else [1, 2, 3]
+                limit = inputs["max_new_tokens"]
+                if looping:
+                    tokens = [7] * limit
+                elif fake.hit_limit(fake.requested):
+                    tokens = list(range(limit))
+                else:
+                    tokens = [1, 2, 3]
                 generated = []
                 for token in tokens:
                     generated.append(token)
@@ -175,8 +183,9 @@ class FakeModels:
         class RecognizerProcessor:
             tokenizer = None
 
-            def apply_transcription_request(self, *, audio, language):
+            def apply_transcription_request(self, *, audio, language, **options):
                 fake.events.append(("request", language, len(audio)))
+                fake.transcription_options.append(options)
                 fake.requested = len(audio)
                 return _Inputs(input_ids=SimpleNamespace(shape=(1, 3)))
 

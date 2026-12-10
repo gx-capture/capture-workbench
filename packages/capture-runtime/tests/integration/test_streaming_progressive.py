@@ -666,8 +666,13 @@ def test_progressive_runtime_materializes_partial_raw_result_and_terminal_events
 
 @pytest.mark.parametrize("exit_code", [7, 0xC0000005])
 def test_progressive_worker_exit_records_diagnostics(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code: int
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    exit_code: int,
 ) -> None:
+    expected_term = "霧禾環"
+
     class Decoder:
         def __init__(self, *_args, **_kwargs):
             pass
@@ -687,11 +692,13 @@ def test_progressive_worker_exit_records_diagnostics(
             self.returncode = None
 
         def write(self, frame: bytes) -> None:
-            if frame[:1] == SessionFrameType.FINISH.value.encode():
+            if frame[:1] == SessionFrameType.START.value.encode():
+                assert json.loads(frame[5:])["expectedTerms"] == [expected_term]
+            elif frame[:1] == SessionFrameType.FINISH.value.encode():
                 self.stderr.feed_data(
                     b"capture-worker-stage:speech-model-load-cpu-failed-unknown\n"
                     b"capture-worker-stage:speech-output-empty\n"
-                    b"Bearer fixture-secret-token\n"
+                    b"Bearer fixture-secret-token\n" + expected_term.encode("utf-8")
                 )
                 self.stderr.feed_eof()
                 self.stdout.feed_eof()
@@ -739,6 +746,7 @@ def test_progressive_worker_exit_records_diagnostics(
                 client_request_id="progressive-worker-exit",
                 ingestion_id=ingestion_id,
                 structuring_mode=StructuringMode.HOST,
+                expected_terms=[expected_term],
             )
         )
         try:
@@ -751,6 +759,15 @@ def test_progressive_worker_exit_records_diagnostics(
             )
             # The worker's failure does not say whether its cause is transient.
             assert failed.error.retryable is False
+            assert expected_term not in failed.model_dump_json(by_alias=True)
+            assert all(
+                expected_term not in event.model_dump_json(by_alias=True)
+                for event in repository.read_events(operation.capture_id, after_sequence=0)
+            )
+            metadata = tmp_path / "streaming" / "captures" / operation.capture_id / "metadata.json"
+            assert expected_term in metadata.read_text(encoding="utf-8")
+            await service.delete_capture(operation.capture_id)
+            assert not metadata.exists()
         finally:
             await service.shutdown()
 
@@ -768,6 +785,8 @@ def test_progressive_worker_exit_records_diagnostics(
         "stages=speech-model-load-cpu-failed-unknown>speech-output-empty elapsedMs=0"
     ) in log
     assert "fixture-secret-token" not in log
+    assert expected_term not in log
+    assert expected_term not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -1084,7 +1103,10 @@ def test_a_warm_workers_second_failure_reports_only_its_own_stages(
             if self.finishes == 1:
                 self.stderr.feed_data(b"capture-worker-stage:speech-model-load-cpu-start\n")
                 self.stdout.feed_data(_sealed_segment_frame())
-                self.stdout.feed_data(_session_frame(SessionFrameType.COMPLETED))
+                # The worker's completion payload, as speech_session._event_frame writes it.
+                self.stdout.feed_data(
+                    _session_frame(SessionFrameType.COMPLETED, b'{"stage":"completed"}')
+                )
                 return
             self.stderr.feed_data(b"capture-worker-stage:speech-output-empty\n")
             self.stderr.feed_eof()

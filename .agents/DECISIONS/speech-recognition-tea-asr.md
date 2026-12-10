@@ -26,11 +26,15 @@ the reference clip):
   tokenizer.json decoder step that deletes private-use marker characters.
 - TEA loops on long input (stable at 60 s, loops at 90 s): audio is cut into ~30 s chunks at
   the quietest 100 ms, and a chunk that reaches the generation limit is retried as halves while
-  they last at least 5 s. Pieces that still loop are reported in the result warning.
+  they last at least 5 s. Retained pieces that reach the limit or still loop appear in
+  `recognitionIssues` with their recording ranges and count toward the existing warning.
 - Chinese (`language="zh"`) is the default, as the model card recommends for Taiwan speech;
   it also keeps dense Chinese-English code-switching from being translated. A host may name
   the spoken language of a recording (`spokenLanguage`, 0.8.0); Japanese transcripts are then
   written in Japanese kanji forms (`capture_runtime/speech/infrastructure/japanese_kanji`).
+- For Chinese recordings, the runtime composes a system prompt from optional
+  `expectedTerms`. See the [synthetic expected terms benchmark](../RESEARCH/speech-recognition-expected-terms-2026-12-09.md#conclusion)
+  for the measured effect and its limits.
 
 Only the `cuda` speech pack uses CUDA PyTorch (the CUDA 12.8 index on Windows); it is about
 12.5x faster than CPU for transcription. The `cpu` speech pack and diarization use CPU PyTorch;

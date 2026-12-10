@@ -30,9 +30,11 @@
 | 中文       | 程式名稱                 | 意思                                                                                                   |
 | ---------- | ------------------------ | ------------------------------------------------------------------------------------------------------ |
 | 逐字稿     | `transcript`、`SpeechTranscript`、`SpeechTranscriptSegment`、`SpeechWord`、`RepetitionLoopPolicy` | 語音轉成的文字與時間                                                                                   |
+| 辨識問題   | `recognitionIssues`、`RecognitionIssue`、`RecognitionIssueCode` | 生成達到上限或因重複迴圈停止的辨識片段，以及在錄音中的時間位置 |
 | 分窗       | `window`、`AudioWindow`、`WindowSlicingPolicy`                                                     | 串流語音時每次送給模型的 120 秒音訊，前後重疊 30 秒                                                    |
 | 暖 worker  | warm worker              | 擷取結束後保留模型、供下一次擷取使用的 worker 行程                                                     |
 | 語音模型   | speech recognition model | 轉寫用的 TEA-ASR 模型（`CAPTURE_SPEECH_RECOGNITION_MODEL`）：`auto` 在 cuda 套件載入 TEA-ASR 1.1，在 cpu 套件載入 TEA-ASR 1.1 mini |
+| 預期詞彙   | expected terms、`expectedTerms` | 主機提供的中文錄音可能用詞，供語音辨識參考。擷取出處以 `expectedTermCount` 記錄使用的詞數。 |
 | 說話者片段 | `SpeakerTurn`、`SpeakerAssignment`、`SpeakerSegment`、`TimedWord`、`TurnTimeline` | 一位說話者連續發言的時間範圍、對齊結果與時間軸聚合                                                     |
 | 說話者     | `CaptureSpeaker`、`SpeakerSample`                                                 | 擷取文件裡的一位說話者與試聽片段                                                                       |
 

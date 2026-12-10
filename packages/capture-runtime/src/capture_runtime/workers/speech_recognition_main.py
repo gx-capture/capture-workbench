@@ -222,6 +222,20 @@ def _probe(request: WorkerRequestModel) -> dict[str, Any]:
     }
 
 
+def _run_expected_terms(value: object, language: str | None) -> list[str] | None:
+    from pydantic import ValidationError
+
+    from capture_runtime.contracts import EXPECTED_TERMS_ADAPTER
+
+    try:
+        terms = EXPECTED_TERMS_ADAPTER.validate_python(value)
+    except ValidationError:
+        raise ValueError("Speech recognition expected terms are invalid.") from None
+    if terms is not None and language not in (None, "zh"):
+        raise ValueError("Speech recognition expected terms require Chinese.")
+    return terms
+
+
 def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None) -> dict[str, Any]:
     payload = _payload(
         request,
@@ -277,6 +291,7 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
             "allowCpuFallback",
             "wordTimestamps",
             "language",
+            "expectedTerms",
             "model",
             "content",
         }
@@ -290,6 +305,7 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
         or not model_valid
     ):
         raise ValueError("Speech recognition run options are invalid")
+    expected_terms = _run_expected_terms(options.get("expectedTerms"), language)
     adapter = TeaAsrAdapter(
         model_path,
         primary_model="primary",
@@ -306,7 +322,9 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
         progress_reporter=None if progress is None else permille_reporter(progress),
     )
     _import_speech_runtime()
-    result = adapter.transcribe(source, should_cancel=cancellation.is_set, language=language)
+    result = adapter.transcribe(
+        source, should_cancel=cancellation.is_set, language=language, expected_terms=expected_terms
+    )
 
     def words(item: Any) -> dict[str, Any]:
         if not word_timestamps:
@@ -339,6 +357,9 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
             "stageMs": result.stage_ms,
         },
         "warnings": [result.warning] if result.warning else [],
+        "recognitionIssues": [
+            issue.model_dump(mode="json", by_alias=True) for issue in result.recognition_issues
+        ],
     }
 
 
@@ -391,7 +412,10 @@ def _session() -> None:
     def new_session(metadata: dict[str, Any]) -> ProgressiveAudioSession:
         return ProgressiveAudioSession(
             transcriber=SpeechRecognitionWindowTranscriber(
-                adapter, temp_dir=temp_dir, language=metadata.get("spokenLanguage")
+                adapter,
+                temp_dir=temp_dir,
+                language=metadata.get("spokenLanguage"),
+                expected_terms=metadata.get("expectedTerms"),
             ),
         )
 

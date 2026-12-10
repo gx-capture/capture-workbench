@@ -1484,7 +1484,7 @@ data: ${JSON.stringify(event)}
     await expect(client.getReady()).rejects.toThrow('invalid readiness structuring modes');
   });
 
-  it('names the spoken language of an audio capture only when given', async () => {
+  it('forwards the recording language and expected terms when given', async () => {
     const body = new TextEncoder().encode('abc');
     const digest = createHash('sha256').update(body).digest('hex');
     const ingestion = (received: number, nextChunkIndex: number, status = 'open') => ({
@@ -1553,11 +1553,17 @@ data: ${JSON.stringify(event)}
       clientRequestId: 'request-spoken-language',
     };
 
-    await client.startCapture({ ...upload, spokenLanguage: 'ja' });
+    await client.startCapture({
+      ...upload,
+      spokenLanguage: 'zh',
+      expectedTerms: ['霧禾環', '澄梧塔'],
+    });
     await client.startCapture(upload);
 
-    expect(starts[0]?.['spokenLanguage']).toBe('ja');
+    expect(starts[0]?.['spokenLanguage']).toBe('zh');
+    expect(starts[0]?.['expectedTerms']).toEqual(['霧禾環', '澄梧塔']);
     expect(starts[1]).not.toHaveProperty('spokenLanguage');
+    expect(starts[1]).not.toHaveProperty('expectedTerms');
   });
 
   it('rejects a tampered contract bundle before parsing operations', async () => {

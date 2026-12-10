@@ -91,12 +91,20 @@ describe('what the runtime sends for speakers', () => {
       endMs: 1000,
     });
     expect(raw.diarizationEngine?.engine).toBe('speaker-diarization');
+    expect(raw.extractionEngine.expectedTermCount).toBe(2);
+    expect(raw.diarizationEngine?.expectedTermCount).toBeUndefined();
 
     const document = await decode<CaptureDocument>(
       'captureDocument',
       'CaptureDocument',
     );
     expect(document.speakers).toEqual(raw.speakers);
+    expect(document.extractionEngine.expectedTermCount).toBe(2);
+    expect(raw.recognitionIssues).toEqual([
+      { code: 'generation_limit_reached', locator: { kind: 'time', startMs: 0, endMs: 2000 } },
+      { code: 'repetition_stopped', locator: null },
+    ]);
+    expect(document.recognitionIssues).toEqual(raw.recognitionIssues);
   });
 
   it('decodes a capture without speakers and an optional unit', async () => {
@@ -106,6 +114,7 @@ describe('what the runtime sends for speakers', () => {
     );
     expect(raw.speakers).toEqual([]);
     expect(raw.diarizationEngine).toBeNull();
+    expect(raw.recognitionIssues).toEqual([]);
 
     const requirements = await decode<{
       items: { requirementId: string; optional?: boolean }[];
@@ -114,6 +123,21 @@ describe('what the runtime sends for speakers', () => {
       requirementId: 'speaker-diarization',
       optional: true,
     });
+  });
+
+  it.each([
+    { code: 'gpu_fallback', locator: null },
+    { code: 'repetition_stopped' },
+    { code: 'generation_limit_reached', locator: { kind: 'time', startMs: 10, endMs: 10 } },
+  ])('rejects malformed recognition issues %j', async (issue) => {
+    const raw = await decode<RawCapture>('rawCapture', 'RawCapture');
+    await expect(
+      decodeJson<RawCapture>(
+        Response.json({ ...raw, recognitionIssues: [issue] }),
+        undefined,
+        'RawCapture',
+      ),
+    ).rejects.toThrow('recognition issues');
   });
 
   it('decodes the download size and the bytes an install has downloaded', async () => {

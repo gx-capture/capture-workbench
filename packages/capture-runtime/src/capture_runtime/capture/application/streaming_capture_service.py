@@ -9,7 +9,7 @@ import logging
 from collections.abc import Coroutine
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -84,6 +84,7 @@ from capture_runtime.provisioning.infrastructure.engine_installation import (
     RequirementResolutionTimeoutError,
     SpeechModelNotInstalledError,
 )
+from capture_runtime.speech.application.use_cases import SpeechCaptureOptions
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DEFAULT_CHECKPOINT_MS,
     ProgressiveAudioError,
@@ -546,21 +547,10 @@ class StreamingCaptureService:
             source_path = self.repository.source_path(operation.ingestion_id)
             processor = self._processor
             request = self.repository.capture_request(capture_id)
-            identify_speakers = request.identify_speakers
-            if identify_speakers and operation.kind is not CaptureSourceKind.RECORDING:
-                raise CaptureProcessingError.from_registry(
-                    "Speaker identification is only valid for recordings.",
-                    code="invalid_speaker_identification",
-                )
-            spoken_language = request.spoken_language
-            if spoken_language is not None and operation.kind is not CaptureSourceKind.RECORDING:
-                raise CaptureProcessingError.from_registry(
-                    "A spoken language is only valid for recordings.",
-                    code="invalid_spoken_language",
-                )
+            _validate_recording_options(request, operation.kind)
             if operation.kind is CaptureSourceKind.RECORDING:
                 await self._retire(self._release_warm_ocr_worker())
-            if identify_speakers and self._extractor is not None:
+            if request.identify_speakers and self._extractor is not None:
                 # Speakers are decided over the whole recording, so this path
                 # transcribes it in one pass instead of progressive windows.
                 extraction = await self._extract_finalized_source(
@@ -583,7 +573,7 @@ class StreamingCaptureService:
                         sink=lambda events, session: self._persist_events(
                             capture_id, events, session
                         ),
-                        **_spoken_language(request),
+                        **_speech_options(request),
                     )
                 )
             elif operation.kind is not CaptureSourceKind.RECORDING and self._extractor is not None:
@@ -841,7 +831,7 @@ class StreamingCaptureService:
                 cancellation,
                 identify_speakers=True,
                 staged_progress=lambda stage, permille: report_progress(permille, 1000, stage),
-                **_spoken_language(request),
+                **_speech_options(request),
             )
         elif request.pdf_page_numbers is None:
             extraction = await extractor.extract(
@@ -849,7 +839,6 @@ class StreamingCaptureService:
                 source,
                 cancellation,
                 ocr_progress=report_ocr_progress,
-                **_spoken_language(request),
             )
         else:
             extraction = await extractor.extract(
@@ -957,6 +946,7 @@ class StreamingCaptureService:
             suggested_requirement_ids=raw.suggested_requirement_ids,
             structuring_engine=None,
             warnings=raw.warnings,
+            recognition_issues=raw.recognition_issues,
             created_at=raw.created_at,
             completed_at=self._clock.now(),
         )
@@ -1124,15 +1114,34 @@ class StreamingCaptureService:
             self.repository.write_ocr_projection(capture_id, projection)
 
 
-class _SpokenLanguageArgument(TypedDict, total=False):
-    spoken_language: str
+def _validate_recording_options(request: StartCaptureRequest, kind: CaptureSourceKind) -> None:
+    recording = kind is CaptureSourceKind.RECORDING
+    if request.expected_terms is not None and (
+        not recording or request.spoken_language not in (None, "zh")
+    ):
+        raise CaptureProcessingError.from_registry(
+            "Expected terms are only valid for Chinese recordings.",
+            code="invalid_expected_terms",
+        )
+    if request.identify_speakers and not recording:
+        raise CaptureProcessingError.from_registry(
+            "Speaker identification is only valid for recordings.",
+            code="invalid_speaker_identification",
+        )
+    if request.spoken_language is not None and not recording:
+        raise CaptureProcessingError.from_registry(
+            "A spoken language is only valid for recordings.",
+            code="invalid_spoken_language",
+        )
 
 
-def _spoken_language(request: StartCaptureRequest) -> _SpokenLanguageArgument:
-    """The spoken-language argument, only when the host named one."""
-    if request.spoken_language is None:
-        return {}
-    return {"spoken_language": request.spoken_language}
+def _speech_options(request: StartCaptureRequest) -> SpeechCaptureOptions:
+    options: SpeechCaptureOptions = {}
+    if request.spoken_language is not None:
+        options["spoken_language"] = request.spoken_language
+    if request.expected_terms is not None:
+        options["expected_terms"] = request.expected_terms
+    return options
 
 
 def _find_ocr_worker_failure(error: BaseException) -> OcrWorkerFailure | None:
