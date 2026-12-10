@@ -450,7 +450,7 @@ impl FixtureState {
     }
 
     fn create_capture(&self, request: &Request) -> Response {
-        let payload = match json_payload(request) {
+        let mut payload = match json_payload(request) {
             Ok(payload) => payload,
             Err(response) => return response,
         };
@@ -475,6 +475,10 @@ impl FixtureState {
         {
             return validation_error("Capture start metadata is invalid.");
         }
+        let expected_term_count = match normalize_expected_terms(&mut payload, &ingestion.kind) {
+            Ok(count) => count,
+            Err(message) => return validation_error(message),
+        };
         let fingerprint = sha256_hex(&serde_json::to_vec(&payload).unwrap_or_default());
         let Ok(mut keys) = self.capture_idempotency.lock() else {
             return api_error(500, "runtime_unavailable", "Capture state is unavailable.");
@@ -499,6 +503,9 @@ impl FixtureState {
             "bytes": ingestion.total_bytes,
         });
         let mut raw = build_raw_capture(&source, &ingestion.kind, &ingestion.content);
+        if let Some(count) = expected_term_count {
+            raw["extractionEngine"]["expectedTermCount"] = json!(count);
+        }
         if let Some(pages) = payload
             .get("pdfPageNumbers")
             .filter(|value| !value.is_null())
@@ -1115,6 +1122,48 @@ fn build_result(raw: &Value, target_language: Option<&str>) -> Value {
         "createdAt": raw["createdAt"],
         "completedAt": COMPLETED_AT,
     })
+}
+
+fn normalize_expected_terms(
+    payload: &mut Value,
+    kind: &str,
+) -> Result<Option<usize>, &'static str> {
+    let value = &payload["expectedTerms"];
+    if value.is_null() {
+        if let Some(fields) = payload.as_object_mut() {
+            fields.remove("expectedTerms");
+        }
+        return Ok(None);
+    }
+    if kind != "recording"
+        || !(payload["spokenLanguage"].is_null() || payload["spokenLanguage"] == "zh")
+    {
+        return Err("Expected terms are only valid for Chinese recordings.");
+    }
+    let terms = value
+        .as_array()
+        .filter(|terms| (1..=20).contains(&terms.len()))
+        .ok_or("Expected terms must be an array of 1 to 20 strings.")?;
+    let mut normalized = Vec::with_capacity(terms.len());
+    let mut seen = HashSet::new();
+    for term in terms {
+        let term = term.as_str().unwrap_or_default().trim();
+        if !(1..=64).contains(&term.chars().count())
+            || term.chars().any(|character| {
+                character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
+            })
+            || !seen.insert(term)
+        {
+            return Err(
+                "Expected terms must be unique strings of 1 to 64 characters without control characters or line breaks.",
+            );
+        }
+        normalized.push(term);
+    }
+    let count = normalized.len();
+    let normalized = json!(normalized);
+    payload["expectedTerms"] = normalized;
+    Ok(Some(count))
 }
 
 fn validation_error(message: &str) -> Response {

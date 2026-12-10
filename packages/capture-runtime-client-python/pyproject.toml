@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [tool.capture_runtime_client]
-contract_set_sha256 = "dada065e622a6d261c8946a2e949359e31775627886b4df13583a029eb811010"
+contract_set_sha256 = "13a650a561fbf5d8d45dac410e0de9c3c7d2f13b54c0ab5a0a3478c5c7d14962"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/capture_runtime_client"]

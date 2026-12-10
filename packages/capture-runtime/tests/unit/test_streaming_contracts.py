@@ -5,6 +5,7 @@ import hashlib
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
 from capture_runtime.capture.infrastructure.streaming import (
     InMemoryStreamingIngestionAdapter,
@@ -178,6 +179,62 @@ def test_pdf_page_selection_accepts_500_pages_spread_over_a_longer_source() -> N
     )
 
     assert request.pdf_page_numbers == pages
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        "霧禾環",
+        [],
+        [f"霧禾環{index}" for index in range(21)],
+        ["霧" * 65],
+        ["　 "],
+        ["霧禾環", " 霧禾環 "],
+        ["霧禾環", 7],
+        ["霧禾環\n澄梧塔"],
+        ["霧禾環\u2028澄梧塔"],
+        ["霧禾環\x7f"],
+    ],
+)
+def test_expected_terms_reject_invalid_lists_without_echoing_the_input(terms: object) -> None:
+    with pytest.raises(ValidationError) as error:
+        StartCapture.model_validate(
+            {
+                "clientRequestId": "request",
+                "ingestionId": "ingestion",
+                "structuringMode": "host",
+                "expectedTerms": terms,
+            }
+        )
+    assert error.value.errors()[0]["loc"][0] == "expectedTerms"
+    assert "霧禾環" not in str(error.value)
+    assert "霧" * 65 not in str(error.value)
+
+
+def test_expected_terms_are_trimmed_in_order_and_may_be_omitted_or_null() -> None:
+    request = {"clientRequestId": "request", "ingestionId": "ingestion", "structuringMode": "host"}
+    terms = ["澄梧塔", "霧" * 64, *(f"霧禾環{index}" for index in range(18))]
+    parsed = StartCapture.model_validate(
+        {**request, "expectedTerms": [f"　{term} " for term in terms]}
+    )
+    assert parsed.expected_terms == terms
+    assert parsed.model_dump(by_alias=True)["expectedTerms"] == terms
+    assert "澄梧塔" not in repr(parsed)
+    assert StartCapture.model_validate(request).expected_terms is None
+    assert StartCapture.model_validate({**request, "expectedTerms": None}).expected_terms is None
+
+
+@pytest.mark.parametrize("count", [0, -1, True, 1.5, "2"])
+def test_expected_term_count_is_a_positive_integer(count: object) -> None:
+    with pytest.raises(ValidationError):
+        CaptureEngine.model_validate(
+            {
+                "engine": "speech-recognition",
+                "model": "fixture-speech",
+                "digest": "sha256:" + "a" * 64,
+                "expectedTermCount": count,
+            }
+        )
 
 
 def test_partial_capture_rejects_non_projection_text() -> None:

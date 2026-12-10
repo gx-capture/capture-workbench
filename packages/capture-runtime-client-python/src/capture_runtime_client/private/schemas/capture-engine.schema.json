@@ -73,6 +73,20 @@
       ],
       "default": null,
       "title": "Stagems"
+    },
+    "expectedTermCount": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Number of expected terms used by speech recognition, or null when unused.",
+      "title": "Expectedtermcount"
     }
   },
   "required": [

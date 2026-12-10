@@ -11,6 +11,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
+from pydantic import ValidationError
+
 from capture_runtime.contracts import (
     CaptureBlock,
     CaptureDocument,
@@ -24,6 +27,8 @@ from capture_runtime.contracts import (
     CaptureStatus,
     RawCapture,
     RawCaptureSegment,
+    RecognitionIssue,
+    RecognitionIssueCode,
     RuntimeInstallation,
     RuntimeInstallationStatus,
     RuntimeRequirement,
@@ -32,13 +37,23 @@ from capture_runtime.contracts import (
     TimeLocator,
     project_source_text,
 )
+from capture_runtime.structuring.infrastructure.contracts import StructuringValidationError
+from capture_runtime.structuring.infrastructure.structuring import validate_structuring_candidate
 
 SAMPLES = Path(__file__).parents[1] / "fixtures" / "speaker-wire-samples.json"
 CREATED = datetime(2026, 10, 13, 8, 0, tzinfo=UTC)
 
 
-def _engine(name: str, model: str, digit: str, device: str) -> CaptureEngine:
-    return CaptureEngine(engine=name, model=model, digest=f"sha256:{digit * 64}", device=device)
+def _engine(
+    name: str, model: str, digit: str, device: str, *, expected_term_count: int | None = None
+) -> CaptureEngine:
+    return CaptureEngine(
+        engine=name,
+        model=model,
+        digest=f"sha256:{digit * 64}",
+        device=device,
+        expected_term_count=expected_term_count,
+    )
 
 
 def _raw(*, speakers: bool) -> RawCapture:
@@ -60,7 +75,13 @@ def _raw(*, speakers: bool) -> RawCapture:
         ),
         segments=segments,
         source_text=project_source_text(segments),
-        extraction_engine=_engine("speech-recognition", "tea-asr-1.1", "b", "cuda"),
+        extraction_engine=_engine(
+            "speech-recognition",
+            "tea-asr-1.1",
+            "b",
+            "cuda",
+            expected_term_count=2 if speakers else None,
+        ),
         diarization_engine=(
             _engine("speaker-diarization", "nvidia-nemotron-3-diarization", "c", "cpu")
             if speakers
@@ -77,6 +98,16 @@ def _raw(*, speakers: bool) -> RawCapture:
             else []
         ),
         suggested_requirement_ids=[] if speakers else ["vertical-japanese-reader"],
+        warnings=["Speech recognition generation limit reached in 2 chunk(s)."] if speakers else [],
+        recognition_issues=[
+            RecognitionIssue(
+                code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+                locator=TimeLocator(start_ms=0, end_ms=2_000),
+            ),
+            RecognitionIssue(code=RecognitionIssueCode.REPETITION_STOPPED, locator=None),
+        ]
+        if speakers
+        else [],
         created_at=CREATED,
     )
 
@@ -106,6 +137,8 @@ def wire_samples() -> dict[str, Any]:
         speakers=raw.speakers,
         suggested_requirement_ids=raw.suggested_requirement_ids,
         structuring_engine=_engine("host", "deterministic", "d", "cpu"),
+        warnings=raw.warnings,
+        recognition_issues=raw.recognition_issues,
         created_at=CREATED,
         completed_at=CREATED,
     )
@@ -198,6 +231,48 @@ def wire_samples() -> dict[str, Any]:
 
 def test_shared_wire_samples_match_the_runtime_models() -> None:
     assert json.loads(SAMPLES.read_text(encoding="utf-8")) == wire_samples()
+
+
+@pytest.mark.parametrize(
+    "issue",
+    [
+        {"code": "gpu_fallback", "locator": None},
+        {"code": "repetition_stopped"},
+        {"code": "repetition_stopped", "locator": {"kind": "page", "page": 1}},
+        {"code": "generation_limit_reached", "locator": {"startMs": 1_000, "endMs": 1_000}},
+    ],
+)
+def test_recognition_issue_rejects_invalid_codes_and_locators(issue: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        RecognitionIssue.model_validate(issue)
+
+
+@pytest.mark.parametrize(
+    ("model", "sample"),
+    [(RawCapture, "rawCapture"), (CaptureDocument, "captureDocument")],
+)
+def test_recognition_issues_default_to_empty_and_are_bounded(model, sample) -> None:
+    payload = wire_samples()[sample]
+    issues = payload.pop("recognitionIssues")
+    assert model.model_validate(payload).recognition_issues == []
+    with pytest.raises(ValidationError, match="recognitionIssues"):
+        model.model_validate({**payload, "recognitionIssues": [issues[0]] * 1_001})
+
+
+def test_structuring_preserves_the_raw_recognition_issues() -> None:
+    samples = wire_samples()
+    raw = samples["rawCapture"]
+    document = samples["captureDocument"]
+
+    assert (
+        validate_structuring_candidate(document, raw)["recognitionIssues"]
+        == (raw["recognitionIssues"])
+    )
+    with pytest.raises(StructuringValidationError) as error:
+        validate_structuring_candidate({**document, "recognitionIssues": []}, raw)
+    assert error.value.issues == [
+        {"location": ["recognitionIssues"], "message": "must equal raw capture"}
+    ]
 
 
 if __name__ == "__main__":

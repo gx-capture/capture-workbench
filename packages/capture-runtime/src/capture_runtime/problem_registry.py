@@ -347,6 +347,11 @@ DEFAULT_FAILURE_CODE_REGISTRY = FailureCodeRegistry(
             retryable=False,
         ),
         _failure(
+            "invalid_expected_terms",
+            "Expected terms are only valid for Chinese recordings.",
+            retryable=False,
+        ),
+        _failure(
             "invalid_pdf_page_selection", "The PDF page selection is invalid.", retryable=False
         ),
         _failure(

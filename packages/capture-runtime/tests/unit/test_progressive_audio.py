@@ -3,6 +3,9 @@ from __future__ import annotations
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureEventType,
+    RecognitionIssue,
+    RecognitionIssueCode,
+    TimeLocator,
 )
 from capture_runtime.speech.domain.window.models import (
     WindowTranscript,
@@ -83,7 +86,44 @@ def test_progressive_session_merges_overlap_and_emits_checkpoint() -> None:
     ]
     assert events[-1].partial_revision == 3
     assert events[-1].covered_until_ms == 600_000
-    assert session.finish()[-2].covered_until_ms == 630_000
+    finished = session.finish()
+    assert finished[-2].covered_until_ms == 630_000
+    assert finished[-1].recognition_issues == ()
+
+
+def test_progressive_session_counts_distinct_issue_ranges_and_deduplicates_overlap() -> None:
+    first = RecognitionIssue(
+        code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+        locator=TimeLocator(start_ms=95_000, end_ms=100_000),
+    )
+    duplicate = RecognitionIssue(
+        code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+        locator=TimeLocator(start_ms=5_000, end_ms=10_000),
+    )
+    later = RecognitionIssue(
+        code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+        locator=TimeLocator(start_ms=30_000, end_ms=35_000),
+    )
+    session = ProgressiveAudioSession(
+        transcriber=FakeTranscriber(
+            {
+                0: WindowTranscript((), _engine(), recognition_issues=(first,)),
+                90_000: WindowTranscript((), _engine(), recognition_issues=(duplicate, later)),
+            }
+        ),
+    )
+    session.consume_window(DecodedAudioWindow(0, 120_000, b"first"))
+    session.consume_window(DecodedAudioWindow(90_000, 210_000, b"second"))
+    completion = session.finish()[-1]
+
+    assert completion.recognition_issues == (
+        first,
+        RecognitionIssue(
+            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+            locator=TimeLocator(start_ms=120_000, end_ms=125_000),
+        ),
+    )
+    assert completion.warnings == ("Speech recognition generation limit reached in 2 chunk(s).",)
 
 
 def test_progressive_session_keeps_each_moment_of_an_overlap_from_one_window() -> None:

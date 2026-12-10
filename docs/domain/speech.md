@@ -60,6 +60,25 @@ sequenceDiagram
 
 保留 TEA-ASR 的裝置、模型、摘要、警告、`elapsed_ms` 與 `stage_ms`。分窗從保留的重疊游標開始；沒有完整視窗時不提前提交，結束時才沖出剩餘部分。每個工作階段只組裝一次視窗轉寫用例。
 
+## 預期詞彙
+
+主機可在 `StartCapture.expectedTerms` 傳入這段錄音可能出現的詞彙。請只傳這段錄音可能出現的詞，避免傳入整份詞彙表。此欄位只接受中文錄音，`spokenLanguage` 可省略或設為 `zh`，量測也只涵蓋中文。
+
+清單接受 1 到 20 個詞，每個詞去除前後空白後須有 1 到 64 個字元，且不得有控制字元、換行或重複的詞。省略欄位或傳入 null 時沿用原本的辨識方式。runtime 依清單順序組成提示，在分窗與說話者分離兩條路徑都交給語音辨識。在[合成中文語音量測](../../.agents/RESEARCH/speech-recognition-expected-terms-2026-12-09.md#conclusion)中，提示帶來的改善有限，正確寫出的詞約一半或更少。
+
+預期詞彙隨該次擷取的請求保存，擷取刪除或到期時一併移除。語音擷取出處僅記錄 `expectedTermCount`，逐字稿仍呈現模型辨識的內容。
+
+## 辨識問題
+
+`RawCapture` 與 `CaptureDocument` 提供相同的 `recognitionIssues` 清單，預設為空，最多保留 1,000 項。每項的 `locator` 是片段在錄音中的毫秒起訖位置，只有無法得知範圍時才是 `null`。主機可以在這個位置提供試聽，讓使用者核對原音。
+
+- `generation_limit_reached` 表示片段達到生成上限，末尾可能缺字。
+- `repetition_stopped` 表示偵測到重複迴圈，生成已停止，重複文字已收合。
+
+兩條轉寫路徑都記錄切分重試後仍有問題的片段。分窗路徑以問題代碼和錄音位置去除重複項目。`warnings` 仍提供可直接閱讀的摘要。既有的 `Speech recognition generation limit reached in N chunk(s).` 摘要統計保留的兩類未完成片段。
+
+Runtime 不提供語音辨識的信心值。量測中有許多讀起來通順的誤聽，其 token 機率仍達 0.9 以上，因此低機率無法可靠地指出值得核對的錯誤。只有取得有逐字稿的自然語音資料後才會重新評估。見[信心值量測紀錄](../../.agents/RESEARCH/speech-recognition-token-confidence-2026-12-09.md)。
+
 ## 已安裝的內容
 
 發行目錄把語音需求分成 `cuda` 與 `cpu` 兩種內容。有 NVIDIA 驅動的機器安裝 `cuda`，沒有的安裝 `cpu`；選擇規則見[引擎供應](provisioning.md#一個需求的多個內容)。0.9.0 以前的發行目錄只有單一交付，沒有 `contents`；那種舊安裝與 `cuda` 內容使用同一套模型與裝置規則。

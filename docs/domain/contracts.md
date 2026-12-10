@@ -68,9 +68,17 @@ sequenceDiagram
 - 新的錯誤種類先登記到問題代碼，再在 HTTP 層使用；作業的新失敗原因先登記到失敗代碼。同一個代碼只有在 HTTP 回應與失敗的作業都會用到時，才同時列在兩份清單。
 - 較舊 runtime（0.10.x、0.11.x）存下、已不在合約裡的失敗代碼（`storage.common.RETIRED_FAILURE_CODES`）在讀取時換成現行代碼，檔案位元組不變。
 
+## 中文錄音的預期詞彙
+
+`StartCapture.expectedTerms` 可省略或為 null。提供時須符合[預期詞彙的限制](speech.md#預期詞彙)。非錄音來源或指定其他語言的錄音會以 `invalid_expected_terms` 失敗，`retryable` 為 false。語音擷取引擎的 `CaptureEngine.expectedTermCount` 記錄使用的詞數，最小值為 1，沒有提示時可省略或為 null。
+
 ## 擷取引擎的裝置出處
 
 `CaptureEngine.device` 與 `CaptureEngine.deviceName` 都是可省略、可為 null 的非空字串。共用的 `device` 欄位記錄執行的後端，對 OCR、語音與主機自訂的值保持開放。runtime 自己啟動的 Windows Ollama 依觀察到的實際執行，記錄 `cuda`、`rocm`、`vulkan` 或 `cpu`；觀察到 GPU 時，把 GPU 的描述寫在 `deviceName`。`cpu`、無法確認執行裝置與外部 Ollama 的 `deviceName` 是 null；無法確認執行裝置與外部 Ollama 的 `device` 也是 null。舊文件的 `device` 為 `local` 或 `remote`，或兩個欄位都沒有，在 `schemaVersion` `"2"` 下仍可讀取。
+
+## 語音辨識問題
+
+`RawCapture.recognitionIssues` 與 `CaptureDocument.recognitionIssues` 都是最多 1,000 項的清單，省略時預設為空。每項的 `code` 為 `generation_limit_reached` 或 `repetition_stopped`，`locator` 為錄音中的 `TimeLocator` 或 `null`。主機提交結構化文件時須原樣帶入原始擷取的清單。見[語音轉寫](speech.md#辨識問題)。
 
 ## 結構化生成選項
 

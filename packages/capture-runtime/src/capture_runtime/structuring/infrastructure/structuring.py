@@ -353,6 +353,10 @@ def validate_structuring_candidate(
             raw_wire.get("diarizationEngine"),
         ),
         "speakers": (document.get("speakers", []), raw_wire.get("speakers", [])),
+        "recognitionIssues": (
+            document.get("recognitionIssues", []),
+            raw_wire.get("recognitionIssues", []),
+        ),
         "suggestedRequirementIds": (
             document.get("suggestedRequirementIds", []),
             raw_wire.get("suggestedRequirementIds", []),
@@ -481,6 +485,7 @@ def assemble_structuring_document(
         "suggestedRequirementIds": raw_wire.get("suggestedRequirementIds", []),
         "structuringEngine": _wire(engine_identity),
         "warnings": raw_wire.get("warnings", []),
+        "recognitionIssues": raw_wire.get("recognitionIssues", []),
         "createdAt": raw_wire.get("createdAt"),
         "completedAt": completed_at.isoformat()
         if isinstance(completed_at, datetime)

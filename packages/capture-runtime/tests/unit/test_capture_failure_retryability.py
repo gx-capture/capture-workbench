@@ -118,6 +118,7 @@ EXPECTED_RETRYABLE: dict[str, bool | None] = {
     "ingestion_source_unavailable": False,
     "unsupported_media_type": False,
     "source_kind_mismatch": False,
+    "invalid_expected_terms": False,
     "invalid_pdf_page_selection": False,
     "invalid_speaker_identification": False,
     "invalid_spoken_language": False,
@@ -394,6 +395,16 @@ IMAGE = CaptureSourceKind.IMAGE
 
 # What the capture service is asked to capture, and the failure the host reads.
 SERVICE_FAILURES: list[tuple[str, dict[str, Any]]] = [
+    (
+        "invalid_expected_terms",
+        {"kind": IMAGE, "source": _png(), "extractor": DeterministicCaptureExtractor}
+        | {"expected_terms": ["霧禾環"]},
+    ),
+    (
+        "invalid_expected_terms",
+        {"extractor": DeterministicCaptureExtractor}
+        | {"spoken_language": "ja", "expected_terms": ["霧禾環"]},
+    ),
     (
         "invalid_speaker_identification",
         {"kind": IMAGE, "source": _png(), "extractor": DeterministicCaptureExtractor}

@@ -227,8 +227,8 @@ For #546 this means:
 - A `confidence` field presented as "where the recognition may be wrong" is
   not justified by this measurement, and a host would be tempted to treat a
   high value as "checked". Consistent with this, the next contract release
-  adds only the located recognition issues of #546 (generation limit,
-  repetition stop, fallback) and no segment confidence.
+  adds the located recognition issues of #546 for generation limits and
+  repetition stops. The runtime reports the execution device in provenance.
 - If a confidence value is reconsidered later, it must be described as the
   recognizer's certainty about its own reading, with the measured limit that
   confident wrong readings exist (a quarter to a third of the wrong

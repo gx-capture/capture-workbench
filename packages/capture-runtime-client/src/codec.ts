@@ -1,4 +1,4 @@
-import { validateCaptureDocument } from './capture-document-validation.js';
+import { validateCaptureDocument, validateCaptureExtraction } from './capture-document-validation.js';
 import { RUNTIME_VERSION } from './contracts.js';
 import {
   CaptureAuthenticationError,
@@ -52,9 +52,9 @@ const MODEL_FIELDS: Record<RuntimeResponseModel, { readonly required: readonly s
   StructuringModelInstallation: { required: ['installationId', 'optionId', 'status', 'progress', 'createdAt', 'updatedAt'], optional: ['error', 'completedAt'] },
   StructuringModelOptions: { required: ['catalogSha256', 'items'], optional: [] },
   StructuringModelOption: { required: ['optionId', 'displayName', 'modelReference', 'profileId', 'profileSpecSha256', 'status'], optional: ['expectedDigest', 'downloadBytes'] },
-  RawCapture: { required: ['schemaVersion', 'diagnosticOnly', 'source', 'segments', 'sourceText', 'extractionEngine', 'createdAt'], optional: ['diarizationEngine', 'speakers', 'suggestedRequirementIds', 'warnings', 'ocrPageScope'] },
+  RawCapture: { required: ['schemaVersion', 'diagnosticOnly', 'source', 'segments', 'sourceText', 'extractionEngine', 'createdAt'], optional: ['diarizationEngine', 'speakers', 'suggestedRequirementIds', 'warnings', 'ocrPageScope', 'recognitionIssues'] },
   CaptureOcrProjection: { required: ['apiVersion', 'schemaVersion', 'captureId', 'status', 'pages', 'processedPageCount', 'runtimeVersion', 'contractSetSha256', 'provenance', 'createdAt'], optional: ['source', 'warnings', 'failure'] },
-  CaptureDocument: { required: ['blocks', 'completedAt', 'createdAt', 'extractionEngine', 'rawSegments', 'schemaVersion', 'source', 'sourceText', 'structuringEngine', 'targetText'], optional: ['diarizationEngine', 'speakers', 'suggestedRequirementIds', 'warnings'] },
+  CaptureDocument: { required: ['blocks', 'completedAt', 'createdAt', 'extractionEngine', 'rawSegments', 'schemaVersion', 'source', 'sourceText', 'structuringEngine', 'targetText'], optional: ['diarizationEngine', 'speakers', 'suggestedRequirementIds', 'warnings', 'recognitionIssues'] },
   CaptureOperation: { required: ['protocolVersion', 'captureId', 'ingestionId', 'kind', 'status', 'partialRevision', 'lastEventSequence', 'createdAt', 'updatedAt'], optional: ['progress', 'source', 'error', 'completedAt', 'pagesTotal', 'pagesDone', 'durationMs', 'coveredUntilMs'] },
   Ingestion: { required: ['protocolVersion', 'kind', 'ingestionId', 'status', 'fileName', 'mediaType', 'totalBytes', 'receivedBytes', 'contiguousBytes', 'nextChunkIndex', 'nextOffset', 'expiresAt'], optional: ['sourceSha256', 'finalizedSha256'] },
   PartialCapture: { required: ['protocolVersion', 'captureId', 'source', 'revision', 'updatedAt'], optional: ['coveredUntilMs', 'segments', 'sourceText', 'extractionEngine'] },
@@ -134,11 +134,7 @@ function validateModelShape(value: unknown, model: RuntimeResponseModel): void {
     for (const item of record['items']) validateModelShape(item, 'RuntimeRequirement');
   }
   if (model === 'RawCapture' || model === 'CaptureDocument') {
-    const suggested = record['suggestedRequirementIds'];
-    if (suggested !== undefined &&
-        (!Array.isArray(suggested) || suggested.some((id) => !REQUIREMENT_IDS.has(id)))) {
-      throw new CaptureRuntimeProtocolError(`Capture Runtime returned invalid ${model} recommendations.`);
-    }
+    validateCaptureExtraction(record, model, REQUIREMENT_IDS);
   }
   if (model === 'CaptureResult') {
     validateModelShape(record['operation'], 'CaptureOperation');
@@ -769,35 +765,32 @@ function validateRuntimeInstallationDownload(record: Record<string, unknown>): v
 }
 
 function validateStructuringSession(record: Record<string, unknown>): void {
-  const provider = record['providerCapability'];
-  if (!provider || typeof provider !== 'object' || Array.isArray(provider)) {
-    throw new CaptureRuntimeProtocolError('Capture Runtime returned invalid StructuringSession provider capability.');
-  }
-  assertExactFields(provider as Record<string, unknown>, ['provider', 'schemaDialect'], 'StructuringSession provider capability');
-  const engine = (provider as Record<string, unknown>)['provider'];
-  if (!engine || typeof engine !== 'object' || Array.isArray(engine)) {
-    throw new CaptureRuntimeProtocolError('Capture Runtime returned invalid StructuringSession provider.');
-  }
+  const capability = 'StructuringSession provider capability';
+  const provider = asRecord(record['providerCapability'], capability);
+  assertExactFields(provider, ['provider', 'schemaDialect'], capability);
+  const engine = asRecord(provider['provider'], 'StructuringSession provider');
   assertExactFields(
-    engine as Record<string, unknown>,
+    engine,
     ['engine', 'model', 'digest'],
     'StructuringSession provider',
-    ['device', 'deviceName', 'elapsedMs', 'stageMs'],
+    ['device', 'deviceName', 'elapsedMs', 'stageMs', 'expectedTermCount'],
   );
   for (const field of ['device', 'deviceName']) {
-    const value = (engine as Record<string, unknown>)[field];
-    if (
-      value !== undefined &&
-      value !== null &&
-      (typeof value !== 'string' || value.length < 1)
-    ) {
+    const value = engine[field];
+    if (value != null && (typeof value !== 'string' || value.length < 1)) {
       throw new CaptureRuntimeProtocolError(
         `Capture Runtime returned invalid StructuringSession provider ${field}.`,
       );
     }
   }
-  const elapsedMs = (engine as Record<string, unknown>)['elapsedMs'];
-  const stageMs = (engine as Record<string, unknown>)['stageMs'];
+  const count = engine['expectedTermCount'];
+  if (count != null && !isSafeIntegerAtLeast(count, 1)) {
+    throw new CaptureRuntimeProtocolError(
+      'Capture Runtime returned invalid StructuringSession provider expectedTermCount.',
+    );
+  }
+  const elapsedMs = engine['elapsedMs'];
+  const stageMs = engine['stageMs'];
   const milliseconds = (value: unknown): boolean =>
     typeof value === 'number' && Number.isInteger(value) && value >= 0;
   if (

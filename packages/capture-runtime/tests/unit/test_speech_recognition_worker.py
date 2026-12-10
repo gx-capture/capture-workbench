@@ -7,11 +7,13 @@ import pytest
 
 import capture_runtime.workers.speech_recognition_main as speech_main
 from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.contracts import RecognitionIssue, RecognitionIssueCode, TimeLocator
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_content_allows_model,
 )
 from capture_runtime.speech.infrastructure import speech_recognition as speech_backend
 from capture_runtime.speech.infrastructure.speech_recognition import TeaAsrAdapter
+from capture_runtime.speech.infrastructure.speech_worker_result import parse_run_result
 from capture_runtime.worker_contracts import WorkerRequest
 from capture_runtime.worker_probe import EngineRuntimeUnavailableError
 from tests.speech_model_fakes import FakeModels, model_tree
@@ -25,6 +27,7 @@ def _request(
     allow_cpu_fallback: bool | None = None,
     model: object = None,
     content: object = None,
+    word_timestamps: bool = False,
 ) -> WorkerRequest:
     options: dict[str, object] = {
         "maxDurationMs": 60_000,
@@ -36,6 +39,8 @@ def _request(
         options["model"] = model
     if content is not None:
         options["content"] = content
+    if word_timestamps:
+        options["wordTimestamps"] = True
     return WorkerRequest(
         request_id="speech-recognition-worker-test",
         operation="run",
@@ -86,11 +91,14 @@ def _run_with_factory(
     request: WorkerRequest,
     *,
     fail_cuda: bool,
+    fake: FakeModels | None = None,
+    hit_limit: bool = False,
 ) -> tuple[dict[str, object], list[tuple[str, str]], list[dict[str, object]]]:
     calls: list[tuple[str, str]] = []
     constructors: list[dict[str, object]] = []
 
-    fake = FakeModels(monkeypatch)
+    fake = fake if fake is not None else FakeModels(monkeypatch)
+    fake.hit_limit = lambda _samples: hit_limit
     if fail_cuda:
         fake.failures[("asr", "inference")] = RuntimeError("CUDA out of memory")
 
@@ -152,6 +160,79 @@ def test_worker_reports_actual_gpu_model_name_for_primary_directory(
             "alignment": 5000,
         },
     }
+
+
+@pytest.mark.parametrize("pack", ["cpu", "cuda"])
+@pytest.mark.parametrize("with_terms", [False, True])
+def test_one_pass_worker_prompts_speech_recognition_with_speaker_timestamps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pack: str, with_terms: bool
+) -> None:
+    model_root = tmp_path / "models"
+    model_tree(model_root)
+    source = tmp_path / "fixture.wav"
+    source.write_bytes(b"RIFF" + b"\x00" * 8 + b"WAVE")
+    request = _request(model_root, source, prefer_gpu=True, content=pack)
+    options = request.payload["options"]
+    options["wordTimestamps"] = True
+    if with_terms:
+        options["expectedTerms"] = [" 霧禾環 ", "澄梧塔"]
+    fake = FakeModels(monkeypatch)
+
+    result, _, _ = _run_with_factory(monkeypatch, request, fail_cuda=False, fake=fake)
+
+    assert result["provenance"]["device"] == pack
+    assert "words" in result["segments"][0]
+    assert fake.transcription_options == [
+        {"prompt": "錄音中可能出現的專有名詞：霧禾環、澄梧塔"} if with_terms else {}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"expectedTerms": "霧禾環"}, "expected terms are invalid"),
+        ({"expectedTerms": ["霧禾環", " 霧禾環"]}, "expected terms are invalid"),
+        ({"expectedTerms": ["霧禾環"], "language": "ja"}, "expected terms require Chinese"),
+        ({"expectedTerms": ["霧禾環"], "unexpected": True}, "run options are invalid"),
+    ],
+)
+def test_one_pass_worker_rejects_invalid_options_without_echoing_terms(
+    tmp_path: Path, options: dict[str, object], message: str
+) -> None:
+    source = tmp_path / "fixture.wav"
+    source.write_bytes(b"RIFF" + b"\x00" * 8 + b"WAVE")
+    request = _request(tmp_path, source, prefer_gpu=False, content="cpu")
+    request.payload["options"].update(options)
+
+    with pytest.raises(ValueError, match=message) as error:
+        speech_main._run(request, Event())
+
+    assert "霧禾環" not in str(error.value)
+
+
+def test_one_pass_worker_reports_the_full_chunk_range_with_word_timestamps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model_root = tmp_path / "models"
+    model_tree(model_root)
+    source = tmp_path / "fixture.wav"
+    source.write_bytes(b"RIFF" + b"\x00" * 8 + b"WAVE")
+    payload, _, _ = _run_with_factory(
+        monkeypatch,
+        _request(model_root, source, prefer_gpu=True, word_timestamps=True),
+        fail_cuda=False,
+        hit_limit=True,
+    )
+
+    result = parse_run_result(payload)
+    assert result.segments[0].words
+    assert result.recognition_issues == (
+        RecognitionIssue(
+            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
+            locator=TimeLocator(start_ms=0, end_ms=1_000),
+        ),
+    )
+    assert result.warnings == ("Speech recognition generation limit reached in 1 chunk(s).",)
 
 
 def test_worker_reports_actual_cpu_model_name_after_gpu_fallback(
@@ -280,6 +361,7 @@ def test_worker_cpu_content_loads_mini_on_cpu_even_when_fallback_is_disallowed(
     assert result["provenance"]["model"] == "tea-asr-1.1-mini"
     assert result["provenance"]["device"] == "cpu"
     assert result["warnings"] == []
+    assert result["recognitionIssues"] == []
 
 
 def test_worker_cpu_content_does_not_substitute_mini_for_the_primary_model(

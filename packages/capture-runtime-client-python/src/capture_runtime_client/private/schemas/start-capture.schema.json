@@ -96,6 +96,27 @@
       ],
       "default": null,
       "title": "Spokenlanguage"
+    },
+    "expectedTerms": {
+      "anyOf": [
+        {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Expected terms likely to occur in this Chinese recording (zh or omitted language). Supply 1 to 20 distinct terms, each 1 to 64 characters after trimming, without control characters or line breaks. The effect was measured only on Chinese. Omit or send null to use no terms.",
+      "title": "Expectedterms"
     }
   },
   "required": [

@@ -19,6 +19,7 @@ class SpeechRecognitionAdapter(Protocol):
         *,
         should_cancel: Callable[[], bool],
         language: str | None = None,
+        expected_terms: list[str] | None = None,
     ) -> SpeechRecognitionResult: ...
 
 

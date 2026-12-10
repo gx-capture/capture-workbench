@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypedDict
 
 from capture_runtime.speech.domain.transcript import (
     RepetitionLoopPolicy,
@@ -20,6 +20,17 @@ from capture_runtime.speech.domain.window import (
 from capture_runtime.speech.domain.window.models import WindowTranscript
 
 
+class SpeechCaptureOptions(TypedDict, total=False):
+    spoken_language: str | None
+    expected_terms: list[str] | None
+
+
+def expected_terms_prompt(
+    terms: Sequence[str], *, lead_in: str = "錄音中可能出現的專有名詞："
+) -> str:
+    return lead_in + "、".join(terms)
+
+
 class AudioTranscriber(Protocol):
     """Protocol for transcribing complete audio sources."""
 
@@ -29,6 +40,7 @@ class AudioTranscriber(Protocol):
         *,
         should_cancel: Callable[[], bool],
         language: str | None = None,
+        expected_terms: list[str] | None = None,
     ) -> SpeechRecognitionResult: ...
 
 
@@ -50,12 +62,14 @@ class TranscribeAudio:
         *,
         should_cancel: Callable[[], bool] | None = None,
         language: str | None = None,
+        expected_terms: list[str] | None = None,
     ) -> SpeechTranscript:
         cancel_cb = should_cancel or (lambda: False)
         result = self._transcriber.transcribe(
             source_path,
             should_cancel=cancel_cb,
             language=language,
+            expected_terms=expected_terms,
         )
         segments = tuple(
             SpeechTranscriptSegment(
@@ -77,6 +91,7 @@ class TranscribeAudio:
             warning=result.warning,
             elapsed_ms=result.elapsed_ms,
             stage_ms=result.stage_ms,
+            recognition_issues=result.recognition_issues,
         )
         _ = transcript.text
         return transcript
