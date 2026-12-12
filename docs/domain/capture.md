@@ -20,8 +20,6 @@
 | 完成匯入 | `FinalizeIngestion` | 確認完整來源後喚醒等待中的作業。 |
 | 開啟匯入 | `OpenIngestion` | 建立可冪等重送的來源匯入。 |
 | 讀取事件 | `PollCaptureEvents` | 從序號游標讀取有界的事件重播。 |
-| 依請求識別碼讀取 | `get_capture_by_client_request_id` | 以標頭 `X-Idempotency-Key` 帶原來的 `clientRequestId`，讀取仍保留的作業。 |
-| 依請求識別碼刪除 | `delete_capture_by_client_request_id` | 先解析擷取 ID，再走與依擷取 ID 刪除相同的取消、等待與清理。 |
 | 啟動擷取 | `StartCapture` | 建立作業，來源就緒時才排程。 |
 
 `POST /v2/captures/{id}/cancel` 只請求停止，記下 `cancelled` 後立即回覆；worker 可能還要一段時間才結束，因此 `cancelled` 不表示 worker 已結束。新的擷取在啟動擷取引擎前，由 runtime 等候已請求取消的擷取結束工作並釋放 worker，最多等 15 秒。逾時會記錄診斷訊息並繼續啟動引擎。`DELETE /v2/captures/{id}` 仍會等該擷取的工作與其 worker 行程都結束後，才移除擷取並回覆。呼叫端也可以刪除擷取並等待回覆，再啟動下一筆。
