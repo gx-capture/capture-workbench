@@ -450,6 +450,7 @@ export interface StartCapture {
   /** PDF only: the source pages to read, one-based, ascending and without duplicates, for example [3, 7, 8, 20]. OCR results keep these page numbers. Omit it to read every page. */
   readonly pdfPageNumbers?: readonly (number)[] | null;
   readonly identifySpeakers?: boolean;
+  readonly requireSpeechRecognitionGpu?: boolean;
   readonly spokenLanguage?: "zh" | "yue" | "en" | "ja" | "ko" | "fr" | "de" | "it" | "pt" | "ru" | "es" | null;
   /** Expected terms likely to occur in this Chinese recording (zh or omitted language). Supply 1 to 20 distinct terms, each 1 to 64 characters, without surrounding whitespace, control characters or line breaks; terms are checked as sent, never trimmed. The item pattern approximates the character rule; the runtime validator is the authority. The effect was measured only on Chinese. Omit or send null to use no terms. */
   readonly expectedTerms?: readonly (string)[] | null;

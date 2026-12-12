@@ -72,6 +72,11 @@
       "title": "Identifyspeakers",
       "type": "boolean"
     },
+    "requireSpeechRecognitionGpu": {
+      "default": false,
+      "title": "Requirespeechrecognitiongpu",
+      "type": "boolean"
+    },
     "spokenLanguage": {
       "anyOf": [
         {
