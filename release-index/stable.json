@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1",
   "channel": "stable",
-  "releaseTag": "v0.12.0",
-  "manifestSha256": "6fcf8d9d88a4dd457d08ff3fc26c2b1f84b4d21456ab34d3d49fd582ef33815a",
+  "releaseTag": "v0.13.0",
+  "manifestSha256": "4eabebec17c52801a3a698ee3b6da2467df6cbc89c684acf95e90362a082b0d4",
   "manifestAssetName": "capture-release-manifest-v2.json",
-  "updatedAt": "2026-12-04T09:27:36.590Z"
+  "updatedAt": "2026-12-12T18:46:20.395Z"
 }
