@@ -152,6 +152,13 @@ fn not_ready(host_structured: bool, read: CaptureRead) -> Response {
 }
 
 impl CaptureRecord {
+    fn failure_details(&self) -> Value {
+        json!({
+            "code": self.failure, "message": CAPTURE_FAILURE_MESSAGE,
+            "stage": "extraction", "retryable": false,
+        })
+    }
+
     /// Latches the checkpoint the first time a request sees a host-structured
     /// capture past the hold, so a hold applied later no longer moves it back.
     fn observe_extraction(&mut self, held: bool) {
@@ -194,7 +201,7 @@ impl CaptureRecord {
             CaptureState::Failed => ("failed", 0.5, 1, COMPLETED_AT, Some(COMPLETED_AT)),
         };
         let error = if self.state(held) == CaptureState::Failed {
-            json!({ "code": self.failure, "message": CAPTURE_FAILURE_MESSAGE })
+            self.failure_details()
         } else {
             Value::Null
         };
@@ -456,6 +463,9 @@ impl FixtureState {
             Ok(payload) => payload,
             Err(response) => return response,
         };
+        if let Err(message) = normalize_start(&mut payload) {
+            return validation_error(message);
+        }
         let ingestion = self.ingestions.lock().ok().and_then(|items| {
             payload["ingestionId"]
                 .as_str()
@@ -464,7 +474,7 @@ impl FixtureState {
         let recording = ingestion
             .as_ref()
             .is_some_and(|item| item.kind == "recording");
-        let key = match matching_request_key(request, &payload, recording) {
+        let key = match matching_request_key(request, &payload, false) {
             Ok(key) => key,
             Err(response) => return response,
         };
@@ -501,6 +511,12 @@ impl FixtureState {
                 fields.remove(name);
             }
         }
+        // A replay may outlive its ingestion. Always validate the terms themselves.
+        let kind = ingestion.as_ref().map(|item| item.kind.as_str());
+        let expected_term_count = match validate_expected_terms(&mut payload, kind) {
+            Ok(count) => count,
+            Err(message) => return validation_error(message),
+        };
         let fingerprint = sha256_hex(&serde_json::to_vec(&payload).unwrap_or_default());
         let Ok(mut keys) = self.capture_idempotency.lock() else {
             return api_error(500, "runtime_unavailable", "Capture state is unavailable.");
@@ -518,10 +534,7 @@ impl FixtureState {
         let Some(ingestion) = ingestion else {
             return api_error(404, "ingestion_not_found", "Ingestion was not found.");
         };
-        let expected_term_count = match validate_expected_terms(&mut payload, &ingestion.kind) {
-            Ok(count) => count,
-            Err(message) => return validation_error(message),
-        };
+
         if ingestion.finalized_sha256.is_none() {
             return api_error(409, "invalid_capture_state", "Ingestion must be finalized.");
         }
@@ -534,21 +547,10 @@ impl FixtureState {
             .get("pdfPageNumbers")
             .filter(|value| !value.is_null())
         {
-            let Some(pages) = pages.as_array() else {
-                return validation_error("pdfPageNumbers must be an array.");
-            };
-            let mut previous = 0;
+            let pages = pages.as_array().expect("validated page numbers");
             let page_count = raw["segments"].as_array().map_or(0, Vec::len) as u64;
-            if ingestion.kind != "pdf"
-                || pages.is_empty()
-                || pages.len() > 500
-                || pages.iter().any(|page| {
-                    let number = page.as_u64().unwrap_or(0);
-                    let invalid = number <= previous || number > page_count;
-                    previous = number;
-                    invalid
-                })
-            {
+            let last_page = pages.last().and_then(Value::as_u64).unwrap_or_default();
+            if ingestion.kind != "pdf" || last_page > page_count {
                 return validation_error("pdfPageNumbers must select ascending source PDF pages.");
             }
             let segments = raw["segments"].as_array_mut().expect("raw segments");
@@ -697,6 +699,13 @@ impl FixtureState {
                 "ocr_unavailable",
                 "Canonical OCR projection is not available.",
             ),
+            ("GET", "partial") if record.failure == Some("speech_recognition_gpu_unavailable") => {
+                api_error(
+                    409,
+                    "partial_unavailable",
+                    "No partial transcript is available.",
+                )
+            }
             ("GET", "partial") if record.kind == "recording" => {
                 // A held recording has heard its first segment so far.
                 let all = record.raw["segments"]
@@ -1108,7 +1117,7 @@ fn build_raw_capture(source: &Value, source_kind: &str, content: &[u8]) -> Value
 /// The OCR projection of a failed capture: every page failed, nothing recognized.
 fn build_failed_ocr(record: &CaptureRecord) -> Value {
     let mut projection = build_ocr(record);
-    let failure = json!({ "code": record.failure, "message": CAPTURE_FAILURE_MESSAGE });
+    let failure = record.failure_details();
     if let Some(pages) = projection["pages"].as_array_mut() {
         for page in pages {
             let mut failed = json!({
@@ -1201,13 +1210,99 @@ fn build_result(raw: &Value, target_language: Option<&str>) -> Value {
 fn ingestion_source(ingestion: &IngestionRecord) -> Value {
     json!({
         "sha256": ingestion.finalized_sha256,
-        "fileName": safe_filename(&ingestion.file_name),
+        "fileName": ingestion.file_name,
         "mediaType": ingestion.media_type,
         "bytes": ingestion.total_bytes,
     })
 }
 
-fn validate_expected_terms(payload: &mut Value, kind: &str) -> Result<Option<usize>, &'static str> {
+fn speaker_flag(value: &Value) -> Result<bool, &'static str> {
+    Ok(match value {
+        Value::Bool(flag) => *flag,
+        Value::Number(number) if number.as_f64() == Some(1.0) => true,
+        Value::Number(number) if number.as_f64() == Some(0.0) => false,
+        Value::String(text) => match text.to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" | "yes" | "y" | "t" => true,
+            "0" | "false" | "off" | "no" | "n" | "f" => false,
+            _ => return Err("Invalid identifySpeakers value."),
+        },
+        _ => return Err("Invalid identifySpeakers value."),
+    })
+}
+
+fn normalize_pages(value: &mut Value) -> Result<(), &'static str> {
+    let pages = value
+        .as_array_mut()
+        .ok_or("pdfPageNumbers must be an array.")?;
+    let mut previous = 0;
+    if !(1..=500).contains(&pages.len()) {
+        return Err("Select 1 to 500 pages.");
+    }
+    for page in pages {
+        let number = match page {
+            Value::String(text) => text.trim().parse::<u64>().unwrap_or_default(),
+            Value::Bool(flag) => u64::from(*flag),
+            Value::Number(n) if n.is_f64() => {
+                let number = n.as_f64().unwrap_or_default();
+                if number.fract() != 0.0 {
+                    return Err("Page numbers must be integers.");
+                }
+                number as u64
+            }
+            _ => page.as_u64().unwrap_or_default(),
+        };
+        *page = json!(number);
+        if number <= previous {
+            return Err("Page numbers must be positive and ascending.");
+        }
+        previous = number;
+    }
+    Ok(())
+}
+
+fn normalize_start(payload: &mut Value) -> Result<(), &'static str> {
+    let fields = payload.as_object_mut().ok_or("Invalid start payload.")?;
+    for (name, value) in fields {
+        match name.as_str() {
+            "clientRequestId" | "ingestionId" | "targetLanguage" => {
+                if name == "targetLanguage" && value.is_null() {
+                    continue;
+                }
+                let text = value.as_str().ok_or("Expected a string.")?.trim();
+                if text.is_empty() || (name == "targetLanguage" && text.chars().count() > 64) {
+                    return Err("Invalid capture identifier or target language.");
+                }
+                *value = json!(text);
+            }
+            "spokenLanguage" => {
+                if !value.is_null()
+                    && !matches!(
+                        value.as_str(),
+                        Some("zh" | "yue" | "en" | "ja" | "ko" | "fr" | "de" | "it" | "pt" | "ru" | "es")
+                    )
+                {
+                    return Err("Invalid spoken language.");
+                }
+            }
+            "identifySpeakers" => {
+                *value = json!(speaker_flag(value)?);
+            }
+            "pdfPageNumbers" if !value.is_null() => normalize_pages(value)?,
+            "protocolVersion" | "structuringMode" | "startPolicy" | "expectedTerms"
+            | "pdfPageNumbers" | "requireSpeechRecognitionGpu" => {}
+            _ => return Err("Unknown capture start field."),
+        }
+    }
+    if payload.get("clientRequestId").is_none() {
+        return Err("clientRequestId is required.");
+    }
+    Ok(())
+}
+
+fn validate_expected_terms(
+    payload: &mut Value,
+    kind: Option<&str>,
+) -> Result<Option<usize>, &'static str> {
     let value = &payload["expectedTerms"];
     if value.is_null() {
         if let Some(fields) = payload.as_object_mut() {
@@ -1215,7 +1310,7 @@ fn validate_expected_terms(payload: &mut Value, kind: &str) -> Result<Option<usi
         }
         return Ok(None);
     }
-    if kind != "recording"
+    if kind.is_some_and(|kind| kind != "recording")
         || !(payload["spokenLanguage"].is_null() || payload["spokenLanguage"] == "zh")
     {
         return Err("Expected terms are only valid for Chinese recordings.");
@@ -1285,8 +1380,7 @@ fn matching_request_key(
     payload: &Value,
     progressive_audio: bool,
 ) -> Result<String, Response> {
-    // The desktop's progressive audio bridge supplies only clientRequestId.
-    // Document uploads send both the body id and its matching header.
+    // Only progressive ingestion creation permits a body-only key.
     let key = if progressive_audio && !request.headers.contains_key("x-idempotency-key") {
         payload["clientRequestId"]
             .as_str()
@@ -1435,24 +1529,6 @@ fn fixture_text(content: &[u8], kind: &str, sha256: &str) -> String {
         "Deterministic {kind} capture {}",
         sha256.get(..12).unwrap_or(sha256)
     )
-}
-
-fn safe_filename(value: &str) -> String {
-    let safe = value
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("upload.bin")
-        .chars()
-        .filter(|character| *character >= ' ' && *character != '\u{7f}')
-        .take(255)
-        .collect::<String>()
-        .trim()
-        .to_owned();
-    if safe.is_empty() {
-        "upload.bin".into()
-    } else {
-        safe
-    }
 }
 
 fn engine_digest(engine: &str, model: &str) -> String {

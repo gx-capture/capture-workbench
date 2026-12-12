@@ -518,7 +518,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     lastStepAtMs: number;
     updatedAtMs: number;
     completedAtMs: number | null;
-    error?: { code: string; message: string };
+    error?: { code: string; message: string; stage: 'extraction'; retryable: false };
     readonly events: Record<string, unknown>[];
   }
   // These commands answer for recording capture ids. An id names one capture
@@ -690,6 +690,8 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       capture.completedAtMs = nowMs;
       capture.error = {
         code: 'speech_recognition_gpu_unavailable',
+        stage: 'extraction',
+        retryable: false,
         message: 'Speech recognition requires an available GPU.',
       };
       appendRecordingEvent(capture, 'failed', 'failed', nowMs, { error: capture.error });

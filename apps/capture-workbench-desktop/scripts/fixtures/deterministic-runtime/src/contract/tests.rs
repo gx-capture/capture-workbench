@@ -33,7 +33,7 @@ fn events_body(state: &FixtureState, capture_id: &str) -> String {
         json_request(
             "GET",
             &format!("/v2/captures/{capture_id}/events"),
-            None,
+            Some(REQUEST_ID),
             Value::Null,
         ),
     );
@@ -697,7 +697,11 @@ fn get(state: &FixtureState, path: &str, status: u16) -> Value {
 }
 
 fn upload(state: &FixtureState, kind: &str, media_type: &str, content: &[u8]) -> String {
-    let opened = exchange(state, open_request(kind, media_type, content), 201);
+    upload_request(state, open_request(kind, media_type, content), content)
+}
+
+fn upload_request(state: &FixtureState, request: Request, content: &[u8]) -> String {
+    let opened = exchange(state, request, 201);
     let id = opened["ingestionId"].as_str().unwrap().to_owned();
     // Host sends chunks of up to 1 MiB. Check a real boundary crossing as well
     // as the short PDF/image/audio fixtures used by the installed exercise.
@@ -1296,7 +1300,7 @@ fn model_options_match_catalog_profile_ids_and_active_scenario() {
 fn expected_terms_are_checked_as_sent_without_trimming() {
     let mut accepted = json!({ "expectedTerms": ["霧禾環", "霧 禾環"] });
     assert_eq!(
-        validate_expected_terms(&mut accepted, "recording"),
+        validate_expected_terms(&mut accepted, Some("recording")),
         Ok(Some(2))
     );
     assert_eq!(accepted["expectedTerms"], json!(["霧禾環", "霧 禾環"]));
@@ -1309,12 +1313,51 @@ fn expected_terms_are_checked_as_sent_without_trimming() {
         json!(["霧禾環\n"]),
     ] {
         let mut payload = json!({ "expectedTerms": terms });
-        assert!(validate_expected_terms(&mut payload, "recording").is_err());
+        assert!(validate_expected_terms(&mut payload, Some("recording")).is_err());
     }
 
     let mut omitted = json!({ "expectedTerms": null });
-    assert_eq!(validate_expected_terms(&mut omitted, "recording"), Ok(None));
+    assert_eq!(validate_expected_terms(&mut omitted, Some("recording")), Ok(None));
     assert_eq!(omitted, json!({}));
+}
+
+#[test]
+fn recording_paths_with_the_same_basename_are_distinct_sources() {
+    let state = fixture();
+    let upload_path = |name: &str| {
+        let mut request = open_request("recording", "audio/wav", AUDIO);
+        let mut body: Value = serde_json::from_slice(&request.body).unwrap();
+        body["fileName"] = json!(name);
+        request.body = serde_json::to_vec(&body).unwrap();
+        upload_request(&state, request, AUDIO)
+    };
+    let id = upload_path(" a/clip.wav ");
+    let created = exchange(&state, start_request(&id, "runtime"), 202);
+    assert_eq!(created["source"]["fileName"], "a/clip.wav");
+    let path = format!("/v2/ingestions/{id}");
+    exchange(&state, json_request("DELETE", &path, None, Value::Null), 204);
+    let replacement = upload_path("b/clip.wav");
+    let conflict = exchange(&state, start_request(&replacement, "runtime"), 409);
+    assert_eq!(conflict["error"]["code"], "idempotency_conflict");
+}
+
+#[test]
+fn retries_validate_terms_and_normalize_language_before_comparison() {
+    let state = fixture();
+    let id = upload(&state, "recording", "audio/wav", AUDIO);
+    let start = |language: &str, terms: Value, status| {
+        let mut request = start_request(&id, "runtime");
+        let mut body: Value = serde_json::from_slice(&request.body).unwrap();
+        body["targetLanguage"] = json!(language);
+        body["expectedTerms"] = terms;
+        request.body = serde_json::to_vec(&body).unwrap();
+        exchange(&state, request, status)
+    };
+    let created = start("en", json!(["word"]), 202);
+    assert_eq!(start(" en ", json!(["word"]), 202), created);
+    start("en", json!([" word"]), 422);
+    start("en", json!(["other"]), 409);
+    start("fr", json!(["word"]), 409);
 }
 
 const BY_REQUEST: &str = "/v2/captures/by-client-request-id";
@@ -1355,6 +1398,12 @@ fn request_lookup_survives_ingestion_cleanup_and_guards_recovery() {
         );
     }
     let id = upload(&state, "recording", "audio/wav", AUDIO);
+    let reject_missing_key = || {
+        let mut request = start_request(&id, "runtime");
+        request.headers.remove("x-idempotency-key");
+        assert_eq!(exchange(&state, request, 422)["error"]["code"], "validation_error");
+    };
+    reject_missing_key();
     let created = exchange(&state, start_request(&id, "runtime"), 202);
     let start =
         |id: &str, strict, status| exchange(&state, strict_start_request(id, strict), status);
@@ -1372,6 +1421,7 @@ fn request_lookup_survives_ingestion_cleanup_and_guards_recovery() {
         );
     };
     discard(&id);
+    reject_missing_key();
     assert_eq!(lookup("GET", Some(REQUEST_ID), 200), created);
     assert_eq!(start(&id, json!(false), 202), created);
     let other = upload(&state, "recording", "audio/wav", &[AUDIO, b"!"].concat());
@@ -1410,6 +1460,8 @@ fn strict_speech_failure_is_terminal_and_visible_by_request_and_event() {
         operation["error"]["code"],
         "speech_recognition_gpu_unavailable"
     );
+    assert_eq!(operation["error"]["stage"], "extraction");
+    assert_eq!(operation["error"]["retryable"], false);
     let request = json_request("GET", BY_REQUEST, Some(REQUEST_ID), Value::Null);
     assert_eq!(exchange(&state, request, 200), operation);
     let capture_id = operation["captureId"].as_str().unwrap();
@@ -1417,8 +1469,8 @@ fn strict_speech_failure_is_terminal_and_visible_by_request_and_event() {
     assert_eq!(events[0]["error"], operation["error"]);
     let path = format!("/v2/captures/{capture_id}");
     assert_eq!(
-        get(&state, &format!("{path}/partial"), 200)["segments"],
-        json!([])
+        get(&state, &format!("{path}/partial"), 409)["error"]["code"],
+        "partial_unavailable"
     );
     get(&state, &format!("{path}/result"), 409);
 }
@@ -1433,4 +1485,12 @@ fn a_document_cannot_require_speech_recognition_on_gpu() {
         operation["error"]["code"],
         "invalid_speech_recognition_gpu_requirement"
     );
+    let failure = &operation["error"];
+    assert_eq!(failure["stage"], "extraction");
+    assert_eq!(failure["retryable"], false);
+    let id = operation["captureId"].as_str().unwrap();
+    assert_eq!(&sse_events(&events_body(&state, id))[0]["error"], failure);
+    let ocr = get(&state, &format!("/v2/captures/{id}/ocr"), 200);
+    assert_eq!(&ocr["failure"], failure);
+    assert_eq!(&ocr["pages"][0]["failure"], failure);
 }

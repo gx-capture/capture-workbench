@@ -344,10 +344,21 @@ test('staged fixture retains the capture request across a replacement upload', a
   const strict = { ...replacement, requireSpeechRecognitionGpu: true };
   const conflict = await send('POST', '/v2/captures', 409, strict);
   assert.equal(conflict.error.code, 'idempotency_conflict');
+  const secondKey = 'second-recording';
+  const secondStart = { ...start, ingestionId: await upload(), clientRequestId: secondKey };
+  const second = await send('POST', '/v2/captures', 202, secondStart, secondKey);
+  assert.notEqual(second.captureId, created.captureId);
+  for (const method of ['GET', 'DELETE']) {
+    const missing = await send(method, lookup, 404, undefined, 'unknown-recording');
+    assert.equal(missing.error.code, 'capture_not_found');
+  }
+  assert.deepEqual(await send('GET', lookup, 200, undefined, secondKey), second);
   assert.deepEqual(await send('GET', lookup, 200), created);
   await send('DELETE', lookup, 204);
   assert.equal((await send('GET', '/v2/captures/' + created.captureId, 404)).error.code, 'capture_not_found');
   assert.equal((await send('DELETE', lookup, 404)).error.code, 'capture_not_found');
+  assert.deepEqual(await send('GET', lookup, 200, undefined, secondKey), second);
+  await send('DELETE', lookup, 204, undefined, secondKey);
   const reused = await send('POST', '/v2/captures', 202, strict);
   assert.equal(reused.status, 'completed');
   assert.notEqual(reused.captureId, created.captureId);
