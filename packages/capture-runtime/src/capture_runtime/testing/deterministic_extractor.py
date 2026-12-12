@@ -28,6 +28,7 @@ from capture_runtime.contracts import (
     project_source_text,
 )
 from capture_runtime.pdf_page_selection import is_pdf_page_selection
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.speech.application.use_cases import SpeechCaptureOptions
 
 
@@ -39,7 +40,10 @@ def _engine_digest(engine: str, model: str) -> str:
 class DeterministicCaptureExtractor:
     """Content-sniffed fake for CI and the independently testable harness."""
 
-    def __init__(self, clock: Clock, *, delay_seconds: float = 0) -> None:
+    def __init__(
+        self, clock: Clock, *, delay_seconds: float = 0, speech_gpu_available: bool = True
+    ) -> None:
+        self._speech_gpu_available = speech_gpu_available
         self._clock = clock
         self._delay_seconds = delay_seconds
 
@@ -76,6 +80,9 @@ class DeterministicCaptureExtractor:
         text = self._fixture_text(content, sniffed.kind, source.sha256)
         scope: OcrPageScope | None = None
         if sniffed.kind is CaptureSourceKind.RECORDING:
+            required = speech_options.get("require_speech_recognition_gpu", False)
+            if required and not self._speech_gpu_available:
+                raise SpeechGpuUnavailable()
             parts = [part.strip() for part in text.split("|") if part.strip()]
             segments = [
                 RawCaptureSegment(
@@ -93,7 +100,7 @@ class DeterministicCaptureExtractor:
                 engine="speech-recognition",
                 model="deterministic-speech-v1",
                 digest=_engine_digest("speech-recognition", "deterministic-speech-v1"),
-                device="fake",
+                device="cuda" if required else "fake",
                 expected_term_count=len(speech_options.get("expected_terms") or ()) or None,
             )
         else:

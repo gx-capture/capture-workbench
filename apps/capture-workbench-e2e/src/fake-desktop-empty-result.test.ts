@@ -1,32 +1,66 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { installFakeDesktop } from './fake-desktop.ts';
 import { previewScenarioConfig } from './preview-scenarios.ts';
 
+function desktop(context: TestContext, name: string, cudaAvailable = true) {
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  } });
+  context.after(() => {
+    for (const key of Object.getOwnPropertyNames(globalThis)) {
+      if (!/^(?:__capture|__TAURI|isTauri|sessionStorage)/u.test(key)) continue;
+      const saved = previous[key];
+      if (saved) Object.defineProperty(globalThis, key, saved);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  let nowMs = Date.UTC(2026, 10, 30);
+  context.mock.method(Date, 'now', () => nowMs += 1000);
+  const config = previewScenarioConfig(name, 100, '0.0.0', '', 0);
+  installFakeDesktop({ ...config, installOptions: { ...config.installOptions, cudaAvailable } });
+  const host = globalThis as unknown as {
+    __TAURI_INTERNALS__: { invoke(command: string, args?: unknown): Promise<unknown> };
+  };
+  const invoke = async (command: string, args?: unknown) =>
+    await host.__TAURI_INTERNALS__.invoke(command, args) as Record<string, unknown>;
+  return invoke;
+}
+
+test('stored GPU requirement fails permanently unless explicitly disabled', async (context) => {
+  const invoke = desktop(context, 'live-transcript', false);
+  const batch = await invoke('library_select_sources', { request: { kind: 'recordings' } });
+  const [selection] = batch['selections'] as { selectionToken: string }[];
+  const captureOptions = { requireSpeechRecognitionGpu: true };
+  const document = await invoke('library_import_selection', {
+    request: { selectionToken: selection.selectionToken, captureOptions },
+  });
+  assert.deepEqual(document['captureOptions'], captureOptions);
+  const documentId = document['documentId'];
+  const failed = await invoke('runtime_start_recording_capture', { input: { documentId } });
+  assert.equal(failed['status'], 'failed');
+  assert.partialDeepStrictEqual(failed['error'], {
+    code: 'speech_recognition_gpu_unavailable', stage: 'extraction', retryable: false,
+  });
+  const input = { id: failed['captureId'] };
+  const events = await invoke('runtime_get_capture_events', { input });
+  assert.ok(Array.isArray(events));
+  assert.deepEqual(events.map(event => event.eventType), ['accepted', 'input_checkpoint', 'failed']);
+  assert.deepEqual(events.at(-1).error, failed['error']);
+  const allowed = await invoke('runtime_start_recording_capture', {
+    input: { documentId, requireSpeechRecognitionGpu: false },
+  });
+  const completed = await invoke('runtime_get_capture', { input: { id: allowed['captureId'] } });
+  assert.equal(completed['status'], 'completed');
+  assert.deepEqual(await invoke('runtime_get_capture', { input }), failed);
+});
+
 for (const name of ['empty-document', 'silent-recording']) {
   test(`${name} returns a completed empty document without structuring`, async (context) => {
-    const previous = Object.getOwnPropertyDescriptors(globalThis);
-    const storage = new Map<string, string>();
-    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
-    } });
-    context.after(() => {
-      for (const key of Object.getOwnPropertyNames(globalThis)) {
-        if (!/^(?:__capture|__TAURI|isTauri|sessionStorage)/u.test(key)) continue;
-        const saved = previous[key];
-        if (saved) Object.defineProperty(globalThis, key, saved);
-        else Reflect.deleteProperty(globalThis, key);
-      }
-    });
-    let nowMs = Date.UTC(2026, 10, 30);
-    context.mock.method(Date, 'now', () => nowMs += 1000);
-    installFakeDesktop(previewScenarioConfig(name, 100, '0.0.0', '', 0));
-    const host = globalThis as unknown as {
-      __TAURI_INTERNALS__: { invoke(command: string, args?: unknown): Promise<unknown> };
-    };
-    const invoke = async (command: string, args?: unknown) =>
-      await host.__TAURI_INTERNALS__.invoke(command, args) as Record<string, unknown>;
+    const invoke = desktop(context, name);
     let operation: Record<string, unknown>;
     if (name === 'silent-recording') {
       const batch = await invoke('library_select_sources', { request: { kind: 'recordings' } });

@@ -112,7 +112,7 @@ export {
 
 /** Approved current runtime contract-set identity; update only with a release. */
 export const CAPTURE_CONTRACT_SET_SHA256 =
-  '422f35c03378d7f17219f8e592412519a085be3a76b294e90a8297eb643e8ad2';
+  '54733819653c89963b9e4041ba7cb7b8fb9f08b930af8303a95a963808aa5fe6';
 
 export interface RuntimeDiscovery {
   readonly ready: RuntimeReady;
@@ -146,6 +146,17 @@ export interface CaptureUpload {
   readonly spokenLanguage?: SpokenLanguage;
   /** Chinese recordings only. Up to 20 distinct terms likely to occur in this recording. */
   readonly expectedTerms?: readonly string[] | null;
+  /**
+   * Audio only: run speech recognition on the GPU or not at all. The capture
+   * then ignores the runtime's CPU preference and never falls back to the CPU;
+   * when no GPU can be used it fails with `speech_recognition_gpu_unavailable`.
+   * Speaker identification keeps its own device. Sent only when `true`.
+   */
+  readonly requireSpeechRecognitionGpu?: boolean;
+  /**
+   * Identifies this capture to the runtime. Send the same value when retrying
+   * a start whose response was lost; see `startCapture` for the recovery.
+   */
   readonly clientRequestId: string;
   readonly signal?: AbortSignal;
 }

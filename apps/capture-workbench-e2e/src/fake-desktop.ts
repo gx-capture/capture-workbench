@@ -518,6 +518,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     lastStepAtMs: number;
     updatedAtMs: number;
     completedAtMs: number | null;
+    error?: { code: string; message: string; stage: 'extraction'; retryable: false };
     readonly events: Record<string, unknown>[];
   }
   // These commands answer for recording capture ids. An id names one capture
@@ -606,7 +607,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
   // Applies every step due by `nowMs`; the result depends only on the time
   // and the hold, never on how often or by which command the capture is read.
   const advanceRecording = (capture: RecordingCapture, nowMs: number): void => {
-    while (capture.status !== 'completed' && capture.status !== 'cancelled') {
+    while (capture.completedAtMs === null && capture.status !== 'cancelled') {
       const next = recordingSteps[capture.nextStep];
       if (!next) return;
       if (
@@ -635,6 +636,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     ingestionId: capture.ingestionId,
     kind: 'recording',
     status: capture.status,
+    ...(capture.error ? { error: capture.error } : {}),
     progress: capture.progress,
     partialRevision: capture.revision,
     lastEventSequence: capture.events.length,
@@ -658,7 +660,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     extractionEngine: recordingEngine,
     updatedAt: new Date(capture.updatedAtMs).toISOString(),
   });
-  const startRecording = (current: StoredDoc): Record<string, unknown> => {
+  const startRecording = (current: StoredDoc, requireGpu: boolean): Record<string, unknown> => {
     const nowMs = Date.now();
     const capture: RecordingCapture = {
       captureId: `${recordingCaptureIdPrefix}${crypto.randomUUID()}`,
@@ -683,6 +685,17 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     capture.status = 'extracting';
     capture.progress = 0.1;
     appendRecordingEvent(capture, 'input_checkpoint', 'extracting', nowMs);
+    if (requireGpu && !installOptions.cudaAvailable) {
+      capture.status = 'failed';
+      capture.completedAtMs = nowMs;
+      capture.error = {
+        code: 'speech_recognition_gpu_unavailable',
+        stage: 'extraction',
+        retryable: false,
+        message: 'Speech recognition requires an available GPU.',
+      };
+      appendRecordingEvent(capture, 'failed', 'failed', nowMs, { error: capture.error });
+    }
     recordingCaptures.set(capture.captureId, capture);
     return recordingOperation(capture);
   };
@@ -869,6 +882,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
           readonly requirementId?: string;
           readonly optionId?: string;
           readonly documentId?: string;
+          readonly requireSpeechRecognitionGpu?: boolean;
           readonly lastEventId?: number | null;
         };
         readonly request?: Record<string, unknown>;
@@ -1168,6 +1182,9 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         const spokenLanguage = options !== null && typeof options === 'object'
           ? (options as { readonly spokenLanguage?: unknown }).spokenLanguage
           : undefined;
+        const requireGpu = options !== null && typeof options === 'object'
+          ? (options as { readonly requireSpeechRecognitionGpu?: unknown }).requireSpeechRecognitionGpu
+          : undefined;
         const identifySpeakers = options !== null && typeof options === 'object'
           ? (options as { readonly identifySpeakers?: unknown }).identifySpeakers
           : undefined;
@@ -1176,6 +1193,9 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         else if (Array.isArray(pdfPageNumbers)) captureOptions['pdfPageNumbers'] = pdfPageNumbers;
         if (installOptions.recordingJourney && typeof spokenLanguage === 'string') {
           captureOptions['spokenLanguage'] = spokenLanguage;
+        }
+        if (installOptions.recordingJourney && typeof requireGpu === 'boolean') {
+          captureOptions['requireSpeechRecognitionGpu'] = requireGpu;
         }
         if (installOptions.recordingJourney && typeof identifySpeakers === 'boolean') {
           captureOptions['identifySpeakers'] = identifySpeakers;
@@ -1384,7 +1404,9 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         if (!current || !/^(audio|video)\//u.test(current.mediaType)) {
           return commandFailed('Progressive capture is available only for recordings.');
         }
-        return Promise.resolve(startRecording(current));
+        const requireGpu = args.input?.requireSpeechRecognitionGpu
+          ?? current.captureOptions?.['requireSpeechRecognitionGpu'];
+        return Promise.resolve(startRecording(current, requireGpu === true));
       }
       const runtimeCaptureId = String(args.input?.id ?? '');
       if (

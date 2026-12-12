@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { firstValueFrom } from 'rxjs';
+
+import { launchReadyRuntime, terminateOwnedTree } from './deterministic-runtime-launcher.ts';
 
 import { DETERMINISTIC_FIXTURES, DETERMINISTIC_MAX_UPLOAD_BYTES } from './constants/deterministic.ts';
 import { createIngestion, validateReady, verifyHostStructuring, verifyRuntimeCapture } from './deterministic-http.ts';
@@ -297,3 +302,74 @@ function captureResult(fixture) {
   };
   return { raw, result };
 }
+
+test('staged fixture retains the capture request across a replacement upload', async (t) => {
+  const { child, host, token, origin, runtimePort } = await firstValueFrom(launchReadyRuntime());
+  t.after(() => firstValueFrom(terminateOwnedTree(child)));
+  const context = { host, token, origin, runtimePort };
+  const fixture = DETERMINISTIC_FIXTURES.find((item) => item.mediaType === 'audio/wav');
+  assert.ok(fixture);
+  const upload = () => firstValueFrom(createIngestion(context, fixture));
+  const clientRequestId = 'recording-request';
+  const lookup = '/v2/captures/by-client-request-id';
+  async function send(method: string, path: string, status: number, body?: object, key = clientRequestId) {
+    const response = await fetch('http://' + host + path, {
+      method,
+      headers: {
+        authorization: 'Bearer ' + token, origin, 'content-type': 'application/json',
+        ...(key ? { 'X-Idempotency-Key': key } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    assert.equal(response.status, status);
+    if (status === 204) assert.equal(text, '');
+    return text ? JSON.parse(text) : null;
+  }
+  for (const method of ['GET', 'DELETE']) {
+    for (const key of ['', 'x'.repeat(129)]) {
+      assert.equal((await send(method, lookup, 422, undefined, key)).error.code, 'validation_error');
+    }
+  }
+  const ingestionId = await upload();
+  const start = { clientRequestId, ingestionId, structuringMode: 'runtime' };
+  const created = await send('POST', '/v2/captures', 202, start);
+  const replay = { ...start, requireSpeechRecognitionGpu: false };
+  assert.deepEqual(await send('POST', '/v2/captures', 202, replay), created);
+  await send('DELETE', '/v2/ingestions/' + ingestionId, 204);
+  const replacement = { ...replay, ingestionId: await upload() };
+  const mismatch = await send('POST', '/v2/captures', 409, replacement);
+  assert.equal(mismatch.error.code, 'capture_ingestion_mismatch');
+  const strict = { ...replacement, requireSpeechRecognitionGpu: true };
+  const conflict = await send('POST', '/v2/captures', 409, strict);
+  assert.equal(conflict.error.code, 'idempotency_conflict');
+  const secondKey = 'second-recording';
+  const secondStart = { ...start, ingestionId: await upload(), clientRequestId: secondKey };
+  const second = await send('POST', '/v2/captures', 202, secondStart, secondKey);
+  assert.notEqual(second.captureId, created.captureId);
+  for (const method of ['GET', 'DELETE']) {
+    const missing = await send(method, lookup, 404, undefined, 'unknown-recording');
+    assert.equal(missing.error.code, 'capture_not_found');
+  }
+  assert.deepEqual(await send('GET', lookup, 200, undefined, secondKey), second);
+  assert.deepEqual(await send('GET', lookup, 200), created);
+  await send('DELETE', lookup, 204);
+  assert.equal((await send('GET', '/v2/captures/' + created.captureId, 404)).error.code, 'capture_not_found');
+  assert.equal((await send('DELETE', lookup, 404)).error.code, 'capture_not_found');
+  assert.deepEqual(await send('GET', lookup, 200, undefined, secondKey), second);
+  await send('DELETE', lookup, 204, undefined, secondKey);
+  const reused = await send('POST', '/v2/captures', 202, strict);
+  assert.equal(reused.status, 'completed');
+  assert.notEqual(reused.captureId, created.captureId);
+  await send('DELETE', lookup, 204);
+  await send('GET', '/v2/ingestions/' + replacement.ingestionId, 404);
+
+  const control = join(tmpdir(), 'capture-deterministic-capture-control.json');
+  t.after(() => rm(control, { force: true }));
+  await writeFile(control, JSON.stringify({ failCaptures: true }));
+  const failed = await send('POST', '/v2/captures', 202, { ...strict, ingestionId: await upload() });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.error.code, 'speech_recognition_gpu_unavailable');
+  assert.deepEqual(await send('GET', lookup, 200), failed);
+  await send('DELETE', lookup, 204);
+});

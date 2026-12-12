@@ -48,6 +48,7 @@ from capture_runtime.speech.infrastructure.progressive_decoder import Progressiv
 from capture_runtime.speech.infrastructure.speech_session import (
     SessionFrameDecoder,
     SessionFrameType,
+    encode_error,
 )
 from capture_runtime.structuring.infrastructure.contracts import StructuringValidationError
 from capture_runtime.structuring.infrastructure.structuring_provider import (
@@ -352,6 +353,36 @@ def test_session_worker_start_failure_removes_its_directory(tmp_path: Path, monk
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fail)
     with pytest.raises(OSError, match="process creation failed"):
         asyncio.run(_SessionWorker.start(engine=engine, config=config))
+    assert list(config.temp_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("required", "sent"),
+    [(False, ("0", "0", "1")), (True, ("1", "1", "0"))],
+)
+def test_a_session_worker_is_told_the_effective_gpu_settings(
+    tmp_path: Path, monkeypatch, required: bool, sent: tuple[str, str, str]
+) -> None:
+    # The runtime prefers the CPU and allows fallback; a capture that requires the GPU
+    # overrides both for its own session worker only.
+    engine, config = _session_worker_writing_audio(tmp_path)
+    config = replace(config, speech_prefer_gpu=False, speech_recognition_allow_cpu_fallback=True)
+    seen: list[tuple[str, str, str]] = []
+
+    async def capture_environment(*args, env, **kwargs):
+        seen.append(
+            (
+                env["CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU"],
+                env["CAPTURE_SESSION_PREFER_GPU"],
+                env["CAPTURE_SESSION_ALLOW_CPU_FALLBACK"],
+            )
+        )
+        raise OSError("process creation stopped by the test")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture_environment)
+    with pytest.raises(OSError, match="stopped by the test"):
+        asyncio.run(_SessionWorker.start(engine=engine, config=config.for_speech(required)))
+    assert seen == [sent]
     assert list(config.temp_dir.iterdir()) == []
 
 
@@ -1676,7 +1707,7 @@ class _ScriptedSessionWorker:
         self.engine = engine
         self.covered = 0
 
-    async def begin(self, *, capture_id, source, spoken_language=None) -> None:
+    async def begin(self, *, capture_id, source, **speech_options) -> None:
         return None
 
     async def input(self, window, cancellation, on_event):
@@ -2013,3 +2044,162 @@ def test_cancelling_during_decode_joins_the_decoder_and_releases_source(
             await processor.shutdown()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("strict_first", [True, False])
+@pytest.mark.parametrize("same_settings", [True, False])
+def test_progressive_gpu_policy_is_local_and_controls_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, strict_first: bool, same_settings: bool
+) -> None:
+    async def scenario() -> None:
+        processor, _ = _warm_processor(tmp_path, monkeypatch, idle=60)
+        original = replace(
+            processor.config,
+            speech_prefer_gpu=same_settings,
+            speech_recognition_allow_cpu_fallback=not same_settings,
+        )
+        processor.config = original
+        starts: list[ExtractionRuntimeConfig] = []
+
+        async def start(*, engine, config):
+            starts.append(config)
+            identity = FakeProgressiveProcessor(FixedClock()).engine
+            return _ScriptedSessionWorker(identity.model_copy(update={"device": "cuda"}))
+
+        async def resolve():
+            return _engine(tmp_path, content_id="cuda")
+
+        async def sink(*args):
+            pass
+
+        monkeypatch.setattr(processor, "_resolve_engine", resolve)
+        monkeypatch.setattr(_SessionWorker, "start", start)
+        monkeypatch.setattr(
+            "capture_runtime.speech.infrastructure.progressive_capture.PyAVFileDecoder",
+            _ThreeWindowDecoder,
+        )
+        source = CaptureSource(
+            sha256="a" * 64, file_name="sample.mp3", media_type="audio/mpeg", bytes=10
+        )
+        try:
+            sequence = [True, True, None, False] if strict_first else [None, False, True, True]
+            for index, required in enumerate(sequence):
+                await processor.process(
+                    capture_id=f"capture-{index}",
+                    source=source,
+                    source_path=tmp_path / "sample.mp3",
+                    cancellation=asyncio.Event(),
+                    sink=sink,
+                    **({} if required is None else {"require_speech_recognition_gpu": required}),
+                )
+                assert processor.config is original
+            assert len(starts) == 2
+            strict, normal = starts if strict_first else starts[::-1]
+            assert strict.require_speech_recognition_gpu
+            assert strict.speech_prefer_gpu and not strict.speech_recognition_allow_cpu_fallback
+            assert normal == original and not normal.require_speech_recognition_gpu
+        finally:
+            await processor.shutdown()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("case", "speakers"),
+    [
+        ("cpu", False),
+        ("session", False),
+        ("image", False),
+        ("available", False),
+        ("available", True),
+        ("hidden", False),
+        ("hidden", True),
+    ],
+)
+def test_required_speech_gpu_operation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, speakers: bool
+) -> None:
+    async def scenario() -> None:
+        clock = FixedClock()
+        policy = SourceSizePolicy(DOCUMENT_MAX_UPLOAD_BYTES)
+        repository = StreamingRepository(
+            tmp_path / "streaming", clock=clock, retention_hours=4, policy=policy
+        )
+        repository.initialize()
+        kind = CaptureSourceKind.IMAGE if case == "image" else CaptureSourceKind.RECORDING
+        ingestion_id, _ = _open(repository, kind, source=b"ID3CAPTURE_TEXT:fixture")
+        processor, spawned = _warm_processor(tmp_path, monkeypatch, idle=60)
+
+        async def resolve():
+            return _engine(tmp_path, content_id="cpu" if case == "cpu" else "cuda")
+
+        if case == "session":
+            monkeypatch.setattr(
+                "capture_runtime.speech.infrastructure.progressive_capture.PyAVFileDecoder",
+                _ThreeWindowDecoder,
+            )
+            monkeypatch.setattr(_SessionWorker, "start", _unavailable_session)
+
+        monkeypatch.setattr(processor, "_resolve_engine", resolve)
+        service = StreamingCaptureService(
+            repository,
+            clock=clock,
+            policy=policy,
+            processor=processor if case in {"cpu", "session"} else None,
+            extractor=DeterministicCaptureExtractor(
+                clock, speech_gpu_available=case == "available"
+            ),
+        )
+        try:
+            operation = service.start_capture_use_case.execute(
+                StartCapture(
+                    client_request_id="required-speech-gpu",
+                    ingestion_id=ingestion_id,
+                    structuring_mode=StructuringMode.HOST,
+                    identify_speakers=speakers,
+                    require_speech_recognition_gpu=True,
+                )
+            )
+            await service._tasks[operation.capture_id]
+            current = service.get_capture(operation.capture_id)
+            assert not spawned
+            if case == "available":
+                assert current.status.value == "awaiting_structuring"
+                assert service.raw(operation.capture_id).extraction_engine.device == "cuda"
+                return
+            assert current.error is not None
+            assert current.error.code == (
+                "invalid_speech_recognition_gpu_requirement"
+                if case == "image"
+                else "speech_recognition_gpu_unavailable"
+            )
+            assert current.error.stage == "extraction" and not current.error.retryable
+        finally:
+            await service.shutdown()
+
+    asyncio.run(scenario())
+
+
+async def _unavailable_session(*, engine: InstalledEngine, config: ExtractionRuntimeConfig):
+    assert config.require_speech_recognition_gpu and engine.content_id == "cuda"
+
+    class Process:
+        returncode = 0
+
+        def __init__(self):
+            self.stdin = self
+            self.stdout = asyncio.StreamReader()
+
+        def write(self, frame: bytes) -> None:
+            if frame[:1] == SessionFrameType.INPUT.value.encode():
+                self.stdout.feed_data(
+                    encode_error("speech_recognition_gpu_unavailable", "No GPU.", retryable=False)
+                )
+
+        async def drain(self) -> None:
+            pass
+
+        async def wait(self) -> int:
+            return 0
+
+    return _SessionWorker(Process(), asyncio.create_task(asyncio.sleep(0)))

@@ -164,3 +164,43 @@ The product owner decided on 2026-11-11, on issue #154:
    (`release.py`), the candidate verifier and the local release consumer smoke.
 4. The unit guide shown before the download describes both packs; its title stays
    "台灣語音轉文字（TEA-ASR 1.1）".
+
+## Per-capture GPU execution (2026-12-12)
+
+Issues #554 and #553. A recording start may set `requireSpeechRecognitionGpu`.
+Omission and explicit `false` are the same request: that capture keeps the
+runtime's `CAPTURE_SPEECH_PREFER_GPU` and
+`CAPTURE_SPEECH_RECOGNITION_ALLOW_CPU_FALLBACK`. `true` applies only to speech
+recognition for that capture. The effective settings are computed locally and
+do not rewrite shared configuration or the process environment:
+
+```text
+preferGpu        = requireSpeechRecognitionGpu OR runtime speech_prefer_gpu
+allowCpuFallback = runtime speech_recognition_allow_cpu_fallback
+                   AND NOT requireSpeechRecognitionGpu
+```
+
+The warm-worker key includes those effective values, so a worker that was
+allowed to fall back to CPU is not reused for a capture that requires a GPU.
+
+Scope is speech recognition on both recording paths: the windowed session and
+the whole-recording worker, including when `identifySpeakers` is true. The
+in-process recognizer uses the same effective settings. Speaker diarization,
+OCR and structuring are outside it. The packaged diarization worker stays on
+CPU PyTorch and always allows CPU fallback; its device provenance stays its own.
+
+On the `cpu` pack the capture fails with `speech_recognition_gpu_unavailable`
+(stage `extraction`, not retryable) as soon as the installed content id is
+known, before a worker starts. The pack is not re-detected and is not
+replaced. On the `cuda` pack, no usable GPU, a hidden GPU, or a classified GPU
+failure during load or inference ends the capture with the same code, before
+any CPU inference and without a CPU retry or a model substitution. On the `cpu`
+pack the GPU check comes before the installed-model check, so an explicit
+`tea-asr-1.1` there also ends with `speech_recognition_gpu_unavailable`. A
+missing speech recognition installation keeps the existing
+`requirement_unavailable`. A non-recording source that sets
+the field fails the operation with `invalid_speech_recognition_gpu_requirement`,
+the same stage, not retryable. A structurally valid start is still HTTP 202.
+
+Successful recognition reports the existing `extractionEngine.device` of
+`cuda`. There is no new provenance field. The Workbench sends no such field.

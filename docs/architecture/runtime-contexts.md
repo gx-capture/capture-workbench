@@ -181,6 +181,7 @@ flowchart LR
   n_capture_runtime_testing --> n_capture_runtime_clock
   n_capture_runtime_testing --> n_capture_runtime_contracts
   n_capture_runtime_testing --> n_capture_runtime_pdf_page_selection
+  n_capture_runtime_testing --> n_capture_runtime_processing_error
   n_capture_runtime_testing --> n_capture_runtime_speech
   n_capture_runtime_worker_client --> n_capture_runtime_worker_payloads
   n_capture_runtime_worker_client --> n_capture_runtime_worker_process
@@ -194,6 +195,7 @@ flowchart LR
   n_capture_runtime_workers --> n_capture_runtime_diarization
   n_capture_runtime_workers --> n_capture_runtime_ocr
   n_capture_runtime_workers --> n_capture_runtime_pdf_page_selection
+  n_capture_runtime_workers --> n_capture_runtime_processing_error
   n_capture_runtime_workers --> n_capture_runtime_speech
   n_capture_runtime_workers --> n_capture_runtime_worker_contracts
   n_capture_runtime_workers --> n_capture_runtime_worker_stage_policy

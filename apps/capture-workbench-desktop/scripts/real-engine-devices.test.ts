@@ -12,6 +12,9 @@ import {
   preflightScenario,
   renderMarkdownReport,
   resolveEngineDirectory,
+  scenarioCases,
+  speechWorkerEvidence,
+  terminalOutcome,
   summarizeObservation,
   summarizeResults,
   type GpuAdapter,
@@ -302,4 +305,91 @@ test('restarting instances on one adapter accumulate independently', () => {
     { identity: '40:639307296030000000', values: [undefined, 5_000_000, 15_000_000] },
     { identity: '41:639307296050000000', values: [undefined, undefined, 4_000_000] },
   ]), 3.6);
+});
+
+test('strict scenarios override the disabled preference with development speech settings', () => {
+  const cases = scenarioCases(scenario('speech-gpu-unavailable'));
+  assert.deepEqual(cases.map((item) => item.appData), ['cpu-pack', 'cuda-pack', 'cuda-pack']);
+  assert.deepEqual(cases.map((item) => item.identifySpeakers), [false, false, true]);
+  for (const item of [scenario('speech-gpu-required'), scenario('speech-gpu-required-with-speakers'), ...cases]) {
+    assert.equal(item.requireSpeechRecognitionGpu, true);
+    assert.deepEqual(item.captures, ['audio']);
+    assert.equal(item.identifySpeakers, item.id.endsWith('-with-speakers') || item === cases[2]);
+    assert.deepEqual(item.requirements, item.identifySpeakers ? [speech, speaker] : [speech]);
+    assert.equal(item.expectUnavailable, cases.includes(item));
+    if (!item.expectUnavailable) assert.equal(item.appData, 'cuda-pack');
+    assert.deepEqual(item.environment, {
+      CAPTURE_SPEECH_RECOGNITION_VARIANT: item.appData === 'cpu-pack' ? 'cpu' : 'cuda',
+      CAPTURE_SPEECH_RECOGNITION_MODEL: 'tea-asr-1.1-mini',
+      CAPTURE_SPEECH_PREFER_GPU: 'false',
+      CAPTURE_SPEECH_RECOGNITION_ALLOW_CPU_FALLBACK: 'false',
+    });
+  }
+});
+
+test('strict success requires completion, provenance and independent worker samples', () => {
+  for (const id of ['speech-gpu-required', 'speech-gpu-required-with-speakers']) {
+    const item = scenario(id);
+    const extraction = observe(speech, worker(speech), burst(speech), poll);
+    const cpu = observe(speaker, worker(speaker), poll);
+    const path = item.identifySpeakers ? 'one-shot' : 'session';
+    const trace = path + '\nselection=1\nattempt=cuda';
+    const capture = { ...speechCapture, workerEvidence: speechWorkerEvidence(trace), ...terminalOutcome({ status: 'completed' }), ...(item.identifySpeakers
+      ? { diarizationEngine: speaker, diarizationDevice: 'cpu' } : {}) };
+    const input = { scenario: item, installedPack: 'cuda', captures: [capture],
+      observations: { audio: { extraction, speaker: cpu } } };
+    assert.equal(decideVerdict(input).verdict, 'pass');
+    const terminal = terminalOutcome({ status: 'completed', error: { code: 'unexpected' } });
+    assert.equal(terminal.errorCode, 'unexpected');
+    for (const invalid of ['', 'attempt=cuda', trace + '\nattempt=cuda', trace + '\nfallback',
+      trace.replace('attempt=cuda', 'attempt=cpu\nattempt=cuda'), trace.replace('cuda', 'cpu'),
+      trace.replace('selection=1', 'selection=0'), trace.replace(path, item.identifySpeakers ? 'session' : 'one-shot')]) {
+      const workerEvidence = speechWorkerEvidence(invalid);
+      assert.notEqual(decideVerdict({ ...input, captures: [{ ...capture, workerEvidence }] }).verdict, 'pass');
+    }
+    assert.equal(speechWorkerEvidence(trace + '\n' + trace).cudaOnly, !item.identifySpeakers);
+    for (const change of [terminal, { workerEvidence: undefined }, { status: 'failed' }, { status: 'awaiting_structuring' }, { model: 'other' },
+      { engine: 'other' }, { device: 'cpu' }, { fallbackWarnings: ['GPU fallback'] },
+      ...(item.identifySpeakers ? [{ diarizationEngine: undefined }, { diarizationDevice: 'cuda' }] : [])]) {
+      assert.notEqual(decideVerdict({ ...input, captures: [{ ...capture, ...change }] }).verdict, 'pass');
+    }
+    for (const installedPack of ['cpu', undefined]) {
+      assert.notEqual(decideVerdict({ ...input, installedPack }).verdict, 'pass');
+    }
+    for (const wrong of [cpu, observe(speech, worker(speech), burst(speaker), poll),
+      { ...extraction, ownedAdapterUse: [] }, { ...extraction, sampleCountsByWorker: {} }, { ...extraction, matchingProcessObserved: false }]) {
+      assert.notEqual(decideVerdict({ ...input, observations: { audio: { extraction: wrong, speaker: cpu } } }).verdict, 'pass');
+    }
+    if (item.identifySpeakers) {
+      for (const wrong of [undefined, extraction, { ...cpu, ownedCpuSeconds: 0 }, { ...cpu, sampleCountsByWorker: {} }]) {
+        assert.notEqual(decideVerdict({ ...input, observations: { audio: { extraction, speaker: wrong } } }).verdict, 'pass');
+      }
+    }
+  }
+});
+
+test('unavailability requires exact failure, absent outputs and worker proof without attempts or retries', () => {
+  for (const item of scenarioCases(scenario('speech-gpu-unavailable'))) {
+    const cpu = item.appData === 'cpu-pack';
+    const trace = cpu ? 'cpu-rejected-before-dispatch' : (item.identifySpeakers ? 'one-shot' : 'session') + '\nselection=0';
+    const capture: ReportedCapture = {
+      input: 'audio', status: 'failed', errorCode: 'speech_recognition_gpu_unavailable',
+      rawUnavailable: true, resultUnavailable: true, workerEvidence: speechWorkerEvidence(trace),
+      stages: [], fallbackWarnings: [],
+    };
+    const input = { scenario: item, installedPack: cpu ? 'cpu' : 'cuda', captures: [capture], observations: {} };
+    assert.equal(decideVerdict(input).verdict, 'pass');
+    assert.equal(decideVerdict({ ...input, installedPack: cpu ? 'cuda' : 'cpu' }).verdict, 'failed');
+    for (const change of [{ status: 'completed' }, { status: 'cancelled' }, { errorCode: 'requirement_unavailable' },
+      { rawUnavailable: false }, { resultUnavailable: false }, { device: 'cpu' }, { workerEvidence: undefined },
+      { fallbackWarnings: ['GPU fallback'] }]) {
+      assert.equal(decideVerdict({ ...input, captures: [{ ...capture, ...change }] }).verdict, 'failed');
+    }
+    for (const invalid of ['', 'probe=0', 'selection=0', cpu ? 'session\nselection=0' : trace.replace('0', '1'),
+      item.identifySpeakers ? 'session\nselection=0' : 'one-shot\nselection=0',
+      ...['attempt=cpu', 'attempt=cuda', 'fallback', 'selection=0', 'unknown'].map((event) => trace + '\n' + event)]) {
+      const workerEvidence = speechWorkerEvidence(invalid);
+      assert.equal(decideVerdict({ ...input, captures: [{ ...capture, workerEvidence }] }).verdict, 'failed');
+    }
+  }
 });

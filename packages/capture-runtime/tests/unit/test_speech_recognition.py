@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from capture_runtime.contracts import RecognitionIssue, RecognitionIssueCode, TimeLocator
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.speech.infrastructure import speech_recognition as speech
 from tests.speech_model_fakes import FakeModels, OutOfMemoryError, _Ids, adapter
 
@@ -115,9 +116,13 @@ def test_models_stay_loaded_for_the_next_window(tmp_path, monkeypatch):
     assert result.stage_ms is not None and set(result.stage_ms) >= {"modelLoad", "alignerLoad"}
 
 
-def test_the_recognizer_makes_room_when_the_aligner_does_not_fit_beside_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("require_gpu", [False, True])
+def test_the_recognizer_makes_room_when_the_aligner_does_not_fit_beside_it(
+    tmp_path, monkeypatch, require_gpu
+):
+    # A required GPU keeps both models on CUDA; making room is not a CPU fallback.
     fake = FakeModels(monkeypatch)
-    recognizer = adapter(tmp_path, fake)
+    recognizer = adapter(tmp_path, fake, require_gpu=require_gpu)
     attempts = []
 
     def aligner_fits_alone():
@@ -606,3 +611,26 @@ def test_cuda_and_legacy_probes_fail_when_the_primary_checkpoint_is_absent(
     assert probe.assets_ready is False
     assert probe.ready is False
     assert "primary/model.safetensors" in probe.detail
+
+
+@pytest.mark.parametrize("failure", ["hidden", "load", "inference", "model"])
+def test_required_gpu_never_attempts_cpu(tmp_path, monkeypatch, failure):
+    fake = FakeModels(monkeypatch, cuda=failure != "hidden")
+    if failure == "model":
+        fake.failures[("asr", "inference")] = ValueError("broken model")
+    elif failure != "hidden":
+        fake.failures[("asr", failure)] = RuntimeError("CUDA out of memory")
+    recognizer = adapter(tmp_path, fake, content="cuda", prefer_gpu=False, require_gpu=True)
+    with pytest.raises(ValueError if failure == "model" else SpeechGpuUnavailable):
+        recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+    assert "cpu" not in fake.devices("asr")
+    assert len(fake.loads("asr")) <= 1
+
+
+def test_in_process_gpu_override_is_local(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+    original = adapter(tmp_path, fake, prefer_gpu=False)
+    for recognizer, expected in [(original.requiring_gpu(), "cuda"), (original, "cpu")]:
+        result = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+        assert result.device == expected
+    assert original.allow_cpu_fallback and not original.prefer_gpu

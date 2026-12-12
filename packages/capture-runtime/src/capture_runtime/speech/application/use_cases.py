@@ -21,6 +21,7 @@ from capture_runtime.speech.domain.window.models import WindowTranscript
 
 
 class SpeechCaptureOptions(TypedDict, total=False):
+    require_speech_recognition_gpu: bool
     spoken_language: str | None
     expected_terms: list[str] | None
 

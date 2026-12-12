@@ -67,6 +67,7 @@ sequenceDiagram
 - 操作的問題代碼清單屬於合約集：增減任一操作的問題代碼都會改變合約集雜湊，該次發布需經消費端關卡。
 - 新的錯誤種類先登記到問題代碼，再在 HTTP 層使用；作業的新失敗原因先登記到失敗代碼。同一個代碼只有在 HTTP 回應與失敗的作業都會用到時，才同時列在兩份清單。
 - 較舊 runtime（0.10.x、0.11.x）存下、已不在合約裡的失敗代碼（`storage.common.RETIRED_FAILURE_CODES`）在讀取時換成現行代碼，檔案位元組不變。
+- 0.13.0 是一次次版合約變更。runtime 與所有主機一起升級。`runtimeApiVersion` 維持 `"2.0"`，合約集版本與文件 `schemaVersion` 維持 `"2"`。
 
 ## 中文錄音的預期詞彙
 
@@ -79,6 +80,25 @@ sequenceDiagram
 ## 語音辨識問題
 
 `RawCapture.recognitionIssues` 與 `CaptureDocument.recognitionIssues` 都是最多 1,000 項的清單，省略時預設為空。每項的 `code` 為 `generation_limit_reached` 或 `repetition_stopped`，`locator` 為錄音中的 `TimeLocator` 或 `null`。主機提交結構化文件時須原樣帶入原始擷取的清單。見[語音轉寫](speech.md#辨識問題)。
+
+## 單次擷取的語音辨識 GPU 要求
+
+`StartCapture.requireSpeechRecognitionGpu` 是嚴格布林值，預設 `false`，不可為 null。省略與明確的 `false` 相同，都沿用 runtime 既有的裝置偏好與 CPU 後援，並且在冪等比對時視為同一個請求。`true` 只要求這一次擷取的語音辨識以 GPU 執行。結構正確的請求仍回答 HTTP 202 與 `CaptureOperation`；要求無法滿足時，作業轉為 `failed`，沿用既有的失敗事件與作業錯誤，不另開同步的裝置選擇 API。
+
+這個欄位只適用於 `recording`，`identifySpeakers` 為 true 或 false 都可以。其他來源設為 `true` 時，作業以 `invalid_speech_recognition_gpu_requirement` 失敗。已安裝的語音內容無法使用 GPU、沒有可用的 GPU，或被歸類的 GPU 執行失敗若要繼續就得改走 CPU 時，作業以 `speech_recognition_gpu_unavailable` 失敗。兩者的階段都是 `extraction`，`retryable` 都是 false。模型、解碼、取消、逾時與其他 worker 錯誤仍用各自的代碼。成功時語音擷取引擎的 `device` 仍是既有的 `cuda`，沒有新的出處欄位。說話者分離的 `device` 仍只描述它自己的執行。既有、沒有這個欄位的啟動請求，讀取時為 `false`。
+
+## 依請求識別碼讀取與刪除擷取
+
+| 操作 ID | 方法與路徑 | 必要標頭 | 成功 |
+| --- | --- | --- | --- |
+| `v2.captures.getByClientRequestId` | `GET /v2/captures/by-client-request-id` | `X-Idempotency-Key` | 200 `CaptureOperation` |
+| `v2.captures.deleteByClientRequestId` | `DELETE /v2/captures/by-client-request-id` | `X-Idempotency-Key` | 204，空本文 |
+
+標頭是啟動時的 `clientRequestId`，長度 1 到 128 個字元，與啟動擷取使用同一個標頭限制。缺漏、空字串或長於 128 個字元回答 422 `validation_error`。沒有、已刪除或已到期的擷取回答 404 `capture_not_found`。這兩條字面路由登記在同方法的 `/captures/{capture_id}` 之前，並使用既有的驗證與共通問題代碼。
+
+查詢對仍保留的每一種狀態都成立，包含 `failed`、`cancelled` 與 `completed`。回應是既有的作業投影，不含存下的啟動請求，也不含預期詞彙。刪除的取消、等待與清理和 `DELETE /v2/captures/{capture_id}` 相同。查詢不更新 `updated_at`，因此不延長保留期。
+
+`POST /v2/captures` 的相等檢查維持不變：同一個 `clientRequestId` 與正規化後相同的請求回傳既有作業。正規化後只有 `ingestionId` 不同，而且新的匯入已就緒、與原擷取不是同一筆匯入，並與原來源的種類、摘要、大小、檔名和媒體類型相符時，回答 409 `capture_ingestion_mismatch`。來源證據不足，或其他欄位不同（含標頭與本文不一致），仍回答 409 `idempotency_conflict`。啟動操作公布的問題代碼包含這兩個 409。
 
 ## 結構化生成選項
 

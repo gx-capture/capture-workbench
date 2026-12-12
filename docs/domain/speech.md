@@ -97,9 +97,13 @@ Runtime 不提供語音辨識的信心值。量測中有許多讀起來通順的
 
 `cuda` 與舊安裝：`auto` 與 `tea-asr-1.1` 載入 `primary`，回報模型 `tea-asr-1.1`。偏好 GPU 且 CUDA 可用時使用 CUDA；被歸類的 CUDA 失敗以同一個檢查點在 CPU 重試。明確的 `tea-asr-1.1-mini` 維持 mini。`probe` 要求 primary、mini、兩邊的架構目錄與 aligner。
 
-`cpu` 內容沒有 GPU 路徑，一律在 CPU 上執行。`preferGpu` 與 `allowCpuFallback` 不改變裝置，也不會因為不允許 CPU 後援而回報 CUDA 裝置不存在。`auto` 載入 TEA-ASR-1.1-mini，回報模型 `tea-asr-1.1-mini`、裝置 `cpu`。明確的 `tea-asr-1.1-mini` 同樣載入 mini。明確的 `tea-asr-1.1` 在任何 worker 啟動或沿用之前失敗，不會改載 mini。擷取以既有的 `requirement_unavailable` 失敗，階段是 `extraction`，`retryable` 為 false。訊息說明這個模型不在已安裝的 `cpu` 內容，並請把 `CAPTURE_SPEECH_RECOGNITION_MODEL` 設成 `auto` 或 `tea-asr-1.1-mini`，或是解除安裝 `speech-recognition` 後以 `CAPTURE_SPEECH_RECOGNITION_VARIANT=cuda` 重新安裝。`GET /v2/runtime/requirements` 仍是 `ready`（`auto` 與 mini 仍可執行），`detail` 是同一句話。worker 內部仍以 `model not installed` 拒絕，留作第二道檢查。`probe` 在 mini、它的架構目錄與 aligner 都存在時就緒，不要求 primary。
+`cpu` 內容沒有 GPU 路徑，一律在 CPU 上執行。`preferGpu` 與 `allowCpuFallback` 不改變裝置，也不會因為不允許 CPU 後援而回報 CUDA 裝置不存在。單次擷取若要求 GPU，則在內容 id 確定後、任何 worker 啟動前以 `speech_recognition_gpu_unavailable` 失敗；仍不重新偵測顯示卡，也不改載其他內容。`auto` 載入 TEA-ASR-1.1-mini，回報模型 `tea-asr-1.1-mini`、裝置 `cpu`。明確的 `tea-asr-1.1-mini` 同樣載入 mini。明確的 `tea-asr-1.1` 在任何 worker 啟動或沿用之前失敗，不會改載 mini。擷取以既有的 `requirement_unavailable` 失敗，階段是 `extraction`，`retryable` 為 false。訊息說明這個模型不在已安裝的 `cpu` 內容，並請把 `CAPTURE_SPEECH_RECOGNITION_MODEL` 設成 `auto` 或 `tea-asr-1.1-mini`，或是解除安裝 `speech-recognition` 後以 `CAPTURE_SPEECH_RECOGNITION_VARIANT=cuda` 重新安裝。`GET /v2/runtime/requirements` 仍是 `ready`（`auto` 與 mini 仍可執行），`detail` 是同一句話。worker 內部仍以 `model not installed` 拒絕，留作第二道檢查。`probe` 在 mini、它的架構目錄與 aligner 都存在時就緒，不要求 primary。
 
-`CAPTURE_SPEECH_PREFER_GPU` 控制語音辨識與說話者分離的 GPU 偏好。`CAPTURE_SPEECH_RECOGNITION_ALLOW_CPU_FALLBACK` 控制語音辨識的 CPU 後援，預設開啟。桌面程式會從已儲存的偏好設定讀取前者，並獨立讀取後者。說話者分離固定允許 CPU 後援。
+`CAPTURE_SPEECH_PREFER_GPU` 是 runtime 的 GPU 偏好，語音辨識與說話者分離都會讀到。`CAPTURE_SPEECH_RECOGNITION_ALLOW_CPU_FALLBACK` 控制語音辨識的 CPU 後援，預設開啟。桌面程式會從已儲存的偏好設定讀取前者，並獨立讀取後者。說話者分離固定允許 CPU 後援，而且不看下面的單次要求。
+
+`StartCapture.requireSpeechRecognitionGpu` 預設 `false`。省略或 `false` 沿用上述偏好與後援，包含 `cpu` 內容的行為：`auto` 載入 mini，明確的 `tea-asr-1.1` 仍以 `requirement_unavailable` 失敗。`true` 只改這一次擷取的語音辨識，不改 runtime 的設定、環境變數或其他擷取：這一次改為偏好 GPU，並且不允許改用 CPU。分窗（不辨識說話者）與整段（`identifySpeakers` 為 true）兩條路徑使用同一組有效設定；行程內的辨識也套用同一規則，不能改在 CPU 上完成。允許改用 CPU 的暖 worker 不會拿來做這一次，因為 worker 的鍵包含這組有效設定。
+
+`true` 且已安裝 `cuda` 內容時：GPU 可用就在 CUDA 上辨識，模型維持該次的設定，出處的 `device` 為 `cuda`；runtime 的 GPU 偏好即使關掉，這一次仍使用 GPU。沒有可用的 GPU，或 GPU 被隱藏時，在可用性檢查失敗，尚未在 CPU 上推論。載入或推論時被歸類的 GPU 失敗會結束這次擷取，不在 CPU 重試，也不改用另一個模型。這些情形，以及上面的 `cpu` 內容，失敗代碼都是 `speech_recognition_gpu_unavailable`，階段 `extraction`，`retryable` 為 false。`cpu` 內容上，GPU 的檢查先於已安裝模型的檢查，所以明確要求 `tea-asr-1.1` 也以 `speech_recognition_gpu_unavailable` 結束。語音需求沒有安裝時，仍用既有的 `requirement_unavailable`。非錄音來源把這個欄位設為 `true` 時，作業以 `invalid_speech_recognition_gpu_requirement` 失敗，階段與可否重試相同。說話者分離不受這項要求約束，見[說話者分離](diarization.md#與其他上下文的關係)。
 
 ## 語音辨識的記憶體需求
 

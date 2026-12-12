@@ -8,6 +8,7 @@ import pytest
 import capture_runtime.workers.speech_recognition_main as speech_main
 from capture_runtime.constants import RUNTIME_VERSION
 from capture_runtime.contracts import RecognitionIssue, RecognitionIssueCode, TimeLocator
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_content_allows_model,
 )
@@ -287,9 +288,21 @@ def test_worker_rejects_an_unknown_model(tmp_path: Path, model: object) -> None:
         speech_main._run(_request(model_root, source, prefer_gpu=True, model=model), Event())
 
 
-@pytest.mark.parametrize("chosen", [None, "tea-asr-1.1-mini"])
+@pytest.mark.parametrize(
+    ("chosen", "required", "require_gpu"),
+    [
+        (None, None, False),
+        ("tea-asr-1.1-mini", "0", False),
+        (None, "1", True),
+        ("tea-asr-1.1-mini", "1", True),
+    ],
+)
 def test_session_worker_runs_the_model_the_runtime_chose(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: str | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chosen: str | None,
+    required: str | None,
+    require_gpu: bool,
 ) -> None:
     constructors: list[dict[str, object]] = []
 
@@ -302,6 +315,10 @@ def test_session_worker_runs_the_model_the_runtime_chose(
     monkeypatch.setattr(
         "capture_runtime.workers.speech_session_server.serve_session", lambda *_a, **_k: None
     )
+    if required is None:
+        monkeypatch.delenv("CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU", raising=False)
+    else:
+        monkeypatch.setenv("CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU", required)
     monkeypatch.setenv("CAPTURE_SESSION_MODEL_PATH", str(tmp_path))
     monkeypatch.setenv("CAPTURE_SESSION_TEMP_DIR", str(tmp_path))
     if chosen is None:
@@ -311,6 +328,7 @@ def test_session_worker_runs_the_model_the_runtime_chose(
 
     speech_main._session()
 
+    assert constructors[0]["require_gpu"] is require_gpu
     assert constructors[0]["model"] == chosen
 
 
@@ -516,3 +534,42 @@ def test_a_content_allows_a_model_exactly_when_the_worker_loads_one(
 
     _result, calls, _constructors = _run_with_factory(monkeypatch, request, fail_cuda=False)
     assert calls
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_required_gpu_worker_reports_only_device_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, available: bool
+) -> None:
+    model_tree(tmp_path)
+    source = tmp_path / "fixture.wav"
+    source.write_bytes(b"RIFF00000000WAVE")
+    request = _request(tmp_path, source, prefer_gpu=False, content="cuda", word_timestamps=True)
+    request.payload["options"]["requireSpeechRecognitionGpu"] = True
+    fake = FakeModels(monkeypatch, cuda=available)
+    with pytest.raises(SpeechGpuUnavailable):
+        _run_with_factory(monkeypatch, request, fail_cuda=available, fake=fake)
+    assert fake.devices("asr") == (["cuda"] if available else [])
+
+
+@pytest.mark.parametrize("mode", ["observe", "hide-gpu"])
+def test_frozen_worker_ignores_device_check(monkeypatch, mode, tmp_path):
+    import os
+    import runpy
+    import sys
+
+    from capture_runtime.config import worker_child_environment
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")
+    monkeypatch.setenv("CAPTURE_SMOKE_WORKER_MIRROR_OPT_IN", "1")
+    monkeypatch.setenv("CAPTURE_TEST_SPEECH_DEVICE_CHECK", mode)
+    for base in (None, {}):
+        child = worker_child_environment(base)
+        assert "CAPTURE_TEST_SPEECH_DEVICE_CHECK" not in child
+        assert "CAPTURE_SMOKE_WORKER_MIRROR_OPT_IN" not in child
+        assert "CUDA_VISIBLE_DEVICES" not in child
+    worker = runpy.run_path(speech_main.__file__)
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "2"
+    assert worker["TeaAsrAdapter"] is TeaAsrAdapter
+    assert not (tmp_path / "speech-device-check.txt").exists()

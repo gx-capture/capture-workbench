@@ -13,6 +13,14 @@ from uuid import UUID
 import httpx
 from pydantic import ValidationError
 
+from ._capture_recovery import (
+    CAPTURE_BY_CLIENT_REQUEST_ID_PATH,
+    RejectedStart,
+    is_definite_rejection,
+    is_ingestion_mismatch,
+    is_new_ingestion,
+    recover_started_capture,
+)
 from ._discovery import (
     RuntimeDiscovery,
     assert_compatible,
@@ -58,7 +66,7 @@ from .contracts import (
     StructuringSession,
     SubmitStructuringBatch,
 )
-from .errors import CaptureRuntimeProtocolError, CaptureTransportError
+from .errors import CaptureRuntimeError, CaptureRuntimeProtocolError, CaptureTransportError
 from .transport import RuntimeTransport
 
 
@@ -81,6 +89,11 @@ class CaptureUpload:
     spoken_language: str | None = None
     # Chinese recordings only: up to 20 distinct terms likely to occur in the recording.
     expected_terms: list[str] | None = field(default=None, repr=False)
+    # Audio only: run speech recognition on the GPU or not at all. The capture
+    # then ignores the runtime's CPU preference and never falls back to the CPU;
+    # when no GPU can be used it fails with speech_recognition_gpu_unavailable.
+    # Speaker identification keeps its own device. Sent only when True.
+    require_speech_recognition_gpu: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -102,6 +115,7 @@ class CaptureResult:
 class _RecordingSpeechOptions(TypedDict, total=False):
     spoken_language: str | None
     expected_terms: list[str] | None
+    require_speech_recognition_gpu: bool
 
 
 class CaptureRuntimeClient:
@@ -270,8 +284,18 @@ class CaptureRuntimeClient:
     def start_capture(self, upload: CaptureUpload, *, client_request_id: str) -> CaptureOperation:
         """Upload a file through a chunked ingestion and start its capture.
 
-        Chunks stay within the readiness ``maxChunkBytes``. The ingestion is
-        deleted if any step before the capture starts fails.
+        Chunks stay within the readiness ``maxChunkBytes``. A failure deletes
+        the ingestion only when this call created it and no capture can be using
+        it: the start was never sent, or the runtime refused it with a 4xx other
+        than a conflict. A failure of that deletion never replaces the original
+        error, and an interrupt is never followed by a network cleanup.
+
+        When the runtime refuses the start with ``409 capture_ingestion_mismatch``
+        (an earlier start with this ``client_request_id`` used another ingestion
+        of the same source, which may since have been deleted), the client looks
+        that capture up once, checks its source against this upload, deletes the
+        new ingestion and returns the earlier capture, whatever its status. Any
+        doubt raises ``CaptureRecoveryError``; nothing is started again.
         """
         content = upload.content
         digest = hashlib.sha256(content).hexdigest()
@@ -294,29 +318,11 @@ class CaptureRuntimeClient:
             ),
             Ingestion,
         )
+        created = is_new_ingestion(ingestion)
+        starting = False
         try:
-            capabilities = self._ensure_discovered().ready.capabilities
-            chunk_size = min(1024 * 1024, capabilities.max_chunk_bytes)
-            for offset in range(ingestion.next_offset, len(content), chunk_size):
-                chunk = content[offset : offset + chunk_size]
-                ingestion = decode_model(
-                    self._request(
-                        "PUT",
-                        f"/v2/ingestions/{ingestion.ingestion_id}/chunks/{ingestion.next_chunk_index}",
-                        headers={
-                            "Content-Range": (
-                                f"bytes {offset}-{offset + len(chunk) - 1}/{len(content)}"
-                            ),
-                            "Digest": f"sha-256={hashlib.sha256(chunk).hexdigest()}",
-                            "X-Idempotency-Key": (
-                                f"{ingestion.ingestion_id}-{ingestion.next_chunk_index}"
-                            ),
-                        },
-                        content=chunk,
-                    ),
-                    Ingestion,
-                )
-            decode_model(
+            ingestion = self._send_chunks(ingestion, content)
+            ingestion = decode_model(
                 self._request(
                     "POST",
                     f"/v2/ingestions/{ingestion.ingestion_id}/finalize",
@@ -324,34 +330,69 @@ class CaptureRuntimeClient:
                 ),
                 Ingestion,
             )
-            start_payload: dict[str, object] = {
-                "protocolVersion": "2",
-                "clientRequestId": client_request_id,
-                "ingestionId": ingestion.ingestion_id,
-                "structuringMode": StructuringMode(upload.structuring_mode).value,
-                "targetLanguage": upload.target_language,
-                "startPolicy": "eager",
-            }
-            if upload.pdf_page_numbers is not None:
-                start_payload["pdfPageNumbers"] = list(upload.pdf_page_numbers)
-            if upload.identify_speakers:
-                start_payload["identifySpeakers"] = True
-            if upload.spoken_language is not None:
-                start_payload["spokenLanguage"] = upload.spoken_language
-            if upload.expected_terms is not None:
-                start_payload["expectedTerms"] = upload.expected_terms
+            starting = True
             return decode_model(
                 self._request(
                     "POST",
                     "/v2/captures",
                     headers={"X-Idempotency-Key": client_request_id},
-                    json=start_payload,
+                    json=_start_capture_payload(upload, client_request_id, ingestion.ingestion_id),
                 ),
                 CaptureOperation,
             )
-        except Exception:
-            self._transport.request("DELETE", f"/v2/ingestions/{ingestion.ingestion_id}")
+        except Exception as error:
+            replacement_id = ingestion.ingestion_id
+            # Only the start itself is recovered; an upload step never is.
+            if starting and isinstance(error, CaptureRuntimeError) and is_ingestion_mismatch(error):
+                return recover_started_capture(
+                    RejectedStart(
+                        kind=kind,
+                        file_name=upload.file_name,
+                        media_type=upload.media_type,
+                        digest=digest,
+                        byte_length=len(content),
+                        replacement=ingestion,
+                        conflict=error,
+                    ),
+                    lookup=lambda: self.get_capture_by_client_request_id(client_request_id),
+                    delete_replacement=lambda: self._delete_ingestion_quietly(replacement_id),
+                )
+            # Delete only an ingestion this call created that no capture can use.
+            if created and (not starting or is_definite_rejection(error)):
+                self._delete_ingestion_quietly(replacement_id)
             raise
+
+    def _send_chunks(self, ingestion: Ingestion, content: bytes) -> Ingestion:
+        """Send ``content`` from the ingestion's next offset in readiness-sized chunks."""
+        capabilities = self._ensure_discovered().ready.capabilities
+        chunk_size = min(1024 * 1024, capabilities.max_chunk_bytes)
+        for offset in range(ingestion.next_offset, len(content), chunk_size):
+            chunk = content[offset : offset + chunk_size]
+            ingestion = decode_model(
+                self._request(
+                    "PUT",
+                    f"/v2/ingestions/{ingestion.ingestion_id}/chunks/{ingestion.next_chunk_index}",
+                    headers={
+                        "Content-Range": (
+                            f"bytes {offset}-{offset + len(chunk) - 1}/{len(content)}"
+                        ),
+                        "Digest": f"sha-256={hashlib.sha256(chunk).hexdigest()}",
+                        "X-Idempotency-Key": (
+                            f"{ingestion.ingestion_id}-{ingestion.next_chunk_index}"
+                        ),
+                    },
+                    content=chunk,
+                ),
+                Ingestion,
+            )
+        return ingestion
+
+    def _delete_ingestion_quietly(self, ingestion_id: str) -> None:
+        """Best-effort cleanup of an ingestion this client created; never raises."""
+        try:
+            self._transport.request("DELETE", f"/v2/ingestions/{ingestion_id}")
+        except Exception:  # noqa: BLE001 - cleanup must not replace the caller's error
+            return
 
     def upload_path(
         self,
@@ -368,8 +409,8 @@ class CaptureRuntimeClient:
     ) -> CaptureOperation:
         """Read a local file and start a capture for it (see :meth:`start_capture`).
 
-        Recordings accept ``spoken_language``. Chinese recordings also accept
-        ``expected_terms``.
+        Recordings accept ``spoken_language`` and ``require_speech_recognition_gpu``.
+        Chinese recordings also accept ``expected_terms``.
         """
         return self.start_capture(
             CaptureUpload(
@@ -645,6 +686,34 @@ class CaptureRuntimeClient:
         """
         decode_response(self._request("DELETE", f"/v2/captures/{_safe_id(capture_id)}"))
 
+    def get_capture_by_client_request_id(self, client_request_id: str) -> CaptureOperation:
+        """Read the capture a start request created, by that request's ``client_request_id``.
+
+        Works for every status. The runtime answers ``404 capture_not_found`` once
+        the capture is deleted or pruned; reading it does not extend its retention.
+        """
+        return decode_model(
+            self._request(
+                "GET",
+                CAPTURE_BY_CLIENT_REQUEST_ID_PATH,
+                headers={"X-Idempotency-Key": client_request_id},
+            ),
+            CaptureOperation,
+        )
+
+    def delete_capture_by_client_request_id(self, client_request_id: str) -> None:
+        """Delete the capture a start request created, by that request's ``client_request_id``.
+
+        Same as :meth:`delete_capture`: active work is cancelled first.
+        """
+        decode_response(
+            self._request(
+                "DELETE",
+                CAPTURE_BY_CLIENT_REQUEST_ID_PATH,
+                headers={"X-Idempotency-Key": client_request_id},
+            )
+        )
+
     def delete_ingestion(self, ingestion_id: str) -> None:
         """Delete an uploaded source; refused while a capture using it is unfinished."""
         decode_response(self._request("DELETE", f"/v2/ingestions/{_safe_id(ingestion_id)}"))
@@ -694,6 +763,31 @@ class CaptureRuntimeClient:
     @staticmethod
     def _validate_contract_bundle(bundle: Any, digest: str) -> str:
         return validate_contract_bundle(bundle, digest)
+
+
+def _start_capture_payload(
+    upload: CaptureUpload, client_request_id: str, ingestion_id: str
+) -> dict[str, object]:
+    """Build the start request; optional options are sent only when set."""
+    payload: dict[str, object] = {
+        "protocolVersion": "2",
+        "clientRequestId": client_request_id,
+        "ingestionId": ingestion_id,
+        "structuringMode": StructuringMode(upload.structuring_mode).value,
+        "targetLanguage": upload.target_language,
+        "startPolicy": "eager",
+    }
+    if upload.pdf_page_numbers is not None:
+        payload["pdfPageNumbers"] = list(upload.pdf_page_numbers)
+    if upload.identify_speakers:
+        payload["identifySpeakers"] = True
+    if upload.spoken_language is not None:
+        payload["spokenLanguage"] = upload.spoken_language
+    if upload.expected_terms is not None:
+        payload["expectedTerms"] = upload.expected_terms
+    if upload.require_speech_recognition_gpu:
+        payload["requireSpeechRecognitionGpu"] = True
+    return payload
 
 
 def _safe_id(value: str) -> str:

@@ -1,11 +1,24 @@
 # Capture Workbench release runbook
 
-Current as of 2026-12-04. This is the operational procedure for publishing a
+Current as of 2026-12-12. This is the operational procedure for publishing a
 Capture Workbench release and moving its consumers. Workflow files remain the
 source of truth for inputs.
 
 ## Current state
 
+- **0.13.0** is the next minor and is not published. The tree still says
+  0.12.0; do not treat this note as a version bump. It is one contract
+  upgrade: the contract-set SHA-256 becomes
+  `54733819653c89963b9e4041ba7cb7b8fb9f08b930af8303a95a963808aa5fe6` (0.12.0
+  was `dada065e622a6d261c8946a2e949359e31775627886b4df13583a029eb811010`).
+  `runtimeApiVersion` stays `"2.0"`, and the contract-set version and the
+  document `schemaVersion` stay `"2"`. The capture document schema digest is
+  `86ce56148ed6d1461595c8fbea7b5d131d1a2037f75579e4d874ee5bad3279b2`, set by
+  the recognition-issue fields (#551) and left unchanged by the per-capture
+  GPU requirement (#554) and the request-id routes (#555). Consumers repin
+  the runtime, the Web Component, both SDKs and the launcher together, and
+  update both digests, when the release procedure applies 0.13.0. See
+  "Preparing: 0.13.0" below and the Unreleased entry of `CHANGELOG.md`.
 - **0.12.0** (minor, changes the contract: a capture without text completes)
   is published through the full route on 2026-12-04: Route A, the release
   candidate (`breaking`), both consumers' migrations, the consumer gates (run
@@ -82,6 +95,35 @@ source of truth for inputs.
   `build-release-artifacts` also runs `verify-speech-recognition-cpu-boundary`.
   Push CI on `main` builds and probes it too. Size budgets still cover only
   the runtime executable and the NSIS installer.
+
+## Preparing: 0.13.0 (minor, one contract upgrade; not published)
+
+- Not released. Version owners still read 0.12.0 until
+  `capture-tools:release-version-sync` is applied for 0.13.0. This section
+  records the contract facts already on the branch.
+- One minor contract change covers expected terms and located recognition
+  issues (#551), the per-capture speech-recognition GPU requirement (#554)
+  and capture lookup and delete by client request id (#555). #552 changes
+  speaker assignment only and does not change the contract. All hosts
+  (Workbench, Cert Prep, LAW) upgrade with the runtime; a 0.12.x client
+  refuses a 0.13.0 runtime at the readiness handshake, and the Python client
+  requires a runtime of exactly its own version.
+- Contract-set SHA-256:
+  `54733819653c89963b9e4041ba7cb7b8fb9f08b930af8303a95a963808aa5fe6`.
+  Protocol, contract-set version and `runtimeApiVersion` stay `"2"` / `"2.0"`.
+- Capture document schema version stays `"2"`. Its digest stays
+  `86ce56148ed6d1461595c8fbea7b5d131d1a2037f75579e4d874ee5bad3279b2`
+  (0.12.0 was `4fe300bdcf7a70dc8dd77b3a74a634b07cbd26251b2947b39b02883cb76a662a`).
+  #551 moved it by adding `recognitionIssues`. The GPU field and the two
+  request-id operations do not change the document schema, the raw-capture
+  schema or an OCR profile.
+- When the release is cut, Cert Prep and LAW repin the runtime, the Web
+  Component (`@gx-capture/capture-workbench-ui`),
+  `@gx-capture/capture-runtime-client`, Python's `capture-runtime-client`
+  and `capture-sidecar-launcher` together, and update both digests. The
+  Workbench sends no `requireSpeechRecognitionGpu`. The bump workflows still
+  do not update a pinned document-schema digest; take this digest from the
+  release asset and compare it with the changelog, as for 0.12.0.
 
 ## Published: 0.12.0 (minor, changes the contract)
 

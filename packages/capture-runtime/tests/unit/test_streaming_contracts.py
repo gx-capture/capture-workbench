@@ -488,3 +488,16 @@ def test_terminal_operation_rules_still_hold_with_progress_fields() -> None:
             pages_done=2,
             pages_total=2,
         )
+
+
+def test_speech_recognition_gpu_requirement_is_a_strict_optional_boolean() -> None:
+    body = {"clientRequestId": "capture", "ingestionId": "upload", "structuringMode": "host"}
+    default = StartCapture.model_validate(body)
+    assert default.require_speech_recognition_gpu is False
+    assert default == StartCapture.model_validate({**body, "requireSpeechRecognitionGpu": False})
+    strict = StartCapture.model_validate({**body, "requireSpeechRecognitionGpu": True})
+    assert strict != default
+    assert strict.model_dump(by_alias=True)["requireSpeechRecognitionGpu"] is True
+    for invalid in (None, 0, 1, "false", "true", [], {}):
+        with pytest.raises(ValidationError):
+            StartCapture.model_validate({**body, "requireSpeechRecognitionGpu": invalid})

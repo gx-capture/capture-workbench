@@ -50,6 +50,8 @@ export interface DeviceScenario {
   readonly environment: Readonly<Record<string, string>>;
   readonly captures: readonly CaptureInput[];
   readonly identifySpeakers: boolean;
+  readonly requireSpeechRecognitionGpu?: boolean;
+  readonly expectUnavailable?: boolean;
   readonly expectation: ScenarioExpectation;
 }
 
@@ -73,8 +75,45 @@ function designedOcrAdapter(
   return undefined;
 }
 
+function strictSpeech(identifySpeakers: boolean, unavailablePack?: AppDataKind): DeviceScenario {
+  const appData = unavailablePack ?? 'cuda-pack';
+  return {
+    id: unavailablePack ? 'speech-gpu-unavailable'
+      : identifySpeakers ? 'speech-gpu-required-with-speakers' : 'speech-gpu-required',
+    summary: unavailablePack ? 'Reject GPU-required transcription on ' + (appData === 'cpu-pack' ? 'CPU content' : 'CUDA content with the GPU hidden') + (identifySpeakers ? ' with speakers' : '')
+      : 'Require GPU transcription with the GPU preference off' + (identifySpeakers ? ' and identify speakers' : ''),
+    appData,
+    requirements: identifySpeakers ? ['speech-recognition', 'speaker-diarization'] : ['speech-recognition'],
+    environment: {
+      ...speechDevelopmentEnvironment,
+      CAPTURE_SPEECH_RECOGNITION_VARIANT: appData === 'cpu-pack' ? 'cpu' : 'cuda',
+      CAPTURE_SPEECH_PREFER_GPU: 'false',
+    },
+    captures: ['audio'],
+    identifySpeakers,
+    requireSpeechRecognitionGpu: true,
+    expectUnavailable: !!unavailablePack,
+    expectation: {
+      engine: 'speech-recognition',
+      device: 'cuda',
+      model: 'tea-asr-1.1-mini',
+      observed: 'dedicated-gpu',
+      ...(identifySpeakers ? { diarizationDevice: 'cpu' as const } : {}),
+      rule: unavailablePack ? 'Fail with speech_recognition_gpu_unavailable without recognition or retry.'
+        : 'The request overrides the GPU preference for speech recognition only.',
+    },
+  };
+}
+
+export function scenarioCases(scenario: DeviceScenario): readonly DeviceScenario[] {
+  return scenario.expectUnavailable ? [scenario, strictSpeech(false, 'cuda-pack'), strictSpeech(true, 'cuda-pack')] : [scenario];
+}
+
 export function deviceScenarios(): readonly DeviceScenario[] {
   return [
+    strictSpeech(false),
+    strictSpeech(true),
+    strictSpeech(false, 'cpu-pack'),
     {
       id: 'ocr-default',
       summary: 'OCR of the PDF and the image with the default settings',
@@ -455,7 +494,35 @@ export function summarizeObservation(input: {
   };
 }
 
+export function terminalOutcome(operation: { status: string; error?: { code?: string } | null }) {
+  return { status: operation.status, ...(operation.error ? { errorCode: operation.error.code || 'unknown' } : {}) };
+}
+
+export function speechWorkerEvidence(trace: string) {
+  const events = trace.trim().split(/\r?\n/u);
+  const path = events[0] === 'session' || events[0] === 'one-shot' ? events[0] : undefined;
+  // Each progressive window selects once and attempts once. A one-shot capture has one window.
+  const cudaOnly = !!path && events.length % 3 === 0 && (path === 'session' || events.length === 3)
+    && events.every((event, index) => {
+      if (index % 3 === 0) return event === path;
+      return index % 3 === 1 ? /^selection=[1-9]\d*$/u.test(event) : event === 'attempt=cuda';
+    });
+  return {
+    path,
+    cudaOnly,
+    rejectedBeforeDispatch: events.length === 1 && events[0] === 'cpu-rejected-before-dispatch',
+    zeroDeviceRejection: !!path && events.length === 2 && events[1] === 'selection=0',
+    cpuAttempts: events.filter((event) => event === 'attempt=cpu').length,
+    cudaAttempts: events.filter((event) => event === 'attempt=cuda').length,
+    retries: events.filter((event) => event === 'fallback').length,
+  };
+}
+
 export interface ReportedCapture {
+  readonly workerEvidence?: ReturnType<typeof speechWorkerEvidence>;
+  readonly rawUnavailable?: boolean;
+  readonly resultUnavailable?: boolean;
+  readonly diarizationEngine?: string;
   readonly input: CaptureInput;
   readonly status: string;
   readonly engine?: string;
@@ -479,7 +546,7 @@ export type Verdict = 'pass' | 'mismatch' | 'failed' | 'not observed' | 'not run
 
 export function preflightScenario(scenario: DeviceScenario, adapters: readonly GpuAdapter[], driverPresent: boolean): string | undefined {
   if (scenario.expectation.engine === 'text-recognition' && designedOcrAdapter(adapters) !== 'dedicated') return 'no discrete GPU for DirectML OCR';
-  if (scenario.requirements.includes('speech-recognition') && scenario.appData === 'cuda-pack' && !driverPresent) return 'NVIDIA driver (nvcuda.dll) is absent';
+  if (!scenario.expectUnavailable && scenario.requirements.includes('speech-recognition') && scenario.appData === 'cuda-pack' && !driverPresent) return 'NVIDIA driver (nvcuda.dll) is absent';
   return undefined;
 }
 
@@ -491,9 +558,25 @@ export function decideVerdict(input: {
   readonly installedPack?: string;
   readonly unavailable?: string;
 }): { readonly verdict: Verdict; readonly reasons: readonly string[] } {
-  if (input.unavailable) return { verdict: 'not runnable', reasons: [input.unavailable] };
+  if (input.unavailable) return { verdict: input.scenario.requireSpeechRecognitionGpu ? 'failed' : 'not runnable', reasons: [input.unavailable] };
   const { expectation } = input.scenario;
-  const failed = input.captures.filter((capture) => capture.status !== 'awaiting_structuring');
+  if (input.scenario.expectUnavailable) {
+    const [capture] = input.captures;
+    const worker = capture?.workerEvidence;
+    const cpu = input.scenario.appData === 'cpu-pack';
+    const reasons: string[] = [];
+    if (input.installedPack !== (cpu ? 'cpu' : 'cuda')) reasons.push('wrong or unknown installed pack');
+    if (input.captures.length !== 1 || capture?.input !== 'audio' || capture.status !== 'failed'
+      || capture.errorCode !== 'speech_recognition_gpu_unavailable') reasons.push('wrong terminal outcome');
+    if (!capture?.rawUnavailable || !capture.resultUnavailable || capture.device || capture.engine) reasons.push('raw or result not proven unavailable');
+    const path = input.scenario.identifySpeakers ? 'one-shot' : 'session';
+    if (cpu ? !worker?.rejectedBeforeDispatch : !worker?.zeroDeviceRejection || worker.path !== path) {
+      reasons.push('missing capture rejection evidence or unexpected recognition activity');
+    }
+    if (capture?.fallbackWarnings.length) reasons.push('reported a GPU fallback');
+    return { verdict: reasons.length ? 'failed' : 'pass', reasons };
+  }
+  const failed = input.captures.filter((capture) => capture.status !== (input.scenario.requireSpeechRecognitionGpu ? 'completed' : 'awaiting_structuring'));
   if (input.captures.length === 0) return { verdict: 'not observed', reasons: ['no capture ran'] };
   if (failed.length > 0) {
     return {
@@ -510,6 +593,13 @@ export function decideVerdict(input: {
     else if (input.installedPack !== expectedPack) reasons.push(`installed speech pack ${input.installedPack}, designed ${expectedPack}`);
   }
   for (const capture of input.captures) {
+    if (input.scenario.requireSpeechRecognitionGpu && (!capture.workerEvidence?.cudaOnly
+      || capture.workerEvidence.path !== (input.scenario.identifySpeakers ? 'one-shot' : 'session'))) {
+      reasons.push('expected one CUDA attempt per recognition window without fallback');
+    }
+    if (input.scenario.requireSpeechRecognitionGpu && capture.errorCode) reasons.push('capture reported an error');
+    if (input.scenario.requireSpeechRecognitionGpu && input.scenario.identifySpeakers
+      && capture.diarizationEngine !== 'speaker-diarization') reasons.push('missing speaker diarization provenance');
     if (capture.engine !== expectation.engine) {
       (capture.engine ? reasons : missing).push(`${capture.input}: engine ${capture.engine ?? 'not reported'}, designed ${expectation.engine}`);
     }
@@ -539,6 +629,15 @@ export function decideVerdict(input: {
     if (!input.captures.some((capture) => capture.input === kind)) missing.push(`${kind}: capture missing`);
     const observation = input.observations[kind];
     const check = (label: string, observed: DeviceObservation | undefined, expected: ObservedDevice) => {
+      const worker = label === kind ? expectation.engine : 'speaker-diarization';
+      if (input.scenario.requireSpeechRecognitionGpu && (!observed?.matchingProcessObserved
+        || !(observed.sampleCountsByWorker[worker] > 0))) missing.push(worker + ': no attributed samples');
+      if (input.scenario.requireSpeechRecognitionGpu && observed && (expected === 'cpu'
+        ? !(observed.ownedCpuSeconds > 0)
+        : !observed.ownedAdapterUse.some((use) => use.adapterClass === 'dedicated'
+          && (use.busySeconds >= BUSY_SECONDS || use.activeSamples >= ACTIVE_SAMPLE_COUNT)))) {
+        missing.push(worker + ': no execution samples');
+      }
       if (observed?.conflictingAdapters) reasons.push(`${label}: multiple GPU adapters active`);
       else if (!observed?.observedDevice) missing.push(`${label}: device not observed`);
       else if (observed.observedDevice !== expected) reasons.push(`${label}: observed ${observed.observedDevice}, designed ${expected}`);
@@ -570,7 +669,7 @@ export interface ScenarioResult {
 
 function reportedDevice(result: ScenarioResult): string {
   const devices = result.captures.map((capture) =>
-    `${capture.input}: ${capture.device ?? capture.status}${capture.model ? ` (${capture.model})` : ''}${capture.diarizationDevice ? `, speakers ${capture.diarizationDevice}` : ''}`);
+    `${capture.input}: ${capture.device ?? capture.errorCode ?? capture.status}${capture.model ? ` (${capture.model})` : ''}${capture.diarizationDevice ? `, speakers ${capture.diarizationDevice}` : ''}`);
   if (result.ocrCompute) {
     devices.push(`ocrCompute ${result.ocrCompute.mode ?? '?'}/${result.ocrCompute.adapterClass ?? '?'}${result.ocrCompute.reasonCode ? ` ${result.ocrCompute.reasonCode}` : ''}`);
   }
@@ -595,9 +694,11 @@ export function renderMarkdownReport(input: {
   const lines = [`# ${input.title}`, '', ...input.preamble, ''];
   lines.push('| Scenario | Designed | Reported | Observed | Verdict |', '| --- | --- | --- | --- | --- |');
   for (const result of input.results) {
-    const designed = `${result.expectation.device}${result.expectation.model ? ` (${result.expectation.model})` : ''}${result.expectation.ocrAdapterClass ? `, ${result.expectation.ocrAdapterClass} adapter` : ''}${result.expectation.diarizationDevice ? `, speakers ${result.expectation.diarizationDevice}` : ''}; observed ${result.expectation.observed}`;
-    const observed = Object.entries(result.observations).map(([kind, evidence]) =>
-      `${kind}: ${observedDevice(evidence.extraction)}${evidence.speaker ? `; speakers: ${observedDevice(evidence.speaker)}` : ''}`).join('; ');
+    const designed = result.scenario === 'speech-gpu-unavailable' ? 'speech_recognition_gpu_unavailable' : `${result.expectation.device}${result.expectation.model ? ` (${result.expectation.model})` : ''}${result.expectation.ocrAdapterClass ? `, ${result.expectation.ocrAdapterClass} adapter` : ''}${result.expectation.diarizationDevice ? `, speakers ${result.expectation.diarizationDevice}` : ''}; observed ${result.expectation.observed}`;
+    const worker = result.captures[0]?.workerEvidence;
+    const attempts = worker ? [`Speech: ${worker.path ?? (worker.rejectedBeforeDispatch ? 'rejected before dispatch' : 'unknown')}, zero devices ${worker.zeroDeviceRejection}, CUDA attempts ${worker.cudaAttempts}, CPU attempts ${worker.cpuAttempts}, fallbacks ${worker.retries}`] : [];
+    const observed = [...attempts, ...Object.entries(result.observations).map(([kind, evidence]) =>
+      `${kind}: ${observedDevice(evidence.extraction)}${evidence.speaker ? `; speakers: ${observedDevice(evidence.speaker)}` : ''}`)].join('; ');
     lines.push(`| ${result.scenario} | ${designed} | ${reportedDevice(result)}${result.installedPack ? `; installed pack ${result.installedPack}` : ''} | ${observed || 'not sampled'} | ${result.verdict}${result.reasons.length ? `: ${result.reasons.join('; ')}` : ''} |`);
   }
   for (const scenario of input.pending) lines.push(`| ${scenario} | | | | not run yet |`);

@@ -183,12 +183,16 @@ diagnostic-only test lane and never proves real engines or Ollama.
 corepack pnpm nx run capture-workbench-desktop:cargo-fmt-check
 corepack pnpm nx run capture-workbench-desktop:cargo-check
 corepack pnpm nx run capture-workbench-desktop:cargo-test
+corepack pnpm nx run capture-workbench-desktop:test-deterministic-runtime
 corepack pnpm nx run capture-workbench-desktop:test-scripts
 ```
 
 `cargo-check` and `cargo-test` first run `stage-deterministic-runtime` and point
 the bundle resources at `src-tauri/target/deterministic-qa/staged`, so they work
 on a fresh checkout without a staged product runtime in `src-tauri/binaries`.
+`test-deterministic-runtime` runs the fixture runtime's own Rust tests (its
+contract double); `test-scripts` stages that fixture and also runs it over HTTP.
+Both are contract evidence only and prove nothing about engines or GPUs.
 
 ## Runtime staging
 

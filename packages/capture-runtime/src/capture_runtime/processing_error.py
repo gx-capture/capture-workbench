@@ -32,3 +32,14 @@ class CaptureProcessingError(RuntimeError):
         """A failure whose retryability is the registered value of its code."""
 
         return cls(message, code=code, retryable=failure_retryable(code), stage=stage)
+
+
+class SpeechGpuUnavailable(CaptureProcessingError):
+    CODE = "speech_recognition_gpu_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Speech recognition cannot run on a GPU.",
+            code=self.CODE,
+            retryable=failure_retryable(self.CODE),
+        )

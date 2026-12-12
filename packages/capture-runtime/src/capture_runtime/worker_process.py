@@ -121,10 +121,12 @@ class WorkerExecutionError(RuntimeError):
         self,
         message: str,
         *,
+        code: str | None = None,
         diagnostics: WorkerFailureDiagnostics | None = None,
     ) -> None:
         if diagnostics is not None and not isinstance(diagnostics, WorkerFailureDiagnostics):
             raise ValueError("worker diagnostics are invalid")
+        self.code = code
         self.diagnostics = diagnostics or _diagnostics_from_error_message(message)
         super().__init__(message)
 
@@ -437,6 +439,7 @@ class WorkerProcess:
                 raise WorkerExecutionError(
                     f"{response.error.code}: {response.error.message}"
                     f"{_stage_suffix(stderr, 'worker-process-response-error')}",
+                    code=response.error.code,
                     diagnostics=_worker_diagnostics(
                         stderr,
                         failure_class="response-error",
@@ -566,6 +569,7 @@ class WorkerProcess:
                 raise WorkerExecutionError(
                     f"{response.error.code}: {response.error.message}"
                     f"{_stage_suffix(stderr_text, 'worker-process-response-error')}",
+                    code=response.error.code,
                     diagnostics=_worker_diagnostics(
                         stderr_text,
                         failure_class="response-error",

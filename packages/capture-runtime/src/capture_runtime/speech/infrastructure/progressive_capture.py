@@ -36,7 +36,7 @@ from capture_runtime.contracts import (
     project_source_text,
 )
 from capture_runtime.problem_registry import reported_retryable
-from capture_runtime.processing_error import CaptureProcessingError
+from capture_runtime.processing_error import CaptureProcessingError, SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_model_not_installed_message,
 )
@@ -233,6 +233,7 @@ def _worker_key(engine: InstalledEngine, config: ExtractionRuntimeConfig) -> tup
         str(engine.executable),
         str(engine.model_dir),
         str(engine.worker_sha256),
+        str(config.require_speech_recognition_gpu),
         str(config.speech_prefer_gpu),
         str(config.speech_recognition_allow_cpu_fallback),
         config.speech_recognition_model,
@@ -260,15 +261,18 @@ class ProgressiveCaptureProcessor:
         self.engine_manager = engine_manager
         self._warm: _WarmWorker | None = None
 
-    async def _acquire(self, engine: InstalledEngine) -> _SessionWorker:
-        key = _worker_key(engine, self.config)
+    async def _acquire(
+        self, engine: InstalledEngine, config: ExtractionRuntimeConfig | None = None
+    ) -> _SessionWorker:
+        config = config or self.config
+        key = _worker_key(engine, config)
         warm, self._warm = self._warm, None
         if warm is not None:
             warm.expiry.cancel()
             if warm.key == key and warm.worker.alive:
                 return warm.worker
             await warm.worker.close()
-        return await _SessionWorker.start(engine=engine, config=self.config)
+        return await _SessionWorker.start(engine=engine, config=config)
 
     async def _park(self, key: tuple[str, ...], worker: _SessionWorker) -> None:
         idle = self.config.speech_worker_idle_seconds
@@ -305,18 +309,7 @@ class ProgressiveCaptureProcessor:
         sink: EventSink,
         **speech_options: Unpack[SpeechCaptureOptions],
     ) -> RawCapture:
-        try:
-            engine = await self._resolve_engine()
-        except ExtractionRuntimeUnavailableError:
-            raise
-        except TimeoutError as error:
-            # The same report as the buffered path gives for a slow engine check.
-            raise RequirementResolutionTimeoutError(SPEECH_RECOGNITION_REQUIREMENT_ID) from error
-        except Exception as error:
-            raise CaptureProcessingError.from_registry(
-                "Progressive speech recognition engine could not be prepared.",
-                code="progressive_engine_resolution_failed",
-            ) from error
+        engine, config = await self._prepare_speech(speech_options)
         try:
             decoder = PyAVFileDecoder(
                 source_path,
@@ -359,7 +352,7 @@ class ProgressiveCaptureProcessor:
                 ) from error
 
         try:
-            worker = await self._acquire(engine)
+            worker = await self._acquire(engine, config)
         except CaptureProcessingError:
             raise
         except Exception as error:
@@ -456,9 +449,33 @@ class ProgressiveCaptureProcessor:
             raise ProgressiveWorkerFailure(failure, diagnostics) from cause
         finally:
             if reusable:
-                await self._park(_worker_key(engine, self.config), worker)
+                await self._park(_worker_key(engine, config), worker)
             else:
                 await _complete_cleanup(asyncio.create_task(worker.close()))
+
+    async def _prepare_speech(
+        self, options: SpeechCaptureOptions
+    ) -> tuple[InstalledEngine, ExtractionRuntimeConfig]:
+        try:
+            engine = await self._resolve_engine()
+        except ExtractionRuntimeUnavailableError:
+            raise
+        except TimeoutError as error:
+            raise RequirementResolutionTimeoutError(SPEECH_RECOGNITION_REQUIREMENT_ID) from error
+        except Exception as error:
+            raise CaptureProcessingError.from_registry(
+                "Progressive speech recognition engine could not be prepared.",
+                code="progressive_engine_resolution_failed",
+            ) from error
+        config = self.config.for_speech(options.get("require_speech_recognition_gpu", False))
+        if config.require_speech_recognition_gpu and engine.content_id == "cpu":
+            raise SpeechGpuUnavailable()
+        missing = speech_model_not_installed_message(
+            engine.content_id, config.speech_recognition_model
+        )
+        if missing is not None:
+            raise SpeechModelNotInstalledError(missing)
+        return engine, config
 
     async def _resolve_engine(self) -> InstalledEngine:
         engine = await self.engine_manager.resolve_active_engine(SPEECH_RECOGNITION_REQUIREMENT_ID)
@@ -466,14 +483,6 @@ class ProgressiveCaptureProcessor:
             raise ExtractionRuntimeUnavailableError(
                 "Runtime requirement speech-recognition is not installed and ready."
             )
-        # Before a session worker is started or a warm one is reused. The worker's
-        # own "model not installed" check remains, but that failure never reaches
-        # the host as this sentence.
-        missing = speech_model_not_installed_message(
-            engine.content_id, self.config.speech_recognition_model
-        )
-        if missing is not None:
-            raise SpeechModelNotInstalledError(missing)
         return engine
 
     @staticmethod
@@ -558,6 +567,9 @@ class _SessionWorker:
         environment.update(
             {
                 "CAPTURE_SESSION_MODEL_PATH": subprocess_path(engine.model_dir),
+                "CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU": (
+                    "1" if config.require_speech_recognition_gpu else "0"
+                ),
                 "CAPTURE_SESSION_PREFER_GPU": "1" if config.speech_prefer_gpu else "0",
                 "CAPTURE_SESSION_ALLOW_CPU_FALLBACK": (
                     "1" if config.speech_recognition_allow_cpu_fallback else "0"

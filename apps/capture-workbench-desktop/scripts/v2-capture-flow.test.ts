@@ -125,9 +125,11 @@ test('startV2Capture executes open, chunked PUTs, finalize, and capture start in
       }
       return undefined as T;
     },
-    fileName: 'scan.png',
-    kind: 'image',
-    mediaType: 'image/png',
+    fileName: 'sample.wav',
+    kind: 'recording',
+    mediaType: 'audio/wav',
+    identifySpeakers: true,
+    requireSpeechRecognitionGpu: true,
     sourceBytes,
     structuringMode: 'host',
     chunkBytes: 10,
@@ -147,8 +149,8 @@ test('startV2Capture executes open, chunked PUTs, finalize, and capture start in
   );
 
   const openBody = JSON.parse(String(calls[0]?.body)) as Record<string, unknown>;
-  assert.equal(openBody['kind'], 'image');
-  assert.equal(openBody['mediaType'], 'image/png');
+  assert.equal(openBody['kind'], 'recording');
+  assert.equal(openBody['mediaType'], 'audio/wav');
   assert.equal(openBody['totalBytes'], sourceBytes.length);
   assert.equal(openBody['sourceSha256'], expectedSha);
   assert.equal(openBody['clientRequestId'], calls[0]?.headers['x-idempotency-key']);
@@ -170,8 +172,20 @@ test('startV2Capture executes open, chunked PUTs, finalize, and capture start in
   });
 
   const startBody = JSON.parse(String(calls[5]?.body)) as Record<string, unknown>;
+  assert.equal(startBody['requireSpeechRecognitionGpu'], true);
+  assert.equal(startBody['identifySpeakers'], true);
   assert.equal(startBody['ingestionId'], 'ing-42');
   assert.equal(startBody['structuringMode'], 'host');
   assert.equal(startBody['startPolicy'], 'eager');
   assert.equal(startBody['clientRequestId'], calls[5]?.headers['x-idempotency-key']);
+});
+
+test('GPU requirement is independent of speakers and omitted by default or when false', () => {
+  const ids = { ingestionId: 'ing', clientRequestId: 'req' };
+  for (const flag of [undefined, false, true]) {
+    const body = buildStartCaptureRequest({ ...ids, requireSpeechRecognitionGpu: flag });
+    assert.equal('requireSpeechRecognitionGpu' in body, flag === true);
+    assert.equal(body.requireSpeechRecognitionGpu, flag || undefined);
+    assert.equal('identifySpeakers' in body, false);
+  }
 });

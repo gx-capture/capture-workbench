@@ -75,6 +75,24 @@ export class CaptureRemoteError extends CaptureRuntimeError {
   }
 }
 
+/**
+ * `startCapture` met `409 capture_ingestion_mismatch` and could not safely
+ * return the capture its earlier start created: the lookup failed, the capture
+ * is gone, or its source differs from this upload. `conflict` is the runtime's
+ * original 409; `lookupError`, when set, is why the lookup failed. Nothing was
+ * started again.
+ */
+export class CaptureRecoveryError extends CaptureRuntimeError {
+  constructor(
+    message: string,
+    readonly conflict: CaptureRuntimeError,
+    readonly lookupError?: unknown,
+  ) {
+    super(0, 'capture_recovery_failed', message, undefined, { category: 'recovery' });
+    this.name = 'CaptureRecoveryError';
+  }
+}
+
 /** Compatibility names retained for consumers of the initial SDK preview. */
 export class CaptureRuntimeProtocolError extends CaptureProtocolError {
   constructor(message: string, details?: unknown) {

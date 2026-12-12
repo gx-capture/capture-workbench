@@ -229,7 +229,15 @@
         "command": "node apps/capture-workbench-desktop/scripts/build-acceptance-nsis.ts"
       }
     },
+    "test-deterministic-runtime": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "apps/capture-workbench-desktop/scripts/fixtures/deterministic-runtime",
+        "command": "cargo test --locked"
+      }
+    },
     "test-scripts": {
+      "dependsOn": ["stage-deterministic-runtime"],
       "cache": true,
       "executor": "nx:run-commands",
       "inputs": [

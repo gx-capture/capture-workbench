@@ -103,6 +103,21 @@ sequenceDiagram
 
 PDF 可以帶 `captureOptions` 的 `pdfPageNumbers`（指定頁碼）或 `pdfPageCount`（前 K 頁，只接受 `1..=K`，最多 500）。錄音可以帶 `spokenLanguage`（依 runtime 合約的語系代碼，畫面提供 `zh`／`en`／`ja`，主機轉送 `POST /v2/captures` 並拒絕無效值，錯誤不含路徑）與 `identifySpeakers`；`/asr` 佇列與全域自動啟動順序依匯入順序（`createdAtMs` 升冪，同時間保留加入順序，#348），進行中時透過 `recordingOperations` 與 `streamingPartials` 顯示即時逐字稿與「已聽到／總長」。舊索引沒有這個欄位也讀得回來。直書日文閱讀器沒有逐次開關：runtime 在 `vertical-japanese-reader` 已安裝時會自己把它交給辨識工作。
 
+工作台不送 `requireSpeechRecognitionGpu`。畫面沒有這個欄位，也不把它設成預設；Web Component 的 HTTP 轉接與 Tauri 主機的啟動本文都只轉送既有的錄音選項。
+
+使用 TypeScript 或 Python SDK 啟動擷取的主機，在啟動回應遺失時以同一個 `clientRequestId`、同一份上傳與相同選項重送。原匯入還在時，runtime 回傳原來的擷取。原匯入已刪除時，重送會上傳同一來源的新匯入；只有這時 runtime 以 409 `capture_ingestion_mismatch` 拒絕，SDK 才做下面這一次復原，而且不再自動開始另一筆：
+
+1. 以原來的請求識別碼查詢一次（`GET /v2/captures/by-client-request-id`）。
+2. 把查到的作業的來源（摘要、大小、檔名、媒體類型、種類）與這次上傳以及 runtime 記下的那一份比對。檔名與媒體類型兩邊都比，因為 runtime 會去掉前後空白。
+3. 刪除被拒絕的那筆新匯入。不刪復原到的擷取，也不刪它自己的匯入。
+4. 來源相符就回傳原來的作業，包含已完成與已失敗。
+
+查不到、擷取已刪除或已到期、來源不同，或查到的匯入就是被拒絕的那一筆時，復原失敗，並帶著原來的 409。`idempotency_conflict`、認證失敗與中斷，都原樣傳回，不走這次復原。409 與查詢之間，被釋放的請求識別碼可能被另一筆啟動使用；來源比對是這道防護。
+
+其他失敗只在這次呼叫自己建立了匯入、而且不可能已有擷取使用它時才刪除匯入：失敗發生在啟動送出之前，或 runtime 以衝突以外的 4xx 拒絕啟動。`idempotency_conflict`、5xx、遺失的回應，以及啟動送出之後的中斷，都留下匯入。開啟匯入若回傳的是同一個請求識別碼先前的匯入，一律不刪。清理只送一次、不重試；清理失敗不取代原來的錯誤。Python SDK 在中斷時不做這次網路清理，留下的匯入由 runtime 的匯入到期移除。
+
+Tauri 主機自己的 HTTP 客戶端不執行上述查詢。暫時無法確認的啟動留下匯入；其他啟動錯誤會刪除這次建立的匯入並回傳該錯誤。
+
 `/ocr` 的 `.txt` 由畫面用文件庫裡的原始文字組成（頁面順序，頁與頁之間空一行），不新增匯出指令。沒有 Ollama 的結構化結果時，只要原始文字在，這一頁就算完成。列表上的 `hasRaw` 表示原始文字已經寫進文件庫。
 
 ## 與其他上下文的關係

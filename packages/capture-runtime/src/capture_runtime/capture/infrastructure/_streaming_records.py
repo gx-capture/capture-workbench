@@ -186,7 +186,7 @@ class _CaptureRecord:
         if isinstance(operation_payload, dict) and "kind" not in operation_payload:
             ingestion_id = operation_payload.get("ingestionId")
             if isinstance(ingestion_id, str):
-                kind = kind_for_ingestion(ingestion_id)
+                kind = kind_for_ingestion(ingestion_id.lower())
                 if kind is not None:
                     projected_operation = {**operation_payload, "kind": kind.value}
         # A host-reported failure keeps the code the host chose, even one that
