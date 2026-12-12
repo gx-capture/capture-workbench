@@ -1857,7 +1857,9 @@ def test_delete_before_host_ocr_checkpoint_publishes_no_execution_proof(
     extractor.allow_shutdown.clear()
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(
-            client.delete, _BY_REQUEST if by_request else path, headers=headers if by_request else {}
+            client.delete,
+            _BY_REQUEST if by_request else path,
+            headers=headers if by_request else {},
         )
         try:
             assert extractor.stopping.wait(timeout=5)

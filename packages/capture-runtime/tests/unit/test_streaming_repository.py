@@ -1744,7 +1744,9 @@ def test_legacy_kind_requires_original_ingestion_agreement(tmp_path: Path, disag
 
 
 @pytest.mark.parametrize("digest", ["malformed", "0" * 64])
-def test_invalid_replacement_digest_after_restart_is_a_conflict(tmp_path: Path, digest: str) -> None:
+def test_invalid_replacement_digest_after_restart_is_a_conflict(
+    tmp_path: Path, digest: str
+) -> None:
     repository = StreamingRepository(
         tmp_path, clock=MutableClock(), retention_hours=24, policy=_DEFAULT_POLICY
     )
