@@ -1,17 +1,20 @@
 # Capture Workbench release runbook
 
-Current as of 2026-12-12. This is the operational procedure for publishing a
+Current as of 2026-12-13. This is the operational procedure for publishing a
 Capture Workbench release and moving its consumers. Workflow files remain the
 source of truth for inputs.
 
 ## Current state
 
-- **0.13.0** (minor, changes the contract) is in progress since 2026-12-12
-  (#553) and is not published. The release-preparation pull request on
-  `chore/release-0.13.0` applies the version and pins the text recognition
-  sources to the snapshot `eaf8a24d`, tagged
-  `capture-runtime-model-sources-v0.13.0` (OCR profile
-  `ocr-285eeb8bab4e0128`). It is one contract upgrade: the contract-set
+- **0.13.0** (minor, changes the contract) is published through the full
+  route (#553): Route A on 2026-12-12 (npm on GitHub Packages, PyPI,
+  crates.io and the `v0.13.0` runtime release), then the release candidate
+  (run 48992687768, `breaking` against 0.12.0), both consumers' migrations
+  (`WodenWang820118/cert-prep#180`, `WodenWang820118/gx.law-prep#559`), the
+  consumer gates (run 49007907221: Cert Prep and LAW) and the release
+  promotion (run 49011073788) on 2026-12-13. `v0.13.0` carries the 19 assets
+  and the stable pointer names it (release manifest SHA-256 `4eabebec…`).
+  It is one contract upgrade: the contract-set
   SHA-256 becomes
   `54733819653c89963b9e4041ba7cb7b8fb9f08b930af8303a95a963808aa5fe6` (0.12.0
   was `dada065e622a6d261c8946a2e949359e31775627886b4df13583a029eb811010`).
@@ -21,15 +24,15 @@ source of truth for inputs.
   the recognition-issue fields (#551) and left unchanged by the per-capture
   GPU requirement (#554) and the request-id routes (#555). Consumers repin
   the runtime, the Web Component, both SDKs and the launcher together, and
-  update both digests once 0.13.0 is published. See "Preparing: 0.13.0"
-  below and the 0.13.0 entry of `CHANGELOG.md`.
+  update both digests. Details are in "Published: 0.13.0" below and the
+  0.13.0 entry of `CHANGELOG.md`.
 - **0.12.0** (minor, changes the contract: a capture without text completes)
   is published through the full route on 2026-12-04: Route A, the release
   candidate (`breaking`), both consumers' migrations, the consumer gates (run
   47299493291: Cert Prep and LAW) and the release promotion (run 47304802078)
-  on the same day. `v0.12.0` carries the 19 assets and the stable pointer
-  names it (release manifest SHA-256 `6fcf8d9d…`). Details are in "Published:
-  0.12.0" below.
+  on the same day. `v0.12.0` carries the 19 assets; the stable pointer named
+  it (release manifest SHA-256 `6fcf8d9d…`) until 0.13.0. Details are in
+  "Published: 0.12.0" below.
 - **0.11.1** (patch, contract unchanged) is published through the full route
   on 2026-12-02: Route A, the release candidate, the consumer gates (no gate
   ran: `no-impact`) and the release promotion (run 46798195564) on the same
@@ -69,7 +72,8 @@ source of truth for inputs.
   `WodenWang820118/gx.law-prep#468` (see "Published: 0.11.1"), and both
   adopted 0.12.0 with their own handling of captures without text
   (`WodenWang820118/cert-prep#175` and `WodenWang820118/gx.law-prep#484`, see
-  "Published: 0.12.0").
+  "Published: 0.12.0"); both adopted 0.13.0 (`WodenWang820118/cert-prep#180`
+  and `WodenWang820118/gx.law-prep#559`, see "Published: 0.13.0").
 - The consumers' `Capture bump` workflows cannot open pull requests: since
   2026-12-02 GitHub does not let `GITHUB_TOKEN` create them in either
   repository. The branch push still works, and the bump pull request is opened
@@ -100,41 +104,123 @@ source of truth for inputs.
   Push CI on `main` builds and probes it too. Size budgets still cover only
   the runtime executable and the NSIS installer.
 
-## Preparing: 0.13.0 (minor, one contract upgrade; not published)
+## Published: 0.13.0 (minor, changes the contract)
 
-- In progress since 2026-12-12 (#553); nothing is published. The
-  release-preparation pull request (`chore/release-0.13.0`) applies
-  `capture-tools:release-version-sync` for 0.13.0 (runtime minor 13), refreshes
-  the first-party lock lines, pins the text recognition sources to the
-  snapshot `eaf8a24d` tagged `capture-runtime-model-sources-v0.13.0` (OCR
-  profile `ocr-285eeb8bab4e0128`, since the profile carries the release
-  version) and moves the Unreleased notes of `CHANGELOG.md` into 0.13.0. The
-  lock's approval record, the external model pins and the private speech
-  fixture are unchanged. The full local model check is required: the speech
-  worker changed with #551.
+- Published through Route A on 2026-12-12 and through the full route on
+  2026-12-13. Source commit `2f7c7a75` (squash merge of the
+  release-preparation pull request #561, whose head `3d780fe5` has the same tree); model-source tag
+  `capture-runtime-model-sources-v0.13.0` on `eaf8a24d` (OCR profile
+  `ocr-285eeb8bab4e0128`; the profile changed only because it carries the
+  release version); push CI on the source commit 48984272778 (`installer`
+  included). Package candidate 48986434822 (candidate `df22040e…`, manifest
+  `69d0744e…`), runtime candidate 48986624961 (`model-enabled`; candidate
+  `4f315bd0…`, manifest `1bbe6b41…`), package promote 48990913986, runtime
+  promote 48991141523 (`registries`). npm (`@gx-capture/capture-workbench-ui`,
+  `@gx-capture/capture-runtime-client`), PyPI (`capture-runtime-client`),
+  crates.io (`capture-sidecar-launcher`) and the `v0.13.0` runtime release
+  (14 assets; executable and catalog equal to the candidate's) carry 0.13.0.
 - One minor contract change covers expected terms and located recognition
   issues (#551), the per-capture speech-recognition GPU requirement (#554)
   and capture lookup and delete by client request id (#555). #552 changes
   speaker assignment only and does not change the contract. All hosts
   (Workbench, Cert Prep, LAW) upgrade with the runtime; a 0.12.x client
   refuses a 0.13.0 runtime at the readiness handshake, and the Python client
-  requires a runtime of exactly its own version.
-- Contract-set SHA-256:
-  `54733819653c89963b9e4041ba7cb7b8fb9f08b930af8303a95a963808aa5fe6`.
-  Protocol, contract-set version and `runtimeApiVersion` stay `"2"` / `"2.0"`.
-- Capture document schema version stays `"2"`. Its digest stays
-  `86ce56148ed6d1461595c8fbea7b5d131d1a2037f75579e4d874ee5bad3279b2`
-  (0.12.0 was `4fe300bdcf7a70dc8dd77b3a74a634b07cbd26251b2947b39b02883cb76a662a`).
-  #551 moved it by adding `recognitionIssues`. The GPU field and the two
-  request-id operations do not change the document schema or the raw-capture
-  schema.
-- When the release is cut, Cert Prep and LAW repin the runtime, the Web
-  Component (`@gx-capture/capture-workbench-ui`),
-  `@gx-capture/capture-runtime-client`, Python's `capture-runtime-client`
-  and `capture-sidecar-launcher` together, and update both digests. The
-  Workbench sends no `requireSpeechRecognitionGpu`. The bump workflows still
-  do not update a pinned document-schema digest; take this digest from the
-  release asset and compare it with the changelog, as for 0.12.0.
+  requires a runtime of exactly its own version. The contract set moves to
+  `54733819…` and the capture document schema to `86ce5614…` (0.12.0 was
+  `4fe300bd…`; #551 moved it by adding `recognitionIssues`; the GPU field and
+  the two request-id operations change neither the document schema nor the
+  raw-capture schema). Protocol, contract-set version and `runtimeApiVersion`
+  stay `"2"` / `"2.0"`.
+- Full route: release candidate 48992687768 (candidate `d696eba4…`, manifest
+  `afee3f50…`), dispatched right after Route A while `main` was still the
+  source commit; every job passed (`verify-windows-install` and
+  `verify-model-enabled-runtime` included). `contract-impact.json`
+  classifies it `breaking` against 0.12.0 (the contract-set hash; new optional request and result properties,
+  the `recognition-issue` schema and the `capture_ingestion_mismatch` error
+  code are `manual-review` or `additive` entries). After both consumers had
+  merged their migrations, both consumer gates were pre-run locally with
+  `--skip-checks` on the candidate members fetched with range requests
+  (282 MB, the speech and diarization archives left out) and passed. The
+  first consumer gates run (49004433345) failed in LAW's own engine tests:
+  one timing-sensitive test (`TranscriptSpeakerLinkingTest`, LAW's speaker
+  linking with a simulated AI service) found two speakers where one was
+  expected after linking; it had passed in LAW's local `ci:local`, and
+  Cert Prep's gate passed. The second run (49007907221) passed for
+  both (Cert Prep 49008057198, LAW 49008974012). The release promotion
+  (49011073788, `all`) passed every job: `v0.13.0` carries the 19 assets and
+  the stable pointer on the `release-index` branch names it (release manifest
+  `4eabebec…`).
+- `cpu` speech pack evidence: manual transcription on 2026-12-12 (Windows 11)
+  against runtime candidate 48986624961. With
+  `CAPTURE_SPEECH_RECOGNITION_VARIANT=cpu` and the model left on `auto`, speech
+  showed `installable` with `downloadBytes` 3,745,020,717. The installation
+  completed in 143 s and `active.json` names `contentId` `cpu`. The same short
+  `zh` recording as for 0.12.0 transcribed in 50.8 s end to end: provenance
+  `tea-asr-1.1-mini` / `cpu`, 5 ordered, time-located segments, no warnings.
+  Only the `cpu` content's worker was served on loopback, checked against the
+  candidate catalog. Device sampling: the speech worker ran on the CPU, with
+  no GPU adapter use and 0 % on `nvidia-smi`.
+- Full local model check (`verify-release-model-candidate`): required, because
+  the speech worker changed (#551). It passed on 2026-12-12 on the
+  release-preparation branch (same tree as the source commit) with every
+  worker rebuilt from an empty `dist/engines` (`--skip-nx-cache`), in 72
+  minutes with the build:
+  - OCR: `text-recognition` / `pp-ocrv6-medium` / `directml`, on the dedicated
+    GPU;
+  - speech: `tea-asr-1.1` / `cuda` on the private fixture, 106 ordered
+    segments, normalized output equal to the frozen value, on the dedicated
+    GPU;
+  - the `cpu` pack: `tea-asr-1.1-mini` / `cpu` on the same fixture, 126 ordered
+    segments, on the CPU with no GPU use.
+  Evidence `model-probe-evidence.json` (hashes and counts only): SHA-256
+  `46782645…`, catalog `52db8c6b…`, source lock `24ea2e09…`.
+- Localhost real-engine journeys on the source commit (2026-12-12), with the
+  dev host and the local release build of the same tree served on loopback:
+  the installation journey on empty app data passed in 4.8 minutes (engines,
+  structuring model, first start and restart; installed speech pack `cuda`),
+  and the execution journey passed in 9.8 minutes with device sampling beside
+  it. OCR reported `pp-ocrv6-medium` / `directml` and ran on the dedicated GPU
+  (no integrated-GPU use); speech recognition reported `tea-asr-1.1` / `cuda`
+  (the NVIDIA GPU showed up to 67 % use and up to 5 GB more memory during the
+  recordings); speaker identification ran on the CPU; structuring reported the
+  Ollama model on `cuda`. The capture lifecycle stage (reload and cancel
+  during a recording) stopped the speech worker within about 1.4 s of the
+  runtime's answer.
+- Expected terms (#551) with the real models on 2026-12-12 (`tea-asr-1.1` /
+  `cuda`, one transcription per condition; local release build of the same
+  tree beside the published 0.12.0 runtime). On the private fixture (about 40
+  minutes) both transcription paths complete with 20 expected terms
+  (`expectedTermCount` 20): without speakers 96 segments, with speakers 830.
+  Without expected terms the result equals 0.12.0's: without speakers the same
+  91 segments (start, end and text hash equal); with speakers the same text
+  (edit distance 0, 8 speakers) in 803 segments instead of 1,695, the change
+  #552 makes. On a meeting recording of about 27 minutes with a human
+  transcript (3,084 characters), the character error rate is 0.2844 without
+  terms (the same for 0.12.0) and 0.2435 with 20 terms that a script took from
+  the human transcript; the terms' 184 occurrences were matched 145 and 162
+  times. Speech recognition ran on the dedicated GPU and speaker
+  identification on the CPU. Transcripts and terms stayed local; the evidence
+  holds numbers and hashes only.
+- Consumers (both repin the runtime, the Web Component,
+  `@gx-capture/capture-runtime-client`, Python's `capture-runtime-client` and
+  `capture-sidecar-launcher` together; neither uses the new optional fields
+  yet, and the Workbench sends no `requireSpeechRecognitionGpu`):
+  - Cert Prep (`WodenWang820118/cert-prep#180`, closes `#179`, merge commit
+    `676e4a92`): the bump workflow now also writes the document-schema digest
+    and the test schema (`WodenWang820118/cert-prep#178`); the only fix by
+    hand was a handshake test that had the runtime minor written into it.
+    `ci:local` passed in full, and the dev-server real-engine smoke against
+    the published runtime passed (OCR `directml` on the dedicated GPU, speech
+    `tea-asr-1.1-mini` / `cuda`).
+  - LAW (`WodenWang820118/gx.law-prep#559`, closes `#558`, merge commit
+    `6be5c2ce`): the bump also writes the digest and the schema fixture
+    (`WodenWang820118/gx.law-prep#547`); the runtime responses were
+    re-recorded from the published 0.13.0 runtime. `ci:local` passed in full,
+    and the real OCR check against the published runtime passed (`directml` on
+    the dedicated GPU).
+  - Both took the schema from the release asset
+    `capture-document-v2.schema.json` and compared its SHA-256 with the
+    changelog.
 
 ## Published: 0.12.0 (minor, changes the contract)
 
