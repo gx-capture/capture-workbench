@@ -163,6 +163,27 @@ class CaptureRemoteError(CaptureRuntimeError):
         )
 
 
+class CaptureRecoveryError(CaptureRuntimeError):
+    """``start_capture`` could not safely return the capture an earlier start created.
+
+    Raised after the runtime refused a start with ``409 capture_ingestion_mismatch``
+    and the lookup failed, the capture is gone, or its source differs from the
+    upload. ``conflict`` is the runtime's original 409; ``__cause__`` is the
+    lookup failure, if any. Nothing was started again.
+    """
+
+    category = "recovery"
+
+    def __init__(self, message: str, *, conflict: CaptureRuntimeError) -> None:
+        super().__init__(
+            status_code=0,
+            code="capture_recovery_failed",
+            message=message,
+            category=self.category,
+        )
+        self.conflict = conflict
+
+
 # Compatibility names used by the first SDK preview.
 CaptureRuntimeProtocolError = CaptureProtocolError
 CaptureRuntimeCompatibilityError = CaptureCompatibilityError
@@ -172,6 +193,7 @@ __all__ = [
     "CaptureAuthenticationError",
     "CaptureCompatibilityError",
     "CaptureProtocolError",
+    "CaptureRecoveryError",
     "CaptureRemoteError",
     "CaptureTransportError",
     "CaptureRuntimeCompatibilityError",

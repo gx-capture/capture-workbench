@@ -19,7 +19,9 @@ from capture_runtime_client import (
     CAPTURE_RUNTIME_VERSION,
     CaptureAuthenticationError,
     CaptureOcrProjection,
+    CaptureOperation,
     CaptureProtocolError,
+    CaptureRecoveryError,
     CaptureRemoteError,
     CaptureRuntimeClient,
     CaptureRuntimeCompatibilityError,
@@ -1969,3 +1971,344 @@ def test_ollama_device_name_round_trips_through_public_client_model() -> None:
     assert engine.device == "cuda"
     assert engine.device_name == "GPU example"
     assert CaptureEngine.model_validate_json(engine.model_dump_json(by_alias=True)) == engine
+
+
+_RECOVERY_CONTENT = b"recorded audio"
+_RECOVERY_DIGEST = hashlib.sha256(_RECOVERY_CONTENT).hexdigest()
+_RECOVERY_REQUEST_ID = "recording-reference-1"
+_ORIGINAL_SOURCE: dict[str, object] = {
+    "sha256": _RECOVERY_DIGEST,
+    "fileName": "meeting.m4a",
+    "mediaType": "audio/mp4",
+    "bytes": len(_RECOVERY_CONTENT),
+}
+
+
+def _replacement_ingestion(request: httpx.Request, *, received: int, status: str) -> httpx.Response:
+    return httpx.Response(
+        201 if received == 0 else 200,
+        json={
+            "protocolVersion": "2",
+            "kind": "recording",
+            "ingestionId": "ingestion-new",
+            "status": status,
+            "fileName": "meeting.m4a",
+            "mediaType": "audio/mp4",
+            "totalBytes": len(_RECOVERY_CONTENT),
+            "receivedBytes": received,
+            "contiguousBytes": received,
+            "nextChunkIndex": 1 if received else 0,
+            "nextOffset": received,
+            "sourceSha256": _RECOVERY_DIGEST,
+            "finalizedSha256": _RECOVERY_DIGEST if status == "ready" else None,
+            "expiresAt": "2026-01-01T00:00:00+00:00",
+        },
+        request=request,
+    )
+
+
+def _original_capture(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "protocolVersion": "2",
+        "captureId": "capture-original",
+        "ingestionId": "ingestion-original",
+        "kind": "recording",
+        "status": "completed",
+        "partialRevision": 2,
+        "lastEventSequence": 7,
+        "source": _ORIGINAL_SOURCE,
+        "createdAt": "2026-01-01T00:00:00+00:00",
+        "updatedAt": "2026-01-01T00:01:00+00:00",
+        "completedAt": "2026-01-01T00:01:00+00:00",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _problem(request: httpx.Request, status: int, code: str) -> httpx.Response:
+    return httpx.Response(status, json={"error": {"code": code, "message": code}}, request=request)
+
+
+class _RecoveryRuntime:
+    """A scripted runtime that records each request and its idempotency key."""
+
+    def __init__(
+        self,
+        *,
+        start: Callable[[httpx.Request], httpx.Response],
+        lookup: Callable[[httpx.Request], httpx.Response] | None = None,
+        delete: Callable[[httpx.Request], httpx.Response] | None = None,
+    ) -> None:
+        self.log: list[str] = []
+        self.keys: dict[str, str | None] = {}
+        self.starts: list[dict[str, object]] = []
+        self._start = start
+        self._lookup = lookup or (lambda request: _problem(request, 404, "capture_not_found"))
+        self._delete = delete or (lambda request: httpx.Response(204, request=request))
+        record = self._record
+        size = len(_RECOVERY_CONTENT)
+        self.client = CaptureRuntimeClient(
+            transport=_transport(
+                {
+                    ("POST", "/v2/ingestions"): record(
+                        lambda request: _replacement_ingestion(request, received=0, status="open")
+                    ),
+                    ("PUT", "/v2/ingestions/ingestion-new/chunks/0"): record(
+                        lambda request: _replacement_ingestion(
+                            request, received=size, status="open"
+                        )
+                    ),
+                    ("POST", "/v2/ingestions/ingestion-new/finalize"): record(
+                        lambda request: _replacement_ingestion(
+                            request, received=size, status="ready"
+                        )
+                    ),
+                    ("POST", "/v2/captures"): record(self._on_start),
+                    ("GET", "/v2/captures/by-client-request-id"): record(
+                        lambda request: self._lookup(request)
+                    ),
+                    ("DELETE", "/v2/captures/by-client-request-id"): record(
+                        lambda request: httpx.Response(204, request=request)
+                    ),
+                    ("DELETE", "/v2/ingestions/ingestion-new"): record(
+                        lambda request: self._delete(request)
+                    ),
+                }
+            ),
+            max_retries=0,
+        )
+
+    def _record(
+        self, handler: Callable[[httpx.Request], httpx.Response]
+    ) -> Callable[[httpx.Request], httpx.Response]:
+        def recorded(request: httpx.Request) -> httpx.Response:
+            line = f"{request.method} {request.url.path}"
+            self.log.append(line)
+            self.keys[line] = request.headers.get("X-Idempotency-Key")
+            return handler(request)
+
+        return recorded
+
+    def _on_start(self, request: httpx.Request) -> httpx.Response:
+        self.starts.append(json.loads(request.content))
+        return self._start(request)
+
+    def start(self, **options: object) -> CaptureOperation:
+        return self.client.start_capture(
+            CaptureUpload("meeting.m4a", _RECOVERY_CONTENT, "recording", "audio/mp4", **options),
+            client_request_id=_RECOVERY_REQUEST_ID,
+        )
+
+
+def _mismatch(request: httpx.Request) -> httpx.Response:
+    return _problem(request, 409, "capture_ingestion_mismatch")
+
+
+def test_start_capture_asks_for_speech_recognition_on_the_gpu_only_when_told(
+    tmp_path: Path,
+) -> None:
+    runtime = _RecoveryRuntime(
+        start=lambda request: httpx.Response(
+            202,
+            json=_original_capture(
+                ingestionId="ingestion-new", status="extracting", completedAt=None
+            ),
+            request=request,
+        )
+    )
+    recording = tmp_path / "meeting.m4a"
+    recording.write_bytes(_RECOVERY_CONTENT)
+
+    runtime.start(require_speech_recognition_gpu=True)
+    runtime.start(require_speech_recognition_gpu=False)
+    runtime.start()
+    runtime.client.upload_path(
+        recording,
+        source_kind="recording",
+        client_request_id=_RECOVERY_REQUEST_ID,
+        media_type="audio/mp4",
+        require_speech_recognition_gpu=True,
+    )
+
+    assert runtime.starts[0]["requireSpeechRecognitionGpu"] is True
+    assert "requireSpeechRecognitionGpu" not in runtime.starts[1]
+    assert "requireSpeechRecognitionGpu" not in runtime.starts[2]
+    assert runtime.starts[3]["requireSpeechRecognitionGpu"] is True
+
+
+def test_start_capture_returns_the_earlier_capture_and_deletes_only_the_new_ingestion() -> None:
+    runtime = _RecoveryRuntime(
+        start=_mismatch,
+        lookup=lambda request: httpx.Response(200, json=_original_capture(), request=request),
+    )
+
+    operation = runtime.start()
+
+    assert operation.capture_id == "capture-original"
+    assert operation.status.value == "completed"
+    assert runtime.log == [
+        "POST /v2/ingestions",
+        "PUT /v2/ingestions/ingestion-new/chunks/0",
+        "POST /v2/ingestions/ingestion-new/finalize",
+        "POST /v2/captures",
+        "GET /v2/captures/by-client-request-id",
+        "DELETE /v2/ingestions/ingestion-new",
+    ]
+    assert runtime.keys["POST /v2/captures"] == _RECOVERY_REQUEST_ID
+    assert runtime.keys["GET /v2/captures/by-client-request-id"] == _RECOVERY_REQUEST_ID
+
+
+def test_recovery_keeps_the_capture_when_deleting_the_new_ingestion_fails() -> None:
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("runtime went away")
+
+    runtime = _RecoveryRuntime(
+        start=_mismatch,
+        lookup=lambda request: httpx.Response(
+            200,
+            json=_original_capture(status="extracting", completedAt=None),
+            request=request,
+        ),
+        delete=refuse,
+    )
+
+    assert runtime.start().capture_id == "capture-original"
+    assert runtime.log[-1] == "DELETE /v2/ingestions/ingestion-new"
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [(409, "idempotency_conflict"), (500, "internal_error"), (404, "ingestion_not_found")],
+)
+def test_other_start_failures_pass_through_and_delete_the_new_ingestion(
+    status: int, code: str
+) -> None:
+    runtime = _RecoveryRuntime(start=lambda request: _problem(request, status, code))
+
+    with pytest.raises(CaptureRemoteError) as raised:
+        runtime.start()
+
+    assert not isinstance(raised.value, CaptureRecoveryError)
+    assert raised.value.code == code
+    assert runtime.log[3:] == ["POST /v2/captures", "DELETE /v2/ingestions/ingestion-new"]
+
+
+def test_a_failed_cleanup_never_replaces_the_start_failure() -> None:
+    def refuse(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("runtime went away")
+
+    runtime = _RecoveryRuntime(
+        start=lambda request: _problem(request, 409, "idempotency_conflict"), delete=refuse
+    )
+
+    with pytest.raises(CaptureRemoteError) as raised:
+        runtime.start()
+
+    assert raised.value.code == "idempotency_conflict"
+
+
+def test_an_authentication_failure_of_the_start_is_not_recovered() -> None:
+    runtime = _RecoveryRuntime(start=lambda request: _problem(request, 401, "unauthorized"))
+
+    with pytest.raises(CaptureAuthenticationError):
+        runtime.start()
+
+    assert "GET /v2/captures/by-client-request-id" not in runtime.log
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(404, "capture_not_found"), (503, "runtime_unavailable")]
+)
+def test_a_failed_lookup_is_a_recovery_failure_with_the_original_conflict(
+    status: int, code: str
+) -> None:
+    runtime = _RecoveryRuntime(
+        start=_mismatch, lookup=lambda request: _problem(request, status, code)
+    )
+
+    with pytest.raises(CaptureRecoveryError) as raised:
+        runtime.start()
+
+    assert raised.value.code == "capture_recovery_failed"
+    assert raised.value.conflict.code == "capture_ingestion_mismatch"
+    assert isinstance(raised.value.__cause__, CaptureRuntimeError)
+    assert raised.value.__cause__.code == code
+    assert runtime.log.count("POST /v2/captures") == 1
+    assert runtime.log[-1] == "DELETE /v2/ingestions/ingestion-new"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"source": {**_ORIGINAL_SOURCE, "sha256": "c" * 64}},
+        {"source": {**_ORIGINAL_SOURCE, "bytes": len(_RECOVERY_CONTENT) + 1}},
+        {"source": {**_ORIGINAL_SOURCE, "fileName": "other.m4a"}},
+        {"source": {**_ORIGINAL_SOURCE, "mediaType": "audio/mpeg"}},
+        {"kind": "pdf"},
+        {"source": None},
+    ],
+    ids=["content", "size", "file-name", "media-type", "kind", "no-source"],
+)
+def test_a_capture_with_another_source_is_refused(overrides: dict[str, object]) -> None:
+    runtime = _RecoveryRuntime(
+        start=_mismatch,
+        lookup=lambda request: httpx.Response(
+            200, json=_original_capture(**overrides), request=request
+        ),
+    )
+
+    with pytest.raises(CaptureRecoveryError) as raised:
+        runtime.start()
+
+    assert raised.value.conflict.code == "capture_ingestion_mismatch"
+    assert runtime.log[4:] == [
+        "GET /v2/captures/by-client-request-id",
+        "DELETE /v2/ingestions/ingestion-new",
+    ]
+
+
+def test_recovery_never_deletes_the_ingestion_named_as_the_original() -> None:
+    runtime = _RecoveryRuntime(
+        start=_mismatch,
+        lookup=lambda request: httpx.Response(
+            200, json=_original_capture(ingestionId="ingestion-new"), request=request
+        ),
+    )
+
+    with pytest.raises(CaptureRecoveryError):
+        runtime.start()
+
+    assert not any(line.startswith("DELETE") for line in runtime.log)
+
+
+def test_an_interrupt_during_the_lookup_propagates_and_still_cleans_up() -> None:
+    def interrupt(_request: httpx.Request) -> httpx.Response:
+        raise KeyboardInterrupt
+
+    runtime = _RecoveryRuntime(start=_mismatch, lookup=interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        runtime.start()
+
+    assert runtime.log.count("POST /v2/captures") == 1
+    assert runtime.log[-1] == "DELETE /v2/ingestions/ingestion-new"
+
+
+def test_finds_and_deletes_a_capture_by_its_client_request_id() -> None:
+    runtime = _RecoveryRuntime(
+        start=_mismatch,
+        lookup=lambda request: httpx.Response(
+            200, json=_original_capture(status="cancelled"), request=request
+        ),
+    )
+
+    operation = runtime.client.get_capture_by_client_request_id(_RECOVERY_REQUEST_ID)
+    runtime.client.delete_capture_by_client_request_id(_RECOVERY_REQUEST_ID)
+
+    assert operation.capture_id == "capture-original"
+    assert runtime.log == [
+        "GET /v2/captures/by-client-request-id",
+        "DELETE /v2/captures/by-client-request-id",
+    ]
+    assert runtime.keys["GET /v2/captures/by-client-request-id"] == _RECOVERY_REQUEST_ID
+    assert runtime.keys["DELETE /v2/captures/by-client-request-id"] == _RECOVERY_REQUEST_ID
