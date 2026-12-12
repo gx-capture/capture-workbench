@@ -81,6 +81,14 @@ sequenceDiagram
 
 Runtime 不提供語音辨識的信心值。量測中有許多讀起來通順的誤聽，其 token 機率仍達 0.9 以上，因此低機率無法可靠地指出值得核對的錯誤。只有取得有逐字稿的自然語音資料後才會重新評估。見[信心值量測紀錄](../../.agents/RESEARCH/speech-recognition-token-confidence-2026-12-09.md)。
 
+## 對話轉寫的已知限制
+
+[雙人對話量測報告](../../.agents/RESEARCH/speech-recognition-dialogue-turns-2026-12-09.md)使用兩種合成語音，兩個語音辨識模型都在 CUDA 上執行。每句 8 到 13 字的快速問答只有一組，兩個模型在各種量測條件下都沒有漏掉整句。其他對話則有以下情形。
+
+- 短答與前一句重疊時，語音辨識可能在同一個辨識片段內漏掉短答。啟用說話者分離時，21 次重疊的短答中，`tea-asr-1.1` 漏掉 7 次，`tea-asr-1.1-mini` 漏掉 9 次。
+- 未啟用說話者分離時，短答與下一位說話者的話之間常缺少句末標點，兩人的話就連成一句。以 `tea-asr-1.1` 為例，辨識出的 58 次短答中，有 49 次與另一位說話者的話合在同一行。
+- 辨識片段的切點落在同一位說話者的一段長話中間時，語音辨識有時會跳過切點後的內容，直到另一位說話者接話。啟用說話者分離的量測中，34 個落在說話中間的切點有 7 個（`tea-asr-1.1-mini`）與 1 個（`tea-asr-1.1`）發生這種情形：切點後 5 秒內的 17 至 20 個字少了 8 到 20 個，最嚴重時一直遺漏到另一位說話者的下一段長話。
+
 ## 已安裝的內容
 
 發行目錄把語音需求分成 `cuda` 與 `cpu` 兩種內容。有 NVIDIA 驅動的機器安裝 `cuda`，沒有的安裝 `cpu`；選擇規則見[引擎供應](provisioning.md#一個需求的多個內容)。0.9.0 以前的發行目錄只有單一交付，沒有 `contents`；那種舊安裝與 `cuda` 內容使用同一套模型與裝置規則。
@@ -92,6 +100,14 @@ Runtime 不提供語音辨識的信心值。量測中有許多讀起來通順的
 `cpu` 內容沒有 GPU 路徑，一律在 CPU 上執行。`preferGpu` 與 `allowCpuFallback` 不改變裝置，也不會因為不允許 CPU 後援而回報 CUDA 裝置不存在。`auto` 載入 TEA-ASR-1.1-mini，回報模型 `tea-asr-1.1-mini`、裝置 `cpu`。明確的 `tea-asr-1.1-mini` 同樣載入 mini。明確的 `tea-asr-1.1` 在任何 worker 啟動或沿用之前失敗，不會改載 mini。擷取以既有的 `requirement_unavailable` 失敗，階段是 `extraction`，`retryable` 為 false。訊息說明這個模型不在已安裝的 `cpu` 內容，並請把 `CAPTURE_SPEECH_RECOGNITION_MODEL` 設成 `auto` 或 `tea-asr-1.1-mini`，或是解除安裝 `speech-recognition` 後以 `CAPTURE_SPEECH_RECOGNITION_VARIANT=cuda` 重新安裝。`GET /v2/runtime/requirements` 仍是 `ready`（`auto` 與 mini 仍可執行），`detail` 是同一句話。worker 內部仍以 `model not installed` 拒絕，留作第二道檢查。`probe` 在 mini、它的架構目錄與 aligner 都存在時就緒，不要求 primary。
 
 `CAPTURE_SPEECH_PREFER_GPU` 控制語音辨識與說話者分離的 GPU 偏好。`CAPTURE_SPEECH_RECOGNITION_ALLOW_CPU_FALLBACK` 控制語音辨識的 CPU 後援，預設開啟。桌面程式會從已儲存的偏好設定讀取前者，並獨立讀取後者。說話者分離固定允許 CPU 後援。
+
+## 語音辨識的記憶體需求
+
+主機應為語音辨識預留足夠的系統認可記憶體，讓系統管理分頁檔或將分頁檔設得夠大。2026-11-27 重現 #493 時，語音辨識 worker 在辨識完成後載入時間對齊模型，私有認可記憶體用量從約 7.7 GB 增至約 9.5 GB。
+
+若分頁檔還來不及擴大，系統認可記憶體用量就已達上限，worker 會以 `OSError` 結束，擷取失敗。這次在實體記憶體為 32 GB 的機器上，32 筆擷取中有 2 筆失敗，當時全系統認可記憶體用量為 45 至 52 GB，顯示記憶體仍有餘裕。`OSError` 的作業系統錯誤代碼尚未確認。
+
+啟用說話者分離時，這類失敗回報 `speech_recognition_worker_failed`，未啟用時回報 `session_failed`，兩者目前都是 `retryable=false`。worker 失敗即結束該筆擷取，runtime 不會在同一筆擷取內重試。重現時立即重新擷取通常能成功，主機可提供讓使用者重新開始擷取的選項。
 
 ## Finalized recording decoding
 
