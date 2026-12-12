@@ -42,15 +42,19 @@ def runtime():
             return await prepare(processor, options)
         except SpeechGpuUnavailable:
             # Preparation resolves the installed content before session dispatch.
-            if options.get("require_speech_recognition_gpu") and (
-                await processor._resolve_engine()
-            ).content_id == "cpu":
+            if (
+                options.get("require_speech_recognition_gpu")
+                and (await processor._resolve_engine()).content_id == "cpu"
+            ):
                 record("cpu-rejected-before-dispatch")
             raise
 
     with (
-        patch.object(engine_catalog, "default_catalog_path",
-                     return_value=Path.cwd() / "capture-engine-catalog.json"),
+        patch.object(
+            engine_catalog,
+            "default_catalog_path",
+            return_value=Path.cwd() / "capture-engine-catalog.json",
+        ),
         patch.object(EngineInstallationManager, "resolve_active_engine", resolve_engine),
         patch.object(ProgressiveCaptureProcessor, "_prepare_speech", prepare_speech),
     ):

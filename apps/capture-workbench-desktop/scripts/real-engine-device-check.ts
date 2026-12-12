@@ -18,6 +18,14 @@
  * (capture provenance, `ocrCompute` from readiness, GPU fallback warnings,
  * failure stage) and the observed one to JSON and Markdown.
  *
+ * The GPU-required speech scenarios (`speech-gpu-required`,
+ * `speech-gpu-required-with-speakers`, `speech-gpu-unavailable`) start the
+ * runtime from source instead, with the Python of
+ * `packages/capture-runtime/.venv-speech-recognition` and
+ * `real-engine-device-launcher.py`, which serves as the speech worker too: it
+ * traces each device selection and attempt, and hides the GPU from the speech
+ * worker alone. The packaged runtime has no such switch.
+ *
  * Usage (after building the release artifacts):
  *   node apps/capture-workbench-desktop/scripts/real-engine-device-check.ts \
  *     --pdf <file> --image <file> --audio <file> [--scenarios a,b] \
