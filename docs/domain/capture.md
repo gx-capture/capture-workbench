@@ -20,9 +20,13 @@
 | 完成匯入 | `FinalizeIngestion` | 確認完整來源後喚醒等待中的作業。 |
 | 開啟匯入 | `OpenIngestion` | 建立可冪等重送的來源匯入。 |
 | 讀取事件 | `PollCaptureEvents` | 從序號游標讀取有界的事件重播。 |
+| 依請求識別碼讀取 | `get_capture_by_client_request_id` | 以標頭 `X-Idempotency-Key` 帶原來的 `clientRequestId`，讀取仍保留的作業。 |
+| 依請求識別碼刪除 | `delete_capture_by_client_request_id` | 先解析擷取 ID，再走與依擷取 ID 刪除相同的取消、等待與清理。 |
 | 啟動擷取 | `StartCapture` | 建立作業，來源就緒時才排程。 |
 
 `POST /v2/captures/{id}/cancel` 只請求停止，記下 `cancelled` 後立即回覆；worker 可能還要一段時間才結束，因此 `cancelled` 不表示 worker 已結束。新的擷取在啟動擷取引擎前，由 runtime 等候已請求取消的擷取結束工作並釋放 worker，最多等 15 秒。逾時會記錄診斷訊息並繼續啟動引擎。`DELETE /v2/captures/{id}` 仍會等該擷取的工作與其 worker 行程都結束後，才移除擷取並回覆。呼叫端也可以刪除擷取並等待回覆，再啟動下一筆。
+
+`GET` 與 `DELETE /v2/captures/by-client-request-id` 用標頭 `X-Idempotency-Key` 帶啟動時的 `clientRequestId`（1 到 128 個字元），不把識別碼放進網址。查詢對仍保留的作業都成立，包含已失敗、已取消與已完成，回傳作業投影，不含存下的啟動請求。查詢不更新 `updated_at`。依請求識別碼刪除時，runtime 在等待 worker 之前就解析好擷取 ID，之後不再解析；等待期間這個識別碼若被釋放並另開一筆，刪除的仍是原來那一筆，不會刪到後開的擷取。明示刪除會取消進行中的工作、等到 worker 結束、移除擷取目錄與這個識別碼，並在這是最後一筆引用時移除匯入。斷線的 DELETE 等待只取消該次等待，不另外排程刪除。
 
 取消或刪除執行中的擷取時，runtime 先對 worker 送出 `cancel` 再關閉其 stdin，兩者都不等待 worker 讀取。文字辨識的 worker 完成進行中的載入或目前這一頁後自行結束並清除暫存檔，不再處理後續頁面；3 秒內沒有結束的 worker 由 runtime 強制終止。單獨關閉 stdin 的意義不變：persistent worker 完成這一次執行後結束。探測與運算裝置預檢沒有可取消的執行，直接終止。
 
@@ -83,5 +87,11 @@ sequenceDiagram
 ## 規則與資料來源
 
 用例只接收 repository port、時鐘、驗證器及必要回呼，不讀取服務的私有欄位。Repository 保留既有鎖、JSON/JSONL 格式、idempotency 與事件序號；完成與主機提交共用完成寫入流程。
+
+同一個 `clientRequestId` 與正規化後相同的啟動請求回傳既有作業，包含該作業已經失敗、取消或完成之後。`requireSpeechRecognitionGpu` 省略與 `false` 視為相同。原匯入已經刪除時，重送若仍帶原來的匯入 ID，也回傳該作業；終態擷取在明示刪除或到期清理之前都留著，即使匯入已經不在。重送若改帶另一筆匯入，只有正規化後的請求僅 `ingestionId` 不同，而且新匯入已就緒、不是原來那一筆，並與原來源的種類、摘要、大小、檔名和媒體類型相符，runtime 才回答 409 `capture_ingestion_mismatch`。來源證據不足，或還有其他欄位不同，回答 409 `idempotency_conflict`。主機可以接著以同一個請求識別碼查詢或刪除原擷取。
+
+已知限制：runtime 回答 `capture_ingestion_mismatch` 之後、主機查到作業之前，若原擷取已被刪除或到期，這個請求識別碼可以再被另一筆啟動使用。查詢可能因此看到別筆擷取；採用之前要比對來源。
+
+保留期仍是 `CAPTURE_RETENTION_HOURS`，預設 24 小時。到期清理依 `updated_at` 執行，不是準時刪除；進行中的工作會跳過。查詢不重置這段時間。
 
 終止狀態先寫入 metadata，再追加事件。啟動時會檢查每個終止擷取的 `events.jsonl`；讀取 operation／事件時，僅重試先前因 I/O 錯誤而待修復的擷取；若缺少對應終止事件，以保存的狀態、進度及失敗錯誤補上一筆，序號接續修復後的記錄，並同步 metadata。已有對應終止事件不會重複追加。啟動修復遇到 I/O 錯誤會保留資料，只記錄不含路徑或內容的警告，留待後續讀取或下次啟動重試。

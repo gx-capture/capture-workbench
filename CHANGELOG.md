@@ -2,25 +2,136 @@
 
 ## Unreleased
 
-### Contract changes
+Prepared as 0.13.0, one minor contract upgrade. A host may require GPU speech
+recognition for a single recording, and may find or delete a capture by the
+request id it was started with after the original ingestion is gone. Chinese
+recordings may also carry expected terms, and a capture reports located
+recognition issues. The runtime and every host upgrade together. Version pins
+in this tree stay at 0.12.0 until the release procedure applies 0.13.0.
 
-- Hosts can supply `StartCapture.expectedTerms` for Chinese recordings. Send up
-  to 20 distinct terms likely to occur in the recording, or omit the field to
-  keep the existing recognition behavior. The runtime applies the terms with
-  or without speaker identification and reports only the count in speech engine
-  provenance. Update the runtime and host SDK together for the new contract set.
+The contract set moves from
+`dada065e622a6d261c8946a2e949359e31775627886b4df13583a029eb811010` to
+`54733819653c89963b9e4041ba7cb7b8fb9f08b930af8303a95a963808aa5fe6`. The capture
+document schema moves from
+`4fe300bdcf7a70dc8dd77b3a74a634b07cbd26251b2947b39b02883cb76a662a` to
+`86ce56148ed6d1461595c8fbea7b5d131d1a2037f75579e4d874ee5bad3279b2` because
+`recognitionIssues` was added (#551). `schemaVersion` stays `"2"`. The GPU
+requirement and the request-id operations do not change the document schema.
+`runtimeApiVersion` stays `"2.0"`.
+
+### Breaking for clients and hosts: moving from 0.12.0
+
+- The contract-set and capture-document digests move as above. Once 0.13.0 is
+  applied, the runtime minor is 13. The Web Component requires the same
+  runtime major and minor at the readiness handshake, and the Python client
+  requires a runtime of exactly its own version, so a 0.12.x client refuses a
+  0.13.0 runtime and the 0.13.0 clients refuse a 0.12.x runtime.
+- `StartCapture.requireSpeechRecognitionGpu` is a strict boolean, default
+  `false`. Omitting it and sending `false` are the same request and keep the
+  runtime's device preference and CPU fallback. `true` requires GPU speech
+  recognition for that recording only, on both recognition paths and when
+  speakers are identified. A valid start is still HTTP 202; an unmet
+  requirement fails the operation. A non-recording source fails with
+  `invalid_speech_recognition_gpu_requirement`. The `cpu` speech pack, no
+  usable GPU, a hidden GPU, or a classified GPU failure fails with
+  `speech_recognition_gpu_unavailable`. Both codes use stage `extraction` and
+  are not retryable (#554).
+- `GET` and `DELETE /v2/captures/by-client-request-id` take the original
+  `clientRequestId` in `X-Idempotency-Key` (1–128 characters). Lookup returns
+  the retained operation, including a terminal one, and does not extend
+  retention. Delete has the same cancellation and cleanup as delete by
+  capture id. A repeated start that differs only by a new ingestion of the
+  same source is `409 capture_ingestion_mismatch`. Every other mismatch stays
+  `409 idempotency_conflict` (#555).
+- Hosts can supply `StartCapture.expectedTerms` for Chinese recordings. Send
+  up to 20 distinct terms likely to occur in the recording, or omit the field
+  to keep the existing recognition behavior. The runtime applies the terms
+  with or without speaker identification and reports only the count in speech
+  engine provenance (#551).
 - `RawCapture` and `CaptureDocument` add `recognitionIssues` with recording
-  ranges for generation limits and repetition stops. Upgrade the runtime and
-  SDK together. Hosts that submit structured documents must copy the list from
-  the raw capture. Hosts can use each range to offer playback for review.
-  Human-readable summaries remain in `warnings`.
+  ranges for generation limits and repetition stops. Hosts that submit
+  structured documents must copy the list from the raw capture. Hosts can use
+  each range to offer playback for review. Human-readable summaries remain in
+  `warnings` (#551).
 
-### Fixed
+### Consumers
 
-- With `identifySpeakers: true`, words whose start and end round to the same
-  millisecond take a speaker from the diarization turns or neighboring words.
-  This avoids splitting a transcript row around a word assigned to the same
-  speaker. Hosts can consume the resulting rows through the existing contract.
+- Cert Prep and LAW pin the runtime, the Web Component
+  (`@gx-capture/capture-workbench-ui`), `@gx-capture/capture-runtime-client`,
+  Python's `capture-runtime-client` and `capture-sidecar-launcher` to 0.13.0
+  wherever used, and update both digests. The Web Component's required
+  runtime minor becomes 13. The Python SDK checks the exact runtime version.
+- The Workbench sends no `requireSpeechRecognitionGpu` and adds no setting.
+  A host that wants GPU speech recognition sets the field on that capture.
+- A host that lost a start response retries with the same `clientRequestId`,
+  upload and options. While the first ingestion still exists, the runtime
+  returns the same capture. If that ingestion was deleted, the retry uploads
+  a new ingestion of the same source and the runtime answers
+  `409 capture_ingestion_mismatch`. The TypeScript and Python SDKs then look
+  the capture up once, check its source (digest, size, file name, media type
+  and kind) against this upload and the runtime's record of it, delete the
+  refused ingestion, and return the original operation, including a terminal
+  one. They do not delete the recovered capture or its ingestion, and they
+  do not start another capture. Lookup failure, a pruned capture, or a
+  different source is a recovery failure that still carries the 409.
+  `idempotency_conflict`, authentication failures and aborts propagate
+  unchanged. Between the 409 and the lookup a released request id can be
+  reused; the source check is what rejects that other capture.
+- On any other start failure the SDKs delete the ingestion only when this
+  call created it and no capture can be using it: the failure came before
+  the start was sent, or the runtime refused the start with a 4xx other than
+  a conflict. They keep the ingestion after `idempotency_conflict`, a 5xx, a
+  lost response, or an abort after the start was sent, and they never delete
+  an ingestion the open returned from an earlier attempt with the same
+  request id. Cleanup is one request without retries, and its failure does
+  not replace the original error. The Python SDK does not follow an
+  interrupt with that cleanup. The Workbench desktop's own HTTP client does
+  not run the lookup: a start it cannot confirm leaves the ingestion, and
+  any other start error deletes the ingestion this attempt created.
+
+### Speech recognition on the GPU
+
+`requireSpeechRecognitionGpu: true` overrides a disabled GPU preference and
+forbids CPU fallback for that capture only. It does not change the runtime's
+settings or any other capture. A warm worker that was allowed to fall back is
+not reused for it. The `cuda` pack runs on CUDA and keeps the configured
+model, and reports `device` `cuda`. The `cpu` pack fails before a worker
+starts. No usable GPU, a hidden GPU, or a classified GPU failure ends the
+capture before CPU inference and without a CPU retry. A missing installation
+or a model the pack does not hold keeps the existing
+`requirement_unavailable` or worker failure. Speaker diarization in the
+packaged product stays on CPU and is not governed by this field (#554).
+
+### Finding a capture after its ingestion was deleted
+
+Lookup and delete by client request id use `X-Idempotency-Key`. A missing or
+malformed key is `422 validation_error`. An unknown, deleted or pruned
+capture is `404 capture_not_found`. Retention stays
+`CAPTURE_RETENTION_HOURS` (24 by default), enforced by pruning rather than
+deletion at an exact time. Lookup does not renew `updated_at`. A terminal
+capture stays until explicit deletion or pruning, including after its
+ingestion is gone. Delete resolves the capture id once, before waiting for
+the worker, so a request id released and reused during that wait is not the
+capture that gets deleted (#555).
+
+### A zero-length word keeps its speaker
+
+With `identifySpeakers: true`, words whose start and end round to the same
+millisecond take a speaker from the diarization turns or neighboring words.
+This avoids splitting a transcript row around a word assigned to the same
+speaker. Hosts consume the resulting rows through the existing contract.
+Text, word times and the contract are unchanged (#552).
+
+### Documentation
+
+- Speech recognition's memory grows with the recording: waveform and model
+  memory are not a fixed-size path. An out-of-memory worker still reports
+  `speech_recognition_worker_failed` (not retryable) when speakers are
+  identified and `session_failed` (retryable) when they are not, until an
+  operating-system error code is observed (#515).
+- The two-speaker measurement's figures predate the zero-length-word rule.
+  The diarization domain doc states how those words take a speaker (#545,
+  #552).
 
 ### Compatibility policy
 

@@ -49,6 +49,8 @@ sequenceDiagram
 
 由擷取組合語音轉寫與說話者分離結果；兩個 worker 互不依賴。
 
+打包產品裡的說話者分離 worker 使用 CPU 版 PyTorch，在 CPU 上執行。它固定允許 CPU 後援。`StartCapture.requireSpeechRecognitionGpu` 只約束語音辨識，不改變說話者分離的裝置、偏好或後援。`DiarizationResult` 的裝置仍只描述說話者分離自己的執行。
+
 ## 規則與資料來源
 
 原 worker frame 與公開輸出保持不變。無法明確指派或多位說話者同時發聲時，保留候選或重疊狀態；只有符合既有最長十秒規則的獨講片段才可作為命名樣本。
