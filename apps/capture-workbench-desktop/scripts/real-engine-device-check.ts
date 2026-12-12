@@ -331,7 +331,11 @@ async function runScenario(
     const trace = await readFile(runtime.trace, 'ascii').catch(() => '');
     captures[0] = { ...captures[0], workerEvidence: speechWorkerEvidence(trace) };
   }
-  if (failure && scenario.requireSpeechRecognitionGpu) failure = 'Device check failed during setup, capture or cleanup.';
+  if (failure && scenario.requireSpeechRecognitionGpu) {
+    // The report keeps a generic reason; the detail goes beside the runtime's output.
+    if (runtime) appendFileSync(join(evidenceDirectory, 'runtime.log'), `device check: ${failure.replaceAll(runtime.token, '[token]')}\n`, 'utf8');
+    failure = 'Device check failed during setup, capture or cleanup.';
+  }
   const decided = failure ? { verdict: 'failed' as const, reasons: [runtime ? failure.replaceAll(runtime.token, '[token]') : failure] }
     : decideVerdict({ scenario, captures, ocrCompute, observations, installedPack, unavailable });
   const result: ScenarioResult = {
@@ -389,8 +393,8 @@ async function startRuntime(
   const { stdout, stderr } = child;
   if (stdout === null || stderr === null) throw new Error('Capture Runtime output is not piped.');
   for (const output of [stdout, stderr]) {
+    // Every scenario keeps the runtime's output for diagnosis; only the token is redacted.
     createInterface({ input: output, crlfDelay: Infinity }).on('line', (line: string) => {
-      if (scenario.requireSpeechRecognitionGpu) return;
       appendFileSync(logPath, `${line.replaceAll(token, '[token]')}\n`, 'utf8');
     });
   }
