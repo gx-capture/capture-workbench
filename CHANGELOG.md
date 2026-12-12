@@ -2,12 +2,37 @@
 
 ## Unreleased
 
-Prepared as 0.13.0, one minor contract upgrade. A host may require GPU speech
+### Compatibility policy
+
+Capture Workbench follows an explicit 0.x compatibility policy:
+
+- While the runtime is `0.x`, a minor-version change may be breaking.
+- Capture Workbench clients therefore require the same runtime major and minor
+  version during the readiness handshake; patch updates remain compatible.
+- The in-scope consumers are the published Web Component package, Cert
+  Prep's Angular, Python, and desktop hosts, and LAW's web app and Python AI
+  service. They must be deployed on the same minor before a runtime release
+  is enabled.
+- `compatibleRuntimeMinor` is a temporary, explicit break-glass setting for a
+  coordinated rollback or split-minor migration. Remove the override after the
+  consumer and runtime are aligned; reverting the consumer package is the
+  rollback path if an undiscovered incompatibility is found.
+
+The consumer consistency check is a permanent CI gate for the declared
+runtime, package lock, Python host, desktop host, and browser host versions.
+
+## 0.13.0
+
+A minor release that changes the contract. A host may require GPU speech
 recognition for a single recording, and may find or delete a capture by the
 request id it was started with after the original ingestion is gone. Chinese
 recordings may also carry expected terms, and a capture reports located
-recognition issues. The runtime and every host upgrade together. Version pins
-in this tree stay at 0.12.0 until the release procedure applies 0.13.0.
+recognition issues. The runtime and every host upgrade together.
+
+The text recognition sources are pinned to the snapshot for
+`capture-runtime-model-sources-v0.13.0` (OCR profile `ocr-285eeb8bab4e0128`,
+since the profile carries the release version). The external model pins and
+private speech fixture are unchanged.
 
 The contract set moves from
 `dada065e622a6d261c8946a2e949359e31775627886b4df13583a029eb811010` to
@@ -15,7 +40,7 @@ The contract set moves from
 document schema moves from
 `4fe300bdcf7a70dc8dd77b3a74a634b07cbd26251b2947b39b02883cb76a662a` to
 `86ce56148ed6d1461595c8fbea7b5d131d1a2037f75579e4d874ee5bad3279b2` because
-`recognitionIssues` was added (#551). `schemaVersion` stays `"2"`. The GPU
+`recognitionIssues` was added (#546). `schemaVersion` stays `"2"`. The GPU
 requirement and the request-id operations do not change the document schema.
 `runtimeApiVersion` stays `"2.0"`.
 
@@ -47,12 +72,12 @@ requirement and the request-id operations do not change the document schema.
   up to 20 distinct terms likely to occur in the recording, or omit the field
   to keep the existing recognition behavior. The runtime applies the terms
   with or without speaker identification and reports only the count in speech
-  engine provenance (#551).
+  engine provenance (#544).
 - `RawCapture` and `CaptureDocument` add `recognitionIssues` with recording
   ranges for generation limits and repetition stops. Hosts that submit
   structured documents must copy the list from the raw capture. Hosts can use
   each range to offer playback for review. Human-readable summaries remain in
-  `warnings` (#551).
+  `warnings` (#546).
 
 ### Consumers
 
@@ -121,7 +146,7 @@ With `identifySpeakers: true`, words whose start and end round to the same
 millisecond take a speaker from the diarization turns or neighboring words.
 This avoids splitting a transcript row around a word assigned to the same
 speaker. Hosts consume the resulting rows through the existing contract.
-Text, word times and the contract are unchanged (#552).
+Text, word times and the contract are unchanged (#550).
 
 ### Documentation
 
@@ -132,26 +157,19 @@ Text, word times and the contract are unchanged (#552).
   operating-system error code is observed (#515).
 - The two-speaker measurement's figures predate the zero-length-word rule.
   The diarization domain doc states how those words take a speaker (#545,
-  #552).
+  #550).
 
-### Compatibility policy
+### For maintainers
 
-Capture Workbench follows an explicit 0.x compatibility policy:
-
-- While the runtime is `0.x`, a minor-version change may be breaking.
-- Capture Workbench clients therefore require the same runtime major and minor
-  version during the readiness handshake; patch updates remain compatible.
-- The in-scope consumers are the published Web Component package, Cert
-  Prep's Angular, Python, and desktop hosts, and LAW's web app and Python AI
-  service. They must be deployed on the same minor before a runtime release
-  is enabled.
-- `compatibleRuntimeMinor` is a temporary, explicit break-glass setting for a
-  coordinated rollback or split-minor migration. Remove the override after the
-  consumer and runtime are aligned; reverting the consumer package is the
-  rollback path if an undiscovered incompatibility is found.
-
-The consumer consistency check is a permanent CI gate for the declared
-runtime, package lock, Python host, desktop host, and browser host versions.
+- The installed capture lifecycle test's window helpers compile their C#
+  types once per check run, before any input, and start Windows PowerShell
+  with the runner's module settings, so a helper call no longer passes the
+  60 s call timeout on the GitHub Windows runner. Each helper call records
+  how long each phase took (#532).
+- Opt-in speech benchmarks on synthetic Taiwanese Mandarin speech measure
+  expected terms given to recognition as a prompt (#544), whether token
+  probabilities point at recognition errors (#546), and where short turns
+  are lost in two-speaker dialogue (#545). They are not run by CI.
 
 ## 0.12.0
 
