@@ -366,3 +366,8 @@ def test_gpu_failure_has_a_distinct_terminal_session_frame() -> None:
     payload = json.loads(frame.payload)
     assert payload["code"] == "speech_recognition_gpu_unavailable"
     assert payload["retryable"] is False
+    # The failure ends the session: a later frame is refused, not processed.
+    finish = protocol.handle(next(iter(decoder.feed(encode_control(SessionFrameType.FINISH)))))
+    closed = next(iter(decoder.feed(finish[0])))
+    assert closed.frame_type is SessionFrameType.ERROR
+    assert json.loads(closed.payload)["code"] == "session_closed"

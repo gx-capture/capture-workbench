@@ -116,9 +116,13 @@ def test_models_stay_loaded_for_the_next_window(tmp_path, monkeypatch):
     assert result.stage_ms is not None and set(result.stage_ms) >= {"modelLoad", "alignerLoad"}
 
 
-def test_the_recognizer_makes_room_when_the_aligner_does_not_fit_beside_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("require_gpu", [False, True])
+def test_the_recognizer_makes_room_when_the_aligner_does_not_fit_beside_it(
+    tmp_path, monkeypatch, require_gpu
+):
+    # A required GPU keeps both models on CUDA; making room is not a CPU fallback.
     fake = FakeModels(monkeypatch)
-    recognizer = adapter(tmp_path, fake)
+    recognizer = adapter(tmp_path, fake, require_gpu=require_gpu)
     attempts = []
 
     def aligner_fits_alone():

@@ -924,6 +924,7 @@
       "{projectRoot}/src/capture_runtime/ocr/infrastructure/__init__.py",
       "{projectRoot}/src/capture_runtime/ocr/infrastructure/ocr_preflight.py",
       "{projectRoot}/src/capture_runtime/problem_registry.py",
+      "{projectRoot}/src/capture_runtime/processing_error.py",
       "{projectRoot}/src/capture_runtime/provisioning/__init__.py",
       "{projectRoot}/src/capture_runtime/provisioning/infrastructure/__init__.py",
       "{projectRoot}/src/capture_runtime/provisioning/infrastructure/_engine_download_cache.py",

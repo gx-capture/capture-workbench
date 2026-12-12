@@ -454,6 +454,8 @@ class TeaAsrAdapter:
         adapter = copy(self)
         adapter.require_gpu = adapter.prefer_gpu = True
         adapter.allow_cpu_fallback = False
+        # A cpu content cannot use a GPU: fail before any model is loaded on the CPU.
+        adapter._reject_uninstalled_model()
         adapter._models = {}
         adapter._digests = {}
         return adapter
@@ -475,12 +477,8 @@ class TeaAsrAdapter:
         try:
             processor, model = load()
         except Exception as error:
-            if (
-                self.require_gpu
-                or device != "cuda"
-                or not self._models
-                or not _out_of_memory(error, torch)
-            ):
+            # A required GPU still allows this: both models stay on CUDA.
+            if device != "cuda" or not self._models or not _out_of_memory(error, torch):
                 raise
             self._models.clear()
             _release(torch, device)

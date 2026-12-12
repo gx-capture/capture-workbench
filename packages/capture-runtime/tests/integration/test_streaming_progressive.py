@@ -357,6 +357,36 @@ def test_session_worker_start_failure_removes_its_directory(tmp_path: Path, monk
 
 
 @pytest.mark.parametrize(
+    ("required", "sent"),
+    [(False, ("0", "0", "1")), (True, ("1", "1", "0"))],
+)
+def test_a_session_worker_is_told_the_effective_gpu_settings(
+    tmp_path: Path, monkeypatch, required: bool, sent: tuple[str, str, str]
+) -> None:
+    # The runtime prefers the CPU and allows fallback; a capture that requires the GPU
+    # overrides both for its own session worker only.
+    engine, config = _session_worker_writing_audio(tmp_path)
+    config = replace(config, speech_prefer_gpu=False, speech_recognition_allow_cpu_fallback=True)
+    seen: list[tuple[str, str, str]] = []
+
+    async def capture_environment(*args, env, **kwargs):
+        seen.append(
+            (
+                env["CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU"],
+                env["CAPTURE_SESSION_PREFER_GPU"],
+                env["CAPTURE_SESSION_ALLOW_CPU_FALLBACK"],
+            )
+        )
+        raise OSError("process creation stopped by the test")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture_environment)
+    with pytest.raises(OSError, match="stopped by the test"):
+        asyncio.run(_SessionWorker.start(engine=engine, config=config.for_speech(required)))
+    assert seen == [sent]
+    assert list(config.temp_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize(
     ("content_id", "variant", "sent"),
     [("cpu", "cuda", "cpu"), ("cuda", "cpu", "cuda"), (None, "cpu", None)],
 )

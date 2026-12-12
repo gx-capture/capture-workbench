@@ -288,9 +288,21 @@ def test_worker_rejects_an_unknown_model(tmp_path: Path, model: object) -> None:
         speech_main._run(_request(model_root, source, prefer_gpu=True, model=model), Event())
 
 
-@pytest.mark.parametrize("chosen", [None, "tea-asr-1.1-mini"])
+@pytest.mark.parametrize(
+    ("chosen", "required", "require_gpu"),
+    [
+        (None, None, False),
+        ("tea-asr-1.1-mini", "0", False),
+        (None, "1", True),
+        ("tea-asr-1.1-mini", "1", True),
+    ],
+)
 def test_session_worker_runs_the_model_the_runtime_chose(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: str | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chosen: str | None,
+    required: str | None,
+    require_gpu: bool,
 ) -> None:
     constructors: list[dict[str, object]] = []
 
@@ -303,7 +315,10 @@ def test_session_worker_runs_the_model_the_runtime_chose(
     monkeypatch.setattr(
         "capture_runtime.workers.speech_session_server.serve_session", lambda *_a, **_k: None
     )
-    monkeypatch.setenv("CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU", "1")
+    if required is None:
+        monkeypatch.delenv("CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU", raising=False)
+    else:
+        monkeypatch.setenv("CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU", required)
     monkeypatch.setenv("CAPTURE_SESSION_MODEL_PATH", str(tmp_path))
     monkeypatch.setenv("CAPTURE_SESSION_TEMP_DIR", str(tmp_path))
     if chosen is None:
@@ -313,7 +328,7 @@ def test_session_worker_runs_the_model_the_runtime_chose(
 
     speech_main._session()
 
-    assert constructors[0]["require_gpu"] is True
+    assert constructors[0]["require_gpu"] is require_gpu
     assert constructors[0]["model"] == chosen
 
 

@@ -28,6 +28,7 @@ from capture_runtime.clock import SystemClock
 from capture_runtime.config import ExtractionRuntimeConfig, OllamaRuntimeConfig, RuntimeSettings
 from capture_runtime.constants import RUNTIME_VERSION
 from capture_runtime.contracts import (
+    CaptureEngine,
     CaptureSource,
     OcrAdapterClass,
     OcrProvenance,
@@ -62,6 +63,7 @@ from capture_runtime.ocr.infrastructure.ocr_worker_result import (
     WorkerOcrPage,
     WorkerOcrProgress,
 )
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_installation import (
     ExtractionRuntimeUnavailableError,
 )
@@ -70,6 +72,8 @@ from capture_runtime.speech.domain.transcript.models import SpeechRecognitionRes
 from capture_runtime.structuring.infrastructure.ollama import IsolatedOllamaLifecycle
 from capture_runtime.worker_client import InstalledEngine
 from capture_runtime.worker_probe import EngineProbe, EngineRuntimeUnavailableError
+from tests.speech_model_fakes import FakeModels
+from tests.speech_model_fakes import adapter as speech_adapter
 
 
 def _write_ocr_models(root: Path) -> None:
@@ -3772,6 +3776,73 @@ def test_standalone_image_normalization_and_audio_provenance(tmp_path: Path) -> 
     assert audio_raw.segments[0].locator.end_ms == 900
     assert audio_raw.extraction_engine.engine == "speech-recognition"
     assert speech.paths and not speech.paths[0].exists()
+
+
+def _in_process_recording(tmp_path: Path, speech: object, **speech_options: bool) -> CaptureEngine:
+    extractor = StandaloneRuntimeCaptureExtractor(
+        SystemClock(),
+        _config(tmp_path),
+        ocr_adapter=FakeOcrAdapter(),
+        speech_recognition_adapter=speech,  # type: ignore[arg-type]
+    )
+    content = b"RIFF\x00\x00\x00\x00WAVEpayload"
+    try:
+        return asyncio.run(
+            extractor.extract(
+                content,
+                _source(content, "source.wav", "audio/wav"),
+                asyncio.Event(),
+                **speech_options,  # type: ignore[arg-type]
+            )
+        ).raw.extraction_engine
+    finally:
+        assert not any((tmp_path / "temp").glob("*"))
+
+
+def test_in_process_recognition_overrides_the_cpu_preference_for_a_required_gpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeModels(monkeypatch)
+    recognizer = speech_adapter(tmp_path / "models", fake, content="cuda", prefer_gpu=False)
+
+    required = _in_process_recording(tmp_path, recognizer, require_speech_recognition_gpu=True)
+    permissive = _in_process_recording(tmp_path, recognizer)
+
+    assert (required.device, permissive.device) == ("cuda", "cpu")
+    assert recognizer.prefer_gpu is False and recognizer.allow_cpu_fallback is True
+
+
+@pytest.mark.parametrize("unavailable", ["hidden-gpu", "cpu-content"])
+def test_in_process_recognition_never_runs_on_the_cpu_for_a_required_gpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unavailable: str
+) -> None:
+    fake = FakeModels(monkeypatch, cuda=unavailable != "hidden-gpu")
+    content = "cpu" if unavailable == "cpu-content" else "cuda"
+    model = "tea-asr-1.1-mini" if content == "cpu" else None
+    recognizer = speech_adapter(tmp_path / "models", fake, content=content, model=model)
+
+    with pytest.raises(SpeechGpuUnavailable):
+        _in_process_recording(tmp_path, recognizer, require_speech_recognition_gpu=True)
+
+    assert fake.loads("asr") == []
+
+
+class _CpuOnlySpeechRecognitionAdapter(FakeSpeechRecognitionAdapter):
+    def requiring_gpu(self) -> _CpuOnlySpeechRecognitionAdapter:
+        return self
+
+
+@pytest.mark.parametrize("speech", [FakeSpeechRecognitionAdapter, _CpuOnlySpeechRecognitionAdapter])
+def test_in_process_recognition_refuses_an_adapter_that_cannot_prove_a_gpu(
+    tmp_path: Path, speech: type[FakeSpeechRecognitionAdapter]
+) -> None:
+    # One adapter cannot be told to require a GPU; the other reports a CPU run.
+    recognizer = speech()
+
+    with pytest.raises(SpeechGpuUnavailable):
+        _in_process_recording(tmp_path, recognizer, require_speech_recognition_gpu=True)
+
+    assert len(recognizer.paths) == (1 if speech is _CpuOnlySpeechRecognitionAdapter else 0)
 
 
 def test_sync_ocr_all_empty_completes_with_empty_pages(
