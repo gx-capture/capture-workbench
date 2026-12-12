@@ -93,9 +93,9 @@ Runtime 不提供語音辨識的信心值。量測中有許多讀起來通順的
 
 `CAPTURE_SPEECH_PREFER_GPU` 是 runtime 的 GPU 偏好，語音辨識與說話者分離都會讀到。`CAPTURE_SPEECH_RECOGNITION_ALLOW_CPU_FALLBACK` 控制語音辨識的 CPU 後援，預設開啟。桌面程式會從已儲存的偏好設定讀取前者，並獨立讀取後者。說話者分離固定允許 CPU 後援，而且不看下面的單次要求。
 
-`StartCapture.requireSpeechRecognitionGpu` 預設 `false`。省略或 `false` 沿用上述偏好與後援，包含 `cpu` 內容的行為：`auto` 載入 mini，明確的 `tea-asr-1.1` 仍以 `requirement_unavailable` 失敗。`true` 只改這一次擷取的語音辨識，不改 runtime 的設定、環境變數或其他擷取：這一次改為偏好 GPU，並且不允許改用 CPU。分窗（不辨識說話者）與整段（`identifySpeakers` 為 true）兩條路徑使用同一組有效設定；行程內的辨識也套用同一規則，不能改在 CPU 上完成。已預熱、允許改用 CPU 的 worker 不會拿來做這一次，因為 worker 的鍵包含這組有效設定。
+`StartCapture.requireSpeechRecognitionGpu` 預設 `false`。省略或 `false` 沿用上述偏好與後援，包含 `cpu` 內容的行為：`auto` 載入 mini，明確的 `tea-asr-1.1` 仍以 `requirement_unavailable` 失敗。`true` 只改這一次擷取的語音辨識，不改 runtime 的設定、環境變數或其他擷取：這一次改為偏好 GPU，並且不允許改用 CPU。分窗（不辨識說話者）與整段（`identifySpeakers` 為 true）兩條路徑使用同一組有效設定；行程內的辨識也套用同一規則，不能改在 CPU 上完成。允許改用 CPU 的暖 worker 不會拿來做這一次，因為 worker 的鍵包含這組有效設定。
 
-`true` 且已安裝 `cuda` 內容時：GPU 可用就在 CUDA 上辨識，模型維持該次的設定，出處的 `device` 為 `cuda`；runtime 的 GPU 偏好即使關掉，這一次仍使用 GPU。沒有可用的 GPU，或 GPU 被隱藏時，在可用性檢查失敗，尚未在 CPU 上推論。載入或推論時被歸類的 GPU 失敗會結束這次擷取，不在 CPU 重試，也不改用另一個模型。這些情形，以及上面的 `cpu` 內容，失敗代碼都是 `speech_recognition_gpu_unavailable`，階段 `extraction`，`retryable` 為 false。語音需求沒有安裝，或明確要求的模型不在已安裝的內容裡，仍用既有的 `requirement_unavailable` 或該情況原本的 worker 失敗。非錄音來源把這個欄位設為 `true` 時，作業以 `invalid_speech_recognition_gpu_requirement` 失敗，階段與可否重試相同。說話者分離不受這項要求約束，見[說話者分離](diarization.md#與其他上下文的關係)。
+`true` 且已安裝 `cuda` 內容時：GPU 可用就在 CUDA 上辨識，模型維持該次的設定，出處的 `device` 為 `cuda`；runtime 的 GPU 偏好即使關掉，這一次仍使用 GPU。沒有可用的 GPU，或 GPU 被隱藏時，在可用性檢查失敗，尚未在 CPU 上推論。載入或推論時被歸類的 GPU 失敗會結束這次擷取，不在 CPU 重試，也不改用另一個模型。這些情形，以及上面的 `cpu` 內容，失敗代碼都是 `speech_recognition_gpu_unavailable`，階段 `extraction`，`retryable` 為 false。`cpu` 內容上，GPU 的檢查先於已安裝模型的檢查，所以明確要求 `tea-asr-1.1` 也以 `speech_recognition_gpu_unavailable` 結束。語音需求沒有安裝時，仍用既有的 `requirement_unavailable`。非錄音來源把這個欄位設為 `true` 時，作業以 `invalid_speech_recognition_gpu_requirement` 失敗，階段與可否重試相同。說話者分離不受這項要求約束，見[說話者分離](diarization.md#與其他上下文的關係)。
 
 ## Finalized recording decoding
 

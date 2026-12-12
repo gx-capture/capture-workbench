@@ -97,9 +97,10 @@ settings or any other capture. A warm worker that was allowed to fall back is
 not reused for it. The `cuda` pack runs on CUDA and keeps the configured
 model, and reports `device` `cuda`. The `cpu` pack fails before a worker
 starts. No usable GPU, a hidden GPU, or a classified GPU failure ends the
-capture before CPU inference and without a CPU retry. A missing installation
-or a model the pack does not hold keeps the existing
-`requirement_unavailable` or worker failure. Speaker diarization in the
+capture before CPU inference and without a CPU retry. On the `cpu` pack the GPU
+check comes first, so an explicit `tea-asr-1.1` there also ends with
+`speech_recognition_gpu_unavailable`; a missing installation keeps
+`requirement_unavailable`. Speaker diarization in the
 packaged product stays on CPU and is not governed by this field (#554).
 
 ### Finding a capture after its ingestion was deleted

@@ -194,9 +194,11 @@ On the `cpu` pack the capture fails with `speech_recognition_gpu_unavailable`
 known, before a worker starts. The pack is not re-detected and is not
 replaced. On the `cuda` pack, no usable GPU, a hidden GPU, or a classified GPU
 failure during load or inference ends the capture with the same code, before
-any CPU inference and without a CPU retry or a model substitution. A missing
-installation or an explicit model the pack does not hold keeps the existing
-`requirement_unavailable` or worker failure. A non-recording source that sets
+any CPU inference and without a CPU retry or a model substitution. On the `cpu`
+pack the GPU check comes before the installed-model check, so an explicit
+`tea-asr-1.1` there also ends with `speech_recognition_gpu_unavailable`. A
+missing speech recognition installation keeps the existing
+`requirement_unavailable`. A non-recording source that sets
 the field fails the operation with `invalid_speech_recognition_gpu_requirement`,
 the same stage, not retryable. A structurally valid start is still HTTP 202.
 

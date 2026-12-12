@@ -94,7 +94,7 @@ sequenceDiagram
 | `v2.captures.getByClientRequestId` | `GET /v2/captures/by-client-request-id` | `X-Idempotency-Key` | 200 `CaptureOperation` |
 | `v2.captures.deleteByClientRequestId` | `DELETE /v2/captures/by-client-request-id` | `X-Idempotency-Key` | 204，空本文 |
 
-標頭是啟動時的 `clientRequestId`，長度 1 到 128 個字元，與啟動擷取使用同一個標頭限制。缺漏、空白或長於 128 個字元回答 422 `validation_error`。沒有、已刪除或已到期的擷取回答 404 `capture_not_found`。這兩條字面路由登記在同方法的 `/captures/{capture_id}` 之前，並使用既有的驗證與共通問題代碼。
+標頭是啟動時的 `clientRequestId`，長度 1 到 128 個字元，與啟動擷取使用同一個標頭限制。缺漏、空字串或長於 128 個字元回答 422 `validation_error`。沒有、已刪除或已到期的擷取回答 404 `capture_not_found`。這兩條字面路由登記在同方法的 `/captures/{capture_id}` 之前，並使用既有的驗證與共通問題代碼。
 
 查詢對仍保留的每一種狀態都成立，包含 `failed`、`cancelled` 與 `completed`。回應是既有的作業投影，不含存下的啟動請求，也不含預期詞彙。刪除的取消、等待與清理和 `DELETE /v2/captures/{capture_id}` 相同。查詢不更新 `updated_at`，因此不延長保留期。
 
