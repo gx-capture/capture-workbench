@@ -1,7 +1,6 @@
-import '../../../tools/test-temp-root.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -365,7 +364,9 @@ test('staged fixture retains the capture request across a replacement upload', a
   await send('DELETE', lookup, 204);
   await send('GET', '/v2/ingestions/' + replacement.ingestionId, 404);
 
-  await writeFile(join(tmpdir(), 'capture-deterministic-capture-control.json'), JSON.stringify({ failCaptures: true }));
+  const control = join(tmpdir(), 'capture-deterministic-capture-control.json');
+  t.after(() => rm(control, { force: true }));
+  await writeFile(control, JSON.stringify({ failCaptures: true }));
   const failed = await send('POST', '/v2/captures', 202, { ...strict, ingestionId: await upload() });
   assert.equal(failed.status, 'failed');
   assert.equal(failed.error.code, 'speech_recognition_gpu_unavailable');

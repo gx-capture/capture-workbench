@@ -1082,12 +1082,14 @@ fn progressive_audio_host_requests_complete_with_events_partial_and_result() {
     let id = opened["ingestionId"].as_str().unwrap();
     exchange(&state, chunk_request(id, 0, 0, AUDIO.len(), AUDIO), 200);
     exchange(&state, finalize_request(id, AUDIO), 200);
+    // Only the ingestion opening may carry its key in the body alone; the
+    // capture start always sends the header, as the desktop's native client does.
     let capture = exchange(
         &state,
         json_request(
             "POST",
             "/v2/captures",
-            None,
+            Some(REQUEST_ID),
             json!({
                 "clientRequestId": REQUEST_ID, "ingestionId": id,
                 "structuringMode": "runtime", "startPolicy": "eager", "identifySpeakers": false,
@@ -1317,7 +1319,10 @@ fn expected_terms_are_checked_as_sent_without_trimming() {
     }
 
     let mut omitted = json!({ "expectedTerms": null });
-    assert_eq!(validate_expected_terms(&mut omitted, Some("recording")), Ok(None));
+    assert_eq!(
+        validate_expected_terms(&mut omitted, Some("recording")),
+        Ok(None)
+    );
     assert_eq!(omitted, json!({}));
 }
 
@@ -1335,7 +1340,11 @@ fn recording_paths_with_the_same_basename_are_distinct_sources() {
     let created = exchange(&state, start_request(&id, "runtime"), 202);
     assert_eq!(created["source"]["fileName"], "a/clip.wav");
     let path = format!("/v2/ingestions/{id}");
-    exchange(&state, json_request("DELETE", &path, None, Value::Null), 204);
+    exchange(
+        &state,
+        json_request("DELETE", &path, None, Value::Null),
+        204,
+    );
     let replacement = upload_path("b/clip.wav");
     let conflict = exchange(&state, start_request(&replacement, "runtime"), 409);
     assert_eq!(conflict["error"]["code"], "idempotency_conflict");
@@ -1401,7 +1410,10 @@ fn request_lookup_survives_ingestion_cleanup_and_guards_recovery() {
     let reject_missing_key = || {
         let mut request = start_request(&id, "runtime");
         request.headers.remove("x-idempotency-key");
-        assert_eq!(exchange(&state, request, 422)["error"]["code"], "validation_error");
+        assert_eq!(
+            exchange(&state, request, 422)["error"]["code"],
+            "validation_error"
+        );
     };
     reject_missing_key();
     let created = exchange(&state, start_request(&id, "runtime"), 202);

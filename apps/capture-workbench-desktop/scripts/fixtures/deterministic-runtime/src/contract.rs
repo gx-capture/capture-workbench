@@ -1278,7 +1278,18 @@ fn normalize_start(payload: &mut Value) -> Result<(), &'static str> {
                 if !value.is_null()
                     && !matches!(
                         value.as_str(),
-                        Some("zh" | "yue" | "en" | "ja" | "ko" | "fr" | "de" | "it" | "pt" | "ru" | "es")
+                        Some(
+                            "zh" | "yue"
+                                | "en"
+                                | "ja"
+                                | "ko"
+                                | "fr"
+                                | "de"
+                                | "it"
+                                | "pt"
+                                | "ru"
+                                | "es"
+                        )
                     )
                 {
                     return Err("Invalid spoken language.");
@@ -1288,8 +1299,12 @@ fn normalize_start(payload: &mut Value) -> Result<(), &'static str> {
                 *value = json!(speaker_flag(value)?);
             }
             "pdfPageNumbers" if !value.is_null() => normalize_pages(value)?,
-            "protocolVersion" | "structuringMode" | "startPolicy" | "expectedTerms"
-            | "pdfPageNumbers" | "requireSpeechRecognitionGpu" => {}
+            "protocolVersion"
+            | "structuringMode"
+            | "startPolicy"
+            | "expectedTerms"
+            | "pdfPageNumbers"
+            | "requireSpeechRecognitionGpu" => {}
             _ => return Err("Unknown capture start field."),
         }
     }
