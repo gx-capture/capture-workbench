@@ -62,6 +62,7 @@ import {
   renderMarkdownReport,
   resolveEngineDirectory,
   scenarioCases,
+  terminalOutcome,
   speechWorkerEvidence,
   summarizeObservation,
   summarizeResults,
@@ -286,7 +287,8 @@ async function runScenario(
         if (source === undefined) throw new Error(`No ${input} input was given for ${scenario.id}.`);
         const directory = join(evidenceDirectory, input);
         await mkdir(directory);
-        const sampler = startSamplers({ pid: runtimePid }, directory, options.nvidiaPresent, resolveEngineDirectory(appData));
+        const sampler = startSamplers({ pid: runtimePid }, directory, options.nvidiaPresent, resolveEngineDirectory(appData),
+          scenario.requireSpeechRecognitionGpu ? join(dirname(active.trace), 'speech.pid') : undefined);
         let complete: boolean;
         let started: number;
         let ended: number;
@@ -317,7 +319,7 @@ async function runScenario(
     });
   }
   // Read after teardown so a late retry cannot escape the attempt count.
-  if (runtime && scenario.expectUnavailable && captures.length === 1) {
+  if (runtime && scenario.requireSpeechRecognitionGpu && captures.length === 1) {
     const trace = await readFile(runtime.trace, 'ascii').catch(() => '');
     captures[0] = { ...captures[0], workerEvidence: speechWorkerEvidence(trace) };
   }
@@ -358,19 +360,22 @@ async function startRuntime(
   const temp = await mkdtemp(join(options.runTree, 'temp-'));
   const logPath = join(evidenceDirectory, 'runtime.log');
   writeFileSync(logPath, '', { flag: 'wx' });
+  const strict = scenario.requireSpeechRecognitionGpu;
+  if (scenario.expectUnavailable && scenario.appData === 'cuda-pack') {
+    writeFileSync(join(temp, 'hide-speech-gpu'), '', { flag: 'wx' });
+  }
+  const executable = strict
+    ? join(workspaceRoot, 'packages', 'capture-runtime', '.venv-speech-recognition', 'Scripts', 'python.exe')
+    : join(options.releaseDirectory, runtimeExecutableName);
+  const launcher = join(appRoot, 'scripts', 'real-engine-device-launcher.py');
   const child = spawn(
-    join(options.releaseDirectory, runtimeExecutableName),
-    ['serve', '--host', '127.0.0.1', '--port', String(port)],
+    executable,
+    [...(strict ? [launcher] : []), 'serve', '--host', '127.0.0.1', '--port', String(port)],
     {
       cwd: options.releaseDirectory,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: runtimeEnvironment({ appData, temp, port, token, mirrorPort, scenario: {
-        ...scenario.environment,
-        ...(scenario.expectUnavailable ? {
-          CAPTURE_TEST_SPEECH_DEVICE_CHECK: scenario.appData === 'cpu-pack' ? 'observe' : 'hide-gpu',
-        } : {}),
-      } }),
+      env: runtimeEnvironment({ appData, temp, port, token, mirrorPort, scenario: scenario.environment }),
     },
   );
   const { stdout, stderr } = child;
@@ -485,7 +490,7 @@ async function unavailableOutput(runtime: StartedRuntime, id: string, kind: 'raw
   return (await response.json() as { error?: { code?: string } }).error?.code === kind + '_unavailable';
 }
 
-// Commit an identity projection in memory. Only the operation status leaves this helper.
+// Commit an identity projection in memory. Only the operation status and error code leaves this helper.
 async function finishSpeechCapture(runtime: StartedRuntime, id: string, raw: RawCaptureView, deadline: number) {
   const path = '/v2/captures/' + id;
   const blocks = raw.segments.map(({ order, segmentId, locator, text }) => ({
@@ -510,7 +515,7 @@ async function finishSpeechCapture(runtime: StartedRuntime, id: string, raw: Raw
     await delay(1_000);
     operation = await request(runtime.port, runtime.token, path);
   }
-  return operation.status;
+  return terminalOutcome(operation);
 }
 
 async function captureAndReport(
@@ -562,8 +567,8 @@ async function captureAndReport(
     const raw = await request<RawCaptureView>(runtime.port, runtime.token, `/v2/captures/${created.captureId}/raw`);
     return {
       input,
-      status: scenario.requireSpeechRecognitionGpu
-        ? await finishSpeechCapture(runtime, created.captureId, raw, deadline) : current.status,
+      ...(scenario.requireSpeechRecognitionGpu
+        ? await finishSpeechCapture(runtime, created.captureId, raw, deadline) : terminalOutcome(current)),
       diarizationEngine: raw.diarizationEngine?.engine,
       engine: raw.extractionEngine?.engine,
       model: raw.extractionEngine?.model,
@@ -590,7 +595,7 @@ interface Samplers {
 // localized, and they read the GPU engine instances faster than Get-Counter.
 // nvidia-smi is queried once per sample: its own loop (-l) buffers its output
 // and loses it when it is stopped.
-const windowsSamplerScript = String.raw`param([int]$RootPid, [string]$RootName, [string]$EngineRoot, [string]$Out, [string]$NvidiaOut, [int]$IntervalSeconds)
+const windowsSamplerScript = String.raw`param([int]$RootPid, [string]$RootName, [string]$EngineRoot, [string]$SpeechPidFile, [string]$Out, [string]$NvidiaOut, [int]$IntervalSeconds)
 $ErrorActionPreference = 'SilentlyContinue'
 while ($true) {
   $time = (Get-Date).ToUniversalTime().ToString('o')
@@ -621,6 +626,9 @@ while ($true) {
     if (!$owned.Contains($processId)) { continue }
     if (!$process.ExecutablePath -or !$process.CreationDate) { $gpuOk = $false; continue }
     $worker = 'runtime-tree'
+    if ($SpeechPidFile -and (Get-Content -LiteralPath $SpeechPidFile -Raw) -eq [string]$process.ProcessId) {
+      $worker = 'speech-recognition'
+    }
     if ($EngineRoot -and $process.ExecutablePath.StartsWith(($EngineRoot + '\'), [StringComparison]::OrdinalIgnoreCase)) {
       $requirement = $process.ExecutablePath.Substring($EngineRoot.Length + 1).Split('\')[0]
       if ($requirement -in @('text-recognition', 'speech-recognition', 'speaker-diarization')) { $worker = $requirement }
@@ -670,6 +678,7 @@ function startSamplers(
   evidenceDirectory: string,
   nvidiaPresent: boolean,
   engineDirectory: string | undefined,
+  speechPidFile?: string,
 ): Samplers {
   const scriptPath = join(evidenceDirectory, 'device-sampler.ps1');
   writeFileSync(scriptPath, windowsSamplerScript, 'utf8');
@@ -678,6 +687,7 @@ function startSamplers(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath,
         ...('pid' in root ? ['-RootPid', String(root.pid)] : ['-RootName', root.processName]),
+        ...(speechPidFile ? ['-SpeechPidFile', speechPidFile] : []),
         ...(engineDirectory ? ['-EngineRoot', engineDirectory] : []),
         '-Out', join(evidenceDirectory, 'windows-devices.csv'),
         ...(nvidiaPresent ? ['-NvidiaOut', join(evidenceDirectory, 'nvidia.csv')] : []),

@@ -549,3 +549,27 @@ def test_required_gpu_worker_reports_only_device_failure(
     with pytest.raises(SpeechGpuUnavailable):
         _run_with_factory(monkeypatch, request, fail_cuda=available, fake=fake)
     assert fake.devices("asr") == (["cuda"] if available else [])
+
+
+@pytest.mark.parametrize("mode", ["observe", "hide-gpu"])
+def test_frozen_worker_ignores_device_check(monkeypatch, mode, tmp_path):
+    import os
+    import runpy
+    import sys
+
+    from capture_runtime.config import worker_child_environment
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")
+    monkeypatch.setenv("CAPTURE_SMOKE_WORKER_MIRROR_OPT_IN", "1")
+    monkeypatch.setenv("CAPTURE_TEST_SPEECH_DEVICE_CHECK", mode)
+    for base in (None, {}):
+        child = worker_child_environment(base)
+        assert "CAPTURE_TEST_SPEECH_DEVICE_CHECK" not in child
+        assert "CAPTURE_SMOKE_WORKER_MIRROR_OPT_IN" not in child
+        assert "CUDA_VISIBLE_DEVICES" not in child
+    worker = runpy.run_path(speech_main.__file__)
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "2"
+    assert worker["TeaAsrAdapter"] is TeaAsrAdapter
+    assert not (tmp_path / "speech-device-check.txt").exists()
