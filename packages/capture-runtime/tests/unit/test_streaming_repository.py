@@ -14,6 +14,7 @@ from capture_runtime.capture.domain.size_policy import (
     SourceSizePolicy,
 )
 from capture_runtime.capture.infrastructure.streaming_repository import (
+    StreamingIdempotencyConflictError,
     StreamingRecordNotFoundError,
     StreamingRepository,
     StreamingTransitionError,
@@ -150,14 +151,20 @@ def test_streaming_repository_prunes_expired_terminal_capture_and_ingestion(
 
 
 def _ready_ingestion(
-    repository: StreamingRepository, source: bytes, *, client_request_id: str
+    repository: StreamingRepository,
+    source: bytes,
+    *,
+    client_request_id: str,
+    kind: CaptureSourceKind = CaptureSourceKind.RECORDING,
+    file_name: str = "sample.pdf",
+    media_type: str = "application/pdf",
 ) -> str:
     ingestion = repository.create_ingestion(
         OpenIngestionRequest(
-            kind="recording",
+            kind=kind,
             client_request_id=client_request_id,
-            file_name="sample.pdf",
-            media_type="application/pdf",
+            file_name=file_name,
+            media_type=media_type,
             total_bytes=len(source),
             source_sha256=hashlib.sha256(source).hexdigest(),
         )
@@ -1261,7 +1268,7 @@ def test_startup_failed_source_remains_protected_by_active_capture(tmp_path):
 
 
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
-@pytest.mark.parametrize("recovery", ["restart", "operation", "events", "damaged-tail"])
+@pytest.mark.parametrize("recovery", ["restart", "operation", "lookup", "events", "damaged-tail"])
 def test_terminal_event_repair(tmp_path, monkeypatch, status, recovery):
     def repository_at_root():
         repo = StreamingRepository(
@@ -1299,6 +1306,12 @@ def test_terminal_event_repair(tmp_path, monkeypatch, status, recovery):
             stream.write(b'{"sequence":')
     if recovery in {"restart", "damaged-tail"}:
         repository = repository_at_root()
+    elif recovery == "lookup":
+        key = repository.capture_request(capture).client_request_id
+        recovered = repository.get_capture_by_client_request_id(key)
+        assert recovered.capture_id == capture
+        assert recovered.last_event_sequence == previous + 1
+        assert capture not in repository._terminal_event_pending
     elif recovery == "operation":
         repository.get_capture(capture)
     events = repository.read_events(capture, after_sequence=0)
@@ -1606,3 +1619,87 @@ def test_interrupted_ingestion_preserves_historical_kind(
     after.pop("expiresAt")
     historical.pop("expiresAt")
     assert after == historical
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_request_lookup_after_restart_does_not_extend_retention(
+    tmp_path: Path, required: bool
+) -> None:
+    clock = MutableClock()
+    repository = StreamingRepository(
+        tmp_path, clock=clock, retention_hours=24, policy=_DEFAULT_POLICY
+    )
+    repository.initialize()
+    ingestion_id = _ready_ingestion(repository, b"audio", client_request_id="upload")
+    request = StartCapture(
+        client_request_id="retained",
+        ingestion_id=ingestion_id,
+        structuring_mode=StructuringMode.HOST,
+        require_speech_recognition_gpu=required,
+    )
+    capture_id = repository.create_capture(request).capture_id
+    repository.cancel_capture(capture_id)
+    terminal = repository.get_capture(capture_id)
+    repository.delete_ingestion(ingestion_id)
+    metadata = tmp_path / "captures" / capture_id / "metadata.json"
+    payload = json.loads(metadata.read_text(encoding="utf-8"))
+    assert payload["request"]["requireSpeechRecognitionGpu"] is required
+    if not required:
+        del payload["request"]["requireSpeechRecognitionGpu"]
+        metadata.write_text(json.dumps(payload), encoding="utf-8")
+
+    restarted = StreamingRepository(
+        tmp_path, clock=clock, retention_hours=24, policy=_DEFAULT_POLICY
+    )
+    restarted.initialize()
+    assert restarted.capture_request(capture_id) == request
+    assert restarted.create_capture(request) == terminal
+    clock.current += timedelta(hours=23, minutes=59)
+    restarted.prune_expired()
+    assert restarted.get_capture_by_client_request_id("retained") == terminal
+    clock.current += timedelta(minutes=2)
+    restarted.prune_expired()
+    with pytest.raises(StreamingRecordNotFoundError):
+        restarted.get_capture_by_client_request_id("retained")
+    assert not metadata.exists()
+
+
+def test_unfinalized_source_on_either_side_cannot_establish_a_match(tmp_path: Path) -> None:
+    repository = StreamingRepository(
+        tmp_path, clock=MutableClock(), retention_hours=24, policy=_DEFAULT_POLICY
+    )
+    repository.initialize()
+    source = b"audio"
+    pending, _ = _open(repository, source)
+    ready = _ready_ingestion(
+        repository,
+        source,
+        client_request_id="ready",
+        file_name="sample.mp3",
+        media_type="audio/mpeg",
+    )
+    for original, replacement in ((pending, ready), (ready, pending)):
+        capture_id = _start(repository, original, original)
+        with pytest.raises(StreamingIdempotencyConflictError) as conflict:
+            _start(repository, replacement, original)
+        assert type(conflict.value) is StreamingIdempotencyConflictError
+        assert repository.get_capture_by_client_request_id(original).capture_id == capture_id
+
+
+def test_matching_digest_alone_does_not_establish_source_identity(tmp_path: Path) -> None:
+    repository = StreamingRepository(
+        tmp_path, clock=MutableClock(), retention_hours=24, policy=_DEFAULT_POLICY
+    )
+    repository.initialize()
+    original = _ready_ingestion(repository, b"data", client_request_id="original")
+    _start(repository, original, "capture")
+    changed_kind = _ready_ingestion(
+        repository, b"data", client_request_id="kind", kind=CaptureSourceKind.PDF
+    )
+    changed_type = _ready_ingestion(
+        repository, b"data", client_request_id="type", media_type="audio/mpeg"
+    )
+    for replacement in (changed_kind, changed_type):
+        with pytest.raises(StreamingIdempotencyConflictError) as conflict:
+            _start(repository, replacement, "capture")
+        assert type(conflict.value) is StreamingIdempotencyConflictError

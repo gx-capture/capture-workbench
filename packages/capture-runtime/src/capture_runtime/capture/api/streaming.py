@@ -21,6 +21,7 @@ from capture_runtime.capture.domain.size_policy import (
     IngestionSourceSizeExceededError,
 )
 from capture_runtime.capture.infrastructure.streaming_repository import (
+    CaptureIngestionMismatchError,
     StreamingIdempotencyConflictError,
     StreamingPartialNotFoundError,
     StreamingRecordNotFoundError,
@@ -67,6 +68,7 @@ _DIGEST = re.compile(r"^sha-256=([0-9a-f]{64})$")
 def register_streaming_routes(router: APIRouter, dependencies: RuntimeDependencies) -> None:
     service = dependencies.streaming_capture_service
     _register_ingestion_routes(router, service)
+    _register_capture_request_routes(router, service)
     _register_capture_operation_routes(router, service)
     _register_structuring_routes(router, service, dependencies.structuring_session_service)
     _register_capture_result_and_cleanup_routes(router, service)
@@ -205,6 +207,31 @@ def _register_ingestion_chunk_route(router: APIRouter, service: StreamingCapture
             ) from error
 
 
+def _register_capture_request_routes(router: APIRouter, service: StreamingCaptureService) -> None:
+    @router.get("/captures/by-client-request-id", response_model=CaptureOperation)
+    async def get_capture_by_client_request_id(
+        key: Annotated[str, Header(alias="X-Idempotency-Key", min_length=1, max_length=128)],
+    ) -> CaptureOperation:
+        try:
+            return service.get_capture_by_client_request_id(key)
+        except StreamingRecordNotFoundError as error:
+            raise ApiProblem(
+                404, "capture_not_found", "Streaming capture was not found."
+            ) from error
+
+    @router.delete("/captures/by-client-request-id", status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_capture_by_client_request_id(
+        key: Annotated[str, Header(alias="X-Idempotency-Key", min_length=1, max_length=128)],
+    ) -> Response:
+        try:
+            await service.delete_capture_by_client_request_id(key)
+        except StreamingRecordNotFoundError as error:
+            raise ApiProblem(
+                404, "capture_not_found", "Streaming capture was not found."
+            ) from error
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 def _register_capture_operation_routes(router: APIRouter, service: StreamingCaptureService) -> None:
     start_capture_use_case = service.start_capture_use_case
     cancel_capture_use_case = service.cancel_capture_use_case
@@ -223,6 +250,12 @@ def _register_capture_operation_routes(router: APIRouter, service: StreamingCapt
         _require_matching_idempotency_key(idempotency_key, request.client_request_id)
         try:
             return start_capture_use_case.execute(request)
+        except CaptureIngestionMismatchError as error:
+            raise ApiProblem(
+                409,
+                "capture_ingestion_mismatch",
+                "The same capture used a different ingestion of the same source.",
+            ) from error
         except StreamingRecordNotFoundError as error:
             raise ApiProblem(404, "ingestion_not_found", "Ingestion was not found.") from error
         except StreamingIdempotencyConflictError as error:

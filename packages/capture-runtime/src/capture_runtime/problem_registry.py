@@ -124,6 +124,12 @@ DEFAULT_PROBLEM_REGISTRY = ProblemRegistry(
             "Idempotency key conflicts with an existing request.",
             "conflict",
         ),
+        _definition(
+            "capture_ingestion_mismatch",
+            409,
+            "The same capture used a different ingestion of the same source.",
+            "conflict",
+        ),
         _definition("capture_not_found", 404, "Capture operation was not found.", "not_found"),
         _definition("raw_unavailable", 409, "Raw extraction is not available.", "conflict"),
         _definition(
@@ -362,6 +368,16 @@ DEFAULT_FAILURE_CODE_REGISTRY = FailureCodeRegistry(
         _failure(
             "invalid_spoken_language",
             "A spoken language is valid only for recordings.",
+            retryable=False,
+        ),
+        _failure(
+            "invalid_speech_recognition_gpu_requirement",
+            "GPU speech recognition can only be required for recordings.",
+            retryable=False,
+        ),
+        _failure(
+            "speech_recognition_gpu_unavailable",
+            "Speech recognition cannot run on a GPU.",
             retryable=False,
         ),
         # Capture: extraction

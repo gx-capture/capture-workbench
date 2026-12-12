@@ -233,6 +233,13 @@ def test_runtime_asset_matches_contract_set_and_exact_digest() -> None:
         schema for schema in contract_set.bundle["schemas"] if schema["name"] == "RuntimeReady"
     )["schema"]
     assert "schemaSha256" not in ready_schema["properties"]
+    start = next(
+        schema for schema in contract_set.bundle["schemas"] if schema["name"] == "StartCapture"
+    )["schema"]
+    requirement = start["properties"]["requireSpeechRecognitionGpu"]
+    assert requirement["type"] == "boolean"
+    assert requirement["default"] is False
+    assert "requireSpeechRecognitionGpu" not in start["required"]
 
 
 def test_generator_prunes_and_flags_stale_schema_files(tmp_path: Path) -> None:

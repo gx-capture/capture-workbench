@@ -32,7 +32,7 @@ def test_default_contract_set_is_deterministic_and_covers_v2() -> None:
     assert first.sha256 == hashlib.sha256(first.bundle_bytes).hexdigest()
     assert first.index["sha256"] == first.sha256
     assert {surface["id"] for surface in first.bundle["surfaces"]} == {"v2"}
-    assert len(first.bundle["operations"]) == 32
+    assert len(first.bundle["operations"]) == 34
     assert {operation["surface"] for operation in first.bundle["operations"]} == {"v2"}
     assert any(
         operation["path"] == "/v2/captures/{capture_id}/events"
@@ -123,6 +123,9 @@ def test_http_problems_and_job_failure_codes_are_separate_catalogues() -> None:
         "installation_io_failed",
         "runtime_restarted",
     } <= failures
+    assert "capture_ingestion_mismatch" in problems
+    assert "invalid_speech_recognition_gpu_requirement" in failures
+    assert "speech_recognition_gpu_unavailable" in failures
     assert "uninstall_failed" in problems
     # Codes only older runtimes wrote are read under their current names and
     # are in neither published catalogue.
@@ -313,3 +316,16 @@ def test_contract_set_does_not_change_with_the_release_version() -> None:
             RuntimeReady.model_validate(
                 ready.model_dump(mode="json", by_alias=True) | {"runtimeVersion": invalid}
             )
+
+
+def test_capture_request_lookup_contract() -> None:
+    operations = {op["id"]: op for op in load_contract_set().bundle["operations"]}
+    assert "capture_ingestion_mismatch" in operations["v2.captures.start"]["problems"]
+    for method, status, schema in (("GET", 200, "CaptureOperation"), ("DELETE", 204, None)):
+        operation = operations[f"v2.captures.{method.lower()}ByClientRequestId"]
+        assert operation["method"] == method
+        assert operation["path"] == "/v2/captures/by-client-request-id"
+        assert operation["requiredHeaders"] == ("X-Idempotency-Key",)
+        assert operation["responseStatusCodes"] == (status,)
+        assert operation["responseSchema"] == schema
+        assert {"capture_not_found", "validation_error"} <= set(operation["problems"])

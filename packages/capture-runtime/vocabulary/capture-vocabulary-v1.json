@@ -710,6 +710,13 @@
       "retired": false
     },
     {
+      "id": "ProblemCode.capture_ingestion_mismatch",
+      "label": "問題代碼：capture_ingestion_mismatch",
+      "codeName": "ProblemCode.capture_ingestion_mismatch",
+      "enum": { "enumId": "ProblemCode", "value": "capture_ingestion_mismatch" },
+      "retired": false
+    },
+    {
       "id": "ProblemCode.ingestion_delete_rejected",
       "label": "問題代碼：ingestion_delete_rejected",
       "codeName": "ProblemCode.ingestion_delete_rejected",
@@ -2030,6 +2037,20 @@
       "label": "失敗代碼：invalid_speaker_identification",
       "codeName": "FailureCode.invalid_speaker_identification",
       "enum": { "enumId": "FailureCode", "value": "invalid_speaker_identification" },
+      "retired": false
+    },
+    {
+      "id": "FailureCode.invalid_speech_recognition_gpu_requirement",
+      "label": "失敗代碼：invalid_speech_recognition_gpu_requirement",
+      "codeName": "FailureCode.invalid_speech_recognition_gpu_requirement",
+      "enum": { "enumId": "FailureCode", "value": "invalid_speech_recognition_gpu_requirement" },
+      "retired": false
+    },
+    {
+      "id": "FailureCode.speech_recognition_gpu_unavailable",
+      "label": "失敗代碼：speech_recognition_gpu_unavailable",
+      "codeName": "FailureCode.speech_recognition_gpu_unavailable",
+      "enum": { "enumId": "FailureCode", "value": "speech_recognition_gpu_unavailable" },
       "retired": false
     },
     {

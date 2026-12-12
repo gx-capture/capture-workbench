@@ -80,6 +80,10 @@ class StreamingIdempotencyConflictError(ValueError):
     pass
 
 
+class CaptureIngestionMismatchError(StreamingIdempotencyConflictError):
+    """The same capture used a different ingestion of the same source."""
+
+
 StreamingTransitionError = CaptureTransitionError
 
 
@@ -397,9 +401,11 @@ class StreamingRepository:
             existing_id = self._capture_idempotency.get(request.client_request_id)
             if existing_id is not None:
                 existing = self._captures[existing_id]
-                if existing.request != request:
-                    raise StreamingIdempotencyConflictError(request.client_request_id)
-                return existing.operation
+                if existing.request == request:
+                    return existing.operation
+                if self._matches_replacement_ingestion(existing, request):
+                    raise CaptureIngestionMismatchError(request.client_request_id)
+                raise StreamingIdempotencyConflictError(request.client_request_id)
             ingestion = self._get_ingestion(request.ingestion_id)
             now = self._clock.now()
             capture_id = str(uuid4())
@@ -420,6 +426,34 @@ class StreamingRepository:
             self._persist_capture(record)
             self.append_event(capture_id, event_type=CaptureEventType.ACCEPTED, stage="queued")
             return self._captures[capture_id].operation
+
+    def _matches_replacement_ingestion(
+        self, existing: _CaptureRecord, request: StartCapture
+    ) -> bool:
+        original = existing.request
+        if request.model_copy(update={"ingestion_id": original.ingestion_id}) != original:
+            return False
+        # A legacy projection can infer a kind without a recorded kind or ingestion.
+        if existing.stored_kind is None and original.ingestion_id.lower() not in self._ingestions:
+            return False
+        source = existing.operation.source
+        replacement = self._ingestions.get(request.ingestion_id.lower())
+        return (
+            source is not None
+            and replacement is not None
+            and replacement.ingestion_id != original.ingestion_id.lower()
+            and replacement.status is IngestionStatus.READY
+            and replacement.request.kind == existing.operation.kind
+            and replacement.finalized_sha256 is not None
+            and self._source_for(replacement) == source
+        )
+
+    def get_capture_by_client_request_id(self, client_request_id: str) -> CaptureOperation:
+        with self._lock:
+            capture_id = self._capture_idempotency.get(client_request_id)
+            if capture_id is None:
+                raise StreamingRecordNotFoundError(client_request_id)
+            return self.get_capture(capture_id)
 
     def get_capture(self, capture_id: str) -> CaptureOperation:
         with self._lock:
@@ -1117,6 +1151,7 @@ class StreamingRepository:
 
 
 __all__ = [
+    "CaptureIngestionMismatchError",
     "StreamingIdempotencyConflictError",
     "StreamingPartialNotFoundError",
     "StreamingRecordNotFoundError",

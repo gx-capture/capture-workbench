@@ -121,6 +121,8 @@ EXPECTED_RETRYABLE: dict[str, bool | None] = {
     "invalid_expected_terms": False,
     "invalid_pdf_page_selection": False,
     "invalid_speaker_identification": False,
+    "invalid_speech_recognition_gpu_requirement": False,
+    "speech_recognition_gpu_unavailable": False,
     "invalid_spoken_language": False,
     # Capture: extraction
     "capture_interrupted": True,

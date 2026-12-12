@@ -837,6 +837,7 @@ class StartCapture(StrictModel):
     # Recordings only: label who speaks each segment. Needs the speaker-diarization
     # unit, and the capture reports no partial transcript while it runs.
     identify_speakers: bool = False
+    require_speech_recognition_gpu: bool = Field(default=False, strict=True)
     # Recordings only: the language spoken in the recording. Omit it for Chinese, the
     # speech model's default.
     spoken_language: SpokenLanguage | None = None

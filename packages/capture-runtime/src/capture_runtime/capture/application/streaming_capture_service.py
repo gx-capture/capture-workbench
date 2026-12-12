@@ -230,6 +230,9 @@ class StreamingCaptureService:
             await asyncio.wait(tasks)
         self.repository.delete_ingestion(normalized)
 
+    def get_capture_by_client_request_id(self, client_request_id: str) -> CaptureOperation:
+        return self.repository.get_capture_by_client_request_id(client_request_id)
+
     def get_capture(self, capture_id: str) -> CaptureOperation:
         return self.repository.get_capture(capture_id)
 
@@ -415,6 +418,10 @@ class StreamingCaptureService:
             message="Host structuring output failed strict schema or provenance validation.",
             idempotency_key=idempotency_key,
         )
+
+    async def delete_capture_by_client_request_id(self, client_request_id: str) -> None:
+        capture_id = self.get_capture_by_client_request_id(client_request_id).capture_id
+        await self.delete_capture(capture_id)
 
     async def delete_capture(self, capture_id: str) -> None:
         normalized = self.repository.get_capture(capture_id).capture_id

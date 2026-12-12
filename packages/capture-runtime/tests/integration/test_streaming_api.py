@@ -1826,8 +1826,9 @@ def test_cancel_before_host_ocr_checkpoint_publishes_no_execution_proof(
     assert sink.proofs == []
 
 
+@pytest.mark.parametrize("by_request", [False, True])
 def test_delete_before_host_ocr_checkpoint_publishes_no_execution_proof(
-    client: TestClient,
+    client: TestClient, by_request: bool
 ) -> None:
     service = client.app.state.streaming_capture_service
     sink = InMemoryOcrExecutionEvidenceSink()
@@ -1843,7 +1844,13 @@ def test_delete_before_host_ocr_checkpoint_publishes_no_execution_proof(
 
     assert extractor.entered.wait(timeout=5)
     assert service.get_capture(capture_id).status is CaptureStatus.EXTRACTING
-    deleted = client.delete(f"/v2/captures/{capture_id}")
+    if by_request:
+        deleted = client.delete(
+            "/v2/captures/by-client-request-id",
+            headers={"X-Idempotency-Key": "host-ocr-delete-before-checkpoint-capture"},
+        )
+    else:
+        deleted = client.delete(f"/v2/captures/{capture_id}")
     assert deleted.status_code == 204, deleted.text
     assert extractor.finished.wait(timeout=5)
 
@@ -3345,3 +3352,114 @@ def test_streaming_api_readiness_reports_configured_max_upload_bytes(
         ready = client.get("/v2/health/ready")
         assert ready.status_code == 200, ready.text
         assert ready.json()["capabilities"]["maxUploadBytes"] == custom_limit
+
+
+_BY_REQUEST = "/v2/captures/by-client-request-id"
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+def test_capture_request_header_validation_and_unknown_key(client: TestClient, method: str) -> None:
+    unauthorized = client.request(
+        method,
+        _BY_REQUEST,
+        headers={"Authorization": "Bearer invalid-token", "X-Idempotency-Key": "unknown"},
+    )
+    assert unauthorized.status_code == 401
+    for headers in ({}, {"X-Idempotency-Key": ""}, {"X-Idempotency-Key": "x" * 129}):
+        response = client.request(method, _BY_REQUEST, headers=headers)
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "validation_error"
+    unknown = client.request(method, _BY_REQUEST, headers={"X-Idempotency-Key": "x" * 128})
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == "capture_not_found"
+
+
+def test_recover_lost_start_after_terminal_ingestion_cleanup(client: TestClient) -> None:
+    source = b"%PDF-1.7 recovery"
+    original = _finalized_pdf_ingestion(client, source, "original")
+    key = "host/request?1"
+    headers = {"X-Idempotency-Key": key}
+    body = {
+        "clientRequestId": key,
+        "ingestionId": original,
+        "structuringMode": "host",
+        # Invalid for a PDF, giving a deterministic terminal failure.
+        "expectedTerms": ["private-term"],
+    }
+    assert client.post("/v2/captures", json=body, headers=headers).status_code == 202
+    found = client.get(_BY_REQUEST, headers=headers)
+    assert found.status_code == 200
+    capture_id = found.json()["captureId"]
+    _wait_for_capture_status(
+        client.app.state.streaming_capture_service, capture_id, CaptureStatus.FAILED
+    )
+    terminal = client.get(f"/v2/captures/{capture_id}").json()
+    assert client.delete(f"/v2/ingestions/{original}").status_code == 204
+    replay = {**body, "requireSpeechRecognitionGpu": False}
+    assert client.post("/v2/captures", json=replay, headers=headers).json() == terminal
+
+    replacement = _finalized_pdf_ingestion(client, source, "original")
+    retry = {**replay, "ingestionId": replacement}
+    conflict = client.post("/v2/captures", json=retry, headers=headers)
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "capture_ingestion_mismatch"
+    recovered = client.get(_BY_REQUEST, headers=headers)
+    assert recovered.json() == terminal
+    assert "private-term" not in recovered.text
+    assert "expectedTerms" not in recovered.text
+
+    for change in (
+        {"structuringMode": "runtime"},
+        {"targetLanguage": "en"},
+        {"spokenLanguage": "zh"},
+        {"expectedTerms": ["another-term"]},
+        {"identifySpeakers": True},
+        {"requireSpeechRecognitionGpu": True},
+        {"pdfPageNumbers": [1]},
+    ):
+        rejected = client.post("/v2/captures", json={**retry, **change}, headers=headers)
+        assert rejected.status_code == 409
+        assert rejected.json()["error"]["code"] == "idempotency_conflict"
+
+    changed_name = _finalized_pdf_ingestion(client, source, "renamed")
+    assert client.delete(f"/v2/ingestions/{replacement}").status_code == 204
+    changed_bytes = _finalized_pdf_ingestion(client, b"%PDF-1.7 RECOVERY", "original")
+    for change in (
+        {"ingestionId": changed_name},
+        {"ingestionId": changed_bytes},
+        {"ingestionId": replacement},
+    ):
+        rejected = client.post("/v2/captures", json={**retry, **change}, headers=headers)
+        assert rejected.status_code == 409
+        assert rejected.json()["error"]["code"] == "idempotency_conflict"
+
+    deleted = client.delete(_BY_REQUEST, headers=headers)
+    assert deleted.status_code == 204 and deleted.content == b""
+    assert client.get(_BY_REQUEST, headers=headers).status_code == 404
+    assert client.delete(_BY_REQUEST, headers=headers).status_code == 404
+    assert client.get(f"/v2/captures/{capture_id}").status_code == 404
+
+
+def test_delete_by_request_preserves_shared_upload_and_releases_key(client: TestClient) -> None:
+    ingestion_id, _ = _open(client)
+
+    def start(key: str) -> str:
+        response = client.post(
+            "/v2/captures",
+            json={"clientRequestId": key, "ingestionId": ingestion_id, "structuringMode": "host"},
+            headers={"X-Idempotency-Key": key},
+        )
+        assert response.status_code == 202
+        return response.json()["captureId"]
+
+    first = start("first")
+    second = start("second")
+    headers = {"X-Idempotency-Key": "first"}
+    assert client.delete(_BY_REQUEST, headers=headers).status_code == 204
+    assert client.get(f"/v2/captures/{second}").status_code == 200
+    new = start("first")
+    assert new != first
+    assert client.get(_BY_REQUEST, headers=headers).json()["captureId"] == new
+    assert client.delete(_BY_REQUEST, headers=headers).status_code == 204
+    assert client.delete(f"/v2/captures/{second}").status_code == 204
+    assert client.get(f"/v2/ingestions/{ingestion_id}").status_code == 404
