@@ -23,6 +23,7 @@ import {
   CaptureRuntimeCompatibilityError,
   CaptureRuntimeError,
   CaptureRuntimeProtocolError,
+  CaptureTransportError,
 } from './errors';
 import { InMemoryRuntimeTransport, assertLoopbackBaseUrl } from './transport';
 import * as publicSdk from './index';
@@ -2197,12 +2198,12 @@ describe('a pull session names the device its provider ran on', () => {
 describe('a start whose response was lost', () => {
   const body = new TextEncoder().encode('audio');
   const digest = createHash('sha256').update(body).digest('hex');
-  const replacement = (status: 'open' | 'ready', received: number) => ({
+  const replacement = (status: 'open' | 'ready', received: number, fileName = 'meeting.m4a') => ({
     protocolVersion: '2',
     kind: 'recording',
     ingestionId: 'ingestion-new',
     status,
-    fileName: 'meeting.m4a',
+    fileName,
     mediaType: 'audio/mp4',
     totalBytes: body.byteLength,
     receivedBytes: received,
@@ -2213,6 +2214,12 @@ describe('a start whose response was lost', () => {
     finalizedSha256: status === 'ready' ? digest : null,
     expiresAt: '2026-01-01T00:00:00Z',
   });
+  const originalSource = {
+    sha256: digest,
+    fileName: 'meeting.m4a',
+    mediaType: 'audio/mp4',
+    bytes: body.byteLength,
+  };
   const original = (overrides: Record<string, unknown> = {}) => ({
     protocolVersion: '2',
     captureId: 'capture-original',
@@ -2221,12 +2228,7 @@ describe('a start whose response was lost', () => {
     status: 'completed',
     partialRevision: 2,
     lastEventSequence: 7,
-    source: {
-      sha256: digest,
-      fileName: 'meeting.m4a',
-      mediaType: 'audio/mp4',
-      bytes: body.byteLength,
-    },
+    source: originalSource,
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:01:00Z',
     completedAt: '2026-01-01T00:01:00Z',
@@ -2234,6 +2236,7 @@ describe('a start whose response was lost', () => {
   });
   const problem = (status: number, code: string) =>
     Response.json({ error: { code, message: code } }, { status });
+  const mismatch = () => problem(409, 'capture_ingestion_mismatch');
   const upload = {
     fileName: 'meeting.m4a',
     body,
@@ -2241,80 +2244,96 @@ describe('a start whose response was lost', () => {
     sourceKind: 'recording' as const,
     clientRequestId: 'recording-reference-1',
   };
+  const cleanup = 'DELETE /v2/ingestions/ingestion-new';
+  const lookupLine = 'GET /v2/captures/by-client-request-id';
 
-  function runtime(handlers: {
+  interface RuntimeScript {
     readonly start: (request: RuntimeTransportRequest) => Response;
     readonly lookup?: (request: RuntimeTransportRequest) => Response;
     readonly deleteIngestion?: () => Response;
-  }) {
+    readonly chunk?: () => Response;
+    readonly finalize?: () => Response;
+    /** The open returns the earlier, already uploaded ingestion of this request id. */
+    readonly reused?: boolean;
+    /** The file name the runtime echoes for the new ingestion. */
+    readonly echoedFileName?: string;
+    readonly maxRetries?: number;
+  }
+
+  function runtime(script: RuntimeScript) {
     const log: string[] = [];
     const headers: Record<string, string | null> = {};
+    const signals: Record<string, AbortSignal | undefined> = {};
     const starts: Record<string, unknown>[] = [];
     const record = (request: RuntimeTransportRequest) => {
       const line = `${request.method ?? 'GET'} ${request.path}`;
       log.push(line);
       headers[line] = new Headers(request.headers).get('X-Idempotency-Key');
+      signals[line] = request.signal;
     };
+    const route = (
+      method: RuntimeTransportRequest['method'],
+      path: string | RegExp,
+      handle: (request: RuntimeTransportRequest) => Response,
+    ) => ({
+      method,
+      path,
+      handle: (request: RuntimeTransportRequest) => {
+        record(request);
+        return handle(request);
+      },
+    });
+    const size = body.byteLength;
     const transport = new InMemoryRuntimeTransport(
       withDiscovery([
-        {
-          method: 'POST',
-          path: '/v2/ingestions',
-          handle: (request) => {
-            record(request);
-            return Response.json(replacement('open', 0), { status: 201 });
-          },
-        },
-        {
-          method: 'PUT',
-          path: '/v2/ingestions/ingestion-new/chunks/0',
-          handle: (request) => {
-            record(request);
-            return Response.json(replacement('open', body.byteLength));
-          },
-        },
-        {
-          method: 'POST',
-          path: '/v2/ingestions/ingestion-new/finalize',
-          handle: (request) => {
-            record(request);
-            return Response.json(replacement('ready', body.byteLength));
-          },
-        },
-        {
-          method: 'POST',
-          path: '/v2/captures',
-          handle: (request) => {
-            record(request);
-            starts.push(JSON.parse(String(request.body)) as Record<string, unknown>);
-            return handlers.start(request);
-          },
-        },
-        {
-          method: 'GET',
-          path: '/v2/captures/by-client-request-id',
-          handle: (request) => {
-            record(request);
-            return handlers.lookup?.(request) ?? problem(404, 'capture_not_found');
-          },
-        },
-        {
-          method: 'DELETE',
-          path: /^\/v2\/(?:ingestions|captures)\//u,
-          handle: (request) => {
-            record(request);
-            return handlers.deleteIngestion?.() ?? new Response(null, { status: 204 });
-          },
-        },
+        route('POST', '/v2/ingestions', () =>
+          Response.json(
+            script.reused
+              ? replacement('ready', size, script.echoedFileName)
+              : replacement('open', 0, script.echoedFileName),
+            { status: 201 },
+          ),
+        ),
+        route('PUT', '/v2/ingestions/ingestion-new/chunks/0', () =>
+          script.chunk?.() ?? Response.json(replacement('open', size, script.echoedFileName)),
+        ),
+        route('POST', '/v2/ingestions/ingestion-new/finalize', () =>
+          script.finalize?.() ??
+          Response.json(replacement('ready', size, script.echoedFileName)),
+        ),
+        route('POST', '/v2/captures', (request) => {
+          starts.push(JSON.parse(String(request.body)) as Record<string, unknown>);
+          return script.start(request);
+        }),
+        route(
+          'GET',
+          '/v2/captures/by-client-request-id',
+          (request) => script.lookup?.(request) ?? problem(404, 'capture_not_found'),
+        ),
+        route(
+          'DELETE',
+          /^\/v2\/(?:ingestions|captures)\//u,
+          () => script.deleteIngestion?.() ?? new Response(null, { status: 204 }),
+        ),
       ]),
     );
-    const client = new CaptureRuntimeClient({ baseUrl: 43123, transport, maxRetries: 0 });
-    return { client, log, headers, starts };
+    const client = new CaptureRuntimeClient({
+      baseUrl: 43123,
+      transport,
+      maxRetries: script.maxRetries ?? 0,
+    });
+    return { client, log, headers, signals, starts };
   }
+
+  const failureOf = (promise: Promise<unknown>) => promise.catch((error: unknown) => error);
 
   it('asks for speech recognition on the GPU only when told', async () => {
     const { client, starts } = runtime({
-      start: () => Response.json(original({ status: 'queued', ingestionId: 'ingestion-new', completedAt: null }), { status: 202 }),
+      start: () =>
+        Response.json(
+          original({ status: 'queued', ingestionId: 'ingestion-new', completedAt: null }),
+          { status: 202 },
+        ),
     });
 
     await client.startCapture({ ...upload, requireSpeechRecognitionGpu: true });
@@ -2326,9 +2345,9 @@ describe('a start whose response was lost', () => {
     expect(starts[2]).not.toHaveProperty('requireSpeechRecognitionGpu');
   });
 
-  it('returns the earlier capture and deletes only the new ingestion', async () => {
-    const { client, log, headers } = runtime({
-      start: () => problem(409, 'capture_ingestion_mismatch'),
+  it('returns the earlier capture and deletes only the refused ingestion', async () => {
+    const { client, log, headers, signals } = runtime({
+      start: mismatch,
       lookup: () => Response.json(original()),
     });
 
@@ -2341,51 +2360,127 @@ describe('a start whose response was lost', () => {
       'PUT /v2/ingestions/ingestion-new/chunks/0',
       'POST /v2/ingestions/ingestion-new/finalize',
       'POST /v2/captures',
-      'GET /v2/captures/by-client-request-id',
-      'DELETE /v2/ingestions/ingestion-new',
+      lookupLine,
+      cleanup,
     ]);
     expect(headers['POST /v2/captures']).toBe('recording-reference-1');
-    expect(headers['GET /v2/captures/by-client-request-id']).toBe('recording-reference-1');
+    expect(headers[lookupLine]).toBe('recording-reference-1');
+    expect(signals[cleanup]).toBeUndefined();
   });
 
-  it('keeps the recovered capture when deleting the new ingestion fails', async () => {
+  it('accepts the file name the runtime trimmed', async () => {
+    const { client } = runtime({ start: mismatch, lookup: () => Response.json(original()) });
+
+    await expect(
+      client.startCapture({ ...upload, fileName: ' meeting.m4a ' }),
+    ).resolves.toMatchObject({ captureId: 'capture-original' });
+  });
+
+  it.each([
+    ['answers 503', () => problem(503, 'internal_error')],
+    [
+      'fails to connect',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+    ],
+  ])('keeps the recovered capture when the cleanup %s, and tries it once', async (_name, fail) => {
     const { client, log } = runtime({
-      start: () => problem(409, 'capture_ingestion_mismatch'),
+      start: mismatch,
       lookup: () => Response.json(original({ status: 'extracting', completedAt: null })),
-      deleteIngestion: () => problem(500, 'internal_error'),
+      deleteIngestion: fail,
+      maxRetries: 2,
     });
 
     await expect(client.startCapture(upload)).resolves.toMatchObject({
       captureId: 'capture-original',
       status: 'extracting',
     });
-    expect(log[log.length - 1]).toBe('DELETE /v2/ingestions/ingestion-new');
+    expect(log.filter((line) => line === cleanup)).toEqual([cleanup]);
   });
 
   it.each([
-    ['an ordinary conflict', 409, 'idempotency_conflict'],
-    ['a server failure', 500, 'internal_error'],
     ['a missing ingestion', 404, 'ingestion_not_found'],
-  ])('passes %s through and deletes the new ingestion', async (_name, status, code) => {
+    ['an invalid request', 422, 'validation_error'],
+  ])('deletes its new ingestion when the runtime refuses the start for %s', async (_name, status, code) => {
     const { client, log } = runtime({ start: () => problem(status, code) });
 
-    const failure = await client.startCapture(upload).catch((error: unknown) => error);
+    const failure = await failureOf(client.startCapture(upload));
 
     expect(failure).toBeInstanceOf(CaptureRemoteError);
-    expect(failure).not.toBeInstanceOf(CaptureRecoveryError);
     expect((failure as CaptureRemoteError).code).toBe(code);
-    expect(log.slice(3)).toEqual(['POST /v2/captures', 'DELETE /v2/ingestions/ingestion-new']);
+    expect(log.slice(3)).toEqual(['POST /v2/captures', cleanup]);
   });
 
-  it('keeps the start failure when deleting the new ingestion fails too', async () => {
-    const { client } = runtime({
-      start: () => problem(409, 'idempotency_conflict'),
-      deleteIngestion: () => problem(500, 'internal_error'),
+  it.each([
+    ['an ordinary conflict', () => problem(409, 'idempotency_conflict'), 'idempotency_conflict'],
+    ['a server failure', () => problem(500, 'internal_error'), 'internal_error'],
+    [
+      'a lost response',
+      () => {
+        throw new CaptureTransportError('Capture Runtime transport request failed.');
+      },
+      'transport_error',
+    ],
+  ])('keeps the ingestion after %s of the start, which a capture may use', async (_name, start, code) => {
+    const { client, log } = runtime({ start });
+
+    const failure = await failureOf(client.startCapture(upload));
+
+    expect(failure).not.toBeInstanceOf(CaptureRecoveryError);
+    expect((failure as CaptureRuntimeError).code).toBe(code);
+    expect(log.slice(3)).toEqual(['POST /v2/captures']);
+  });
+
+  it.each([
+    ['an ordinary conflict of the start', { start: () => problem(409, 'idempotency_conflict') }],
+    ['a refused start', { start: () => problem(422, 'validation_error') }],
+    [
+      'a failed finalize',
+      {
+        start: () => problem(500, 'internal_error'),
+        finalize: () => problem(422, 'validation_error'),
+      },
+    ],
+  ])('never deletes an ingestion the open reused, after %s', async (_name, script) => {
+    const { client, log } = runtime({ ...script, reused: true });
+
+    await expect(client.startCapture(upload)).rejects.toBeInstanceOf(CaptureRemoteError);
+    expect(log).not.toContain('PUT /v2/ingestions/ingestion-new/chunks/0');
+    expect(log.some((line) => line.startsWith('DELETE'))).toBe(false);
+  });
+
+  it.each([
+    ['chunk', { chunk: mismatch }],
+    ['finalize', { finalize: mismatch }],
+  ])('does not recover a mismatch the %s answers, and deletes its new ingestion', async (_name, script) => {
+    const { client, log } = runtime({ start: () => problem(500, 'never sent'), ...script });
+
+    const failure = await failureOf(client.startCapture(upload));
+
+    expect(failure).not.toBeInstanceOf(CaptureRecoveryError);
+    expect((failure as CaptureRemoteError).code).toBe('capture_ingestion_mismatch');
+    expect(log).not.toContain('POST /v2/captures');
+    expect(log).not.toContain(lookupLine);
+    expect(log[log.length - 1]).toBe(cleanup);
+  });
+
+  it.each([
+    ['answers 500', () => problem(500, 'internal_error')],
+    [
+      'fails to connect',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+    ],
+  ])('keeps the start failure when the cleanup %s', async (_name, fail) => {
+    const { client, log } = runtime({
+      start: () => problem(422, 'validation_error'),
+      deleteIngestion: fail,
     });
 
-    await expect(client.startCapture(upload)).rejects.toMatchObject({
-      code: 'idempotency_conflict',
-    });
+    await expect(client.startCapture(upload)).rejects.toMatchObject({ code: 'validation_error' });
+    expect(log[log.length - 1]).toBe(cleanup);
   });
 
   it('passes an authentication failure of the start through without a lookup', async () => {
@@ -2394,19 +2489,32 @@ describe('a start whose response was lost', () => {
     await expect(client.startCapture(upload)).rejects.toBeInstanceOf(
       CaptureAuthenticationError,
     );
-    expect(log).not.toContain('GET /v2/captures/by-client-request-id');
+    expect(log).not.toContain(lookupLine);
+  });
+
+  it('passes an authentication failure of the lookup through after the cleanup', async () => {
+    const { client, log } = runtime({ start: mismatch, lookup: () => problem(401, 'unauthorized') });
+
+    const failure = await failureOf(client.startCapture(upload));
+
+    expect(failure).toBeInstanceOf(CaptureAuthenticationError);
+    expect(failure).not.toBeInstanceOf(CaptureRecoveryError);
+    expect(log.slice(-2)).toEqual([lookupLine, cleanup]);
   });
 
   it.each([
-    ['is gone', () => problem(404, 'capture_not_found'), 'capture_not_found'],
-    ['fails', () => problem(503, 'runtime_unavailable'), 'runtime_unavailable'],
-  ])('reports a recovery failure when the lookup %s', async (_name, lookup, lookupCode) => {
-    const { client, log } = runtime({
-      start: () => problem(409, 'capture_ingestion_mismatch'),
-      lookup,
-    });
+    ['is gone', () => problem(404, 'capture_not_found'), 'capture_not_found', undefined],
+    ['fails', () => problem(503, 'runtime_unavailable'), 'runtime_unavailable', undefined],
+    [
+      'is gone and the cleanup fails',
+      () => problem(404, 'capture_not_found'),
+      'capture_not_found',
+      () => problem(500, 'internal_error'),
+    ],
+  ])('reports a recovery failure when the lookup %s', async (_name, lookup, lookupCode, deleteIngestion) => {
+    const { client, log } = runtime({ start: mismatch, lookup, deleteIngestion });
 
-    const failure = await client.startCapture(upload).catch((error: unknown) => error);
+    const failure = await failureOf(client.startCapture(upload));
 
     expect(failure).toBeInstanceOf(CaptureRecoveryError);
     const recovery = failure as CaptureRecoveryError;
@@ -2414,59 +2522,94 @@ describe('a start whose response was lost', () => {
     expect(recovery.conflict.code).toBe('capture_ingestion_mismatch');
     expect((recovery.lookupError as CaptureRuntimeError).code).toBe(lookupCode);
     expect(log.filter((line) => line === 'POST /v2/captures')).toHaveLength(1);
-    expect(log[log.length - 1]).toBe('DELETE /v2/ingestions/ingestion-new');
+    expect(log[log.length - 1]).toBe(cleanup);
   });
 
   it.each([
-    ['different content', { source: { ...original().source, sha256: 'c'.repeat(64) } }],
-    ['a different size', { source: { ...original().source, bytes: body.byteLength + 1 } }],
-    ['a different file name', { source: { ...original().source, fileName: 'other.m4a' } }],
-    ['a different media type', { source: { ...original().source, mediaType: 'audio/mpeg' } }],
-    ['a different source kind', { kind: 'pdf' }],
-    ['no source', { source: null }],
-  ])('refuses a capture with %s and deletes the new ingestion', async (_name, overrides) => {
+    ['different content', { source: { ...originalSource, sha256: 'c'.repeat(64) } }, undefined],
+    ['a different size', { source: { ...originalSource, bytes: body.byteLength + 1 } }, undefined],
+    ['a different file name', { source: { ...originalSource, fileName: 'other.m4a' } }, undefined],
+    ['a different media type', { source: { ...originalSource, mediaType: 'audio/mpeg' } }, undefined],
+    ['a different source kind', { kind: 'pdf' }, undefined],
+    ['no source', { source: null }, undefined],
+    [
+      'the name the runtime echoed but not the upload’s',
+      { source: { ...originalSource, fileName: 'other.m4a' } },
+      'other.m4a',
+    ],
+  ])('refuses a capture with %s and deletes the refused ingestion', async (_name, overrides, echoedFileName) => {
     const { client, log } = runtime({
-      start: () => problem(409, 'capture_ingestion_mismatch'),
+      start: mismatch,
       lookup: () => Response.json(original(overrides)),
+      echoedFileName,
     });
 
-    const failure = await client.startCapture(upload).catch((error: unknown) => error);
+    const failure = await failureOf(client.startCapture(upload));
 
     expect(failure).toBeInstanceOf(CaptureRecoveryError);
     expect((failure as CaptureRecoveryError).conflict.code).toBe('capture_ingestion_mismatch');
     expect((failure as CaptureRecoveryError).lookupError).toBeUndefined();
-    expect(log.slice(4)).toEqual([
-      'GET /v2/captures/by-client-request-id',
-      'DELETE /v2/ingestions/ingestion-new',
-    ]);
+    expect(log.slice(4)).toEqual([lookupLine, cleanup]);
   });
 
-  it('does not delete the ingestion the runtime names as the original', async () => {
+  it('still refuses another source when the cleanup fails', async () => {
     const { client, log } = runtime({
-      start: () => problem(409, 'capture_ingestion_mismatch'),
-      lookup: () => Response.json(original({ ingestionId: 'ingestion-new' })),
+      start: mismatch,
+      lookup: () => Response.json(original({ source: { ...originalSource, bytes: 1 } })),
+      deleteIngestion: () => problem(500, 'internal_error'),
     });
 
     await expect(client.startCapture(upload)).rejects.toBeInstanceOf(CaptureRecoveryError);
-    expect(log.some((line) => line.startsWith('DELETE'))).toBe(false);
+    expect(log[log.length - 1]).toBe(cleanup);
   });
 
-  it('passes an abort during the lookup through and still deletes the new ingestion', async () => {
+  it.each(['ingestion-new', 'INGESTION-NEW'])(
+    'does not delete the ingestion the runtime names as the original (%s)',
+    async (ingestionId) => {
+      const { client, log } = runtime({
+        start: mismatch,
+        lookup: () => Response.json(original({ ingestionId })),
+      });
+
+      await expect(client.startCapture(upload)).rejects.toBeInstanceOf(CaptureRecoveryError);
+      expect(log.some((line) => line.startsWith('DELETE'))).toBe(false);
+    },
+  );
+
+  it('passes an abort during the lookup through and cleans up without the signal', async () => {
     const controller = new AbortController();
     const aborted = new DOMException('The operation was aborted.', 'AbortError');
-    const { client, log } = runtime({
-      start: () => problem(409, 'capture_ingestion_mismatch'),
+    const { client, log, signals } = runtime({
+      start: mismatch,
       lookup: () => {
         controller.abort();
         throw aborted;
       },
     });
 
+    await expect(client.startCapture({ ...upload, signal: controller.signal })).rejects.toBe(
+      aborted,
+    );
+    expect(log.filter((line) => line === 'POST /v2/captures')).toHaveLength(1);
+    expect(log[log.length - 1]).toBe(cleanup);
+    expect(signals[lookupLine]).toBe(controller.signal);
+    expect(signals[cleanup]).toBeUndefined();
+  });
+
+  it('reports a failed lookup as a recovery failure even if the caller aborts during the cleanup', async () => {
+    const controller = new AbortController();
+    const { client } = runtime({
+      start: mismatch,
+      lookup: () => problem(503, 'runtime_unavailable'),
+      deleteIngestion: () => {
+        controller.abort();
+        return new Response(null, { status: 204 });
+      },
+    });
+
     await expect(
       client.startCapture({ ...upload, signal: controller.signal }),
-    ).rejects.toBe(aborted);
-    expect(log.filter((line) => line === 'POST /v2/captures')).toHaveLength(1);
-    expect(log[log.length - 1]).toBe('DELETE /v2/ingestions/ingestion-new');
+    ).rejects.toBeInstanceOf(CaptureRecoveryError);
   });
 
   it('finds and deletes a capture by its client request id', async () => {
@@ -2481,11 +2624,8 @@ describe('a start whose response was lost', () => {
     await expect(
       client.deleteCaptureByClientRequestId('recording-reference-1'),
     ).resolves.toBeUndefined();
-    expect(log).toEqual([
-      'GET /v2/captures/by-client-request-id',
-      'DELETE /v2/captures/by-client-request-id',
-    ]);
-    expect(headers['GET /v2/captures/by-client-request-id']).toBe('recording-reference-1');
+    expect(log).toEqual([lookupLine, 'DELETE /v2/captures/by-client-request-id']);
+    expect(headers[lookupLine]).toBe('recording-reference-1');
     expect(headers['DELETE /v2/captures/by-client-request-id']).toBe('recording-reference-1');
   });
 });

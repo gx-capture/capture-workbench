@@ -48,8 +48,8 @@ ingestion of the same source and the runtime refuses it with
 
 1. looks the capture up once with `GET /v2/captures/by-client-request-id`;
 2. checks its source (digest, size, file name, media type and kind) against
-   this upload;
-3. deletes the new ingestion, never the recovered capture or its ingestion;
+   this upload and the runtime's record of it;
+3. deletes the refused ingestion, never the recovered capture or its ingestion;
 4. returns the recovered capture, whatever its status, including `completed`
    and `failed`.
 
@@ -60,6 +60,15 @@ capture again. Every other conflict (`idempotency_conflict`), authentication
 failures and aborts reach the caller unchanged. Between the 409 and the lookup
 the request id can be released (deleted or pruned) and reused by another start;
 the source check is what guards against returning that capture.
+
+When a start fails for any other reason, the client deletes the ingestion only
+when this call created it and no capture can be using it: the failure came
+before the start was sent, or the runtime refused the start with a 4xx other
+than a conflict. It keeps the ingestion after `idempotency_conflict`, a 5xx,
+a lost response or an abort after the start was sent, and never deletes an
+ingestion the open returned from an earlier attempt with the same request id;
+the runtime's ingestion expiry removes what is left. The cleanup is one request
+without retries, and its failure never replaces the original error.
 
 A host can also find or delete the capture of a request id directly:
 

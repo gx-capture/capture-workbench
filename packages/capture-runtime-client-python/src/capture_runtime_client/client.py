@@ -16,7 +16,9 @@ from pydantic import ValidationError
 from ._capture_recovery import (
     CAPTURE_BY_CLIENT_REQUEST_ID_PATH,
     RejectedStart,
+    is_definite_rejection,
     is_ingestion_mismatch,
+    is_new_ingestion,
     recover_started_capture,
 )
 from ._discovery import (
@@ -282,9 +284,11 @@ class CaptureRuntimeClient:
     def start_capture(self, upload: CaptureUpload, *, client_request_id: str) -> CaptureOperation:
         """Upload a file through a chunked ingestion and start its capture.
 
-        Chunks stay within the readiness ``maxChunkBytes``. The ingestion is
-        deleted if any step, including the start itself, fails; a failure of
-        that deletion never replaces the original error.
+        Chunks stay within the readiness ``maxChunkBytes``. A failure deletes
+        the ingestion only when this call created it and no capture can be using
+        it: the start was never sent, or the runtime refused it with a 4xx other
+        than a conflict. A failure of that deletion never replaces the original
+        error, and an interrupt is never followed by a network cleanup.
 
         When the runtime refuses the start with ``409 capture_ingestion_mismatch``
         (an earlier start with this ``client_request_id`` used another ingestion
@@ -314,6 +318,7 @@ class CaptureRuntimeClient:
             ),
             Ingestion,
         )
+        created = is_new_ingestion(ingestion)
         starting = False
         try:
             ingestion = self._send_chunks(ingestion, content)
@@ -340,11 +345,21 @@ class CaptureRuntimeClient:
             # Only the start itself is recovered; an upload step never is.
             if starting and isinstance(error, CaptureRuntimeError) and is_ingestion_mismatch(error):
                 return recover_started_capture(
-                    RejectedStart(kind, digest, len(content), ingestion, error),
+                    RejectedStart(
+                        kind=kind,
+                        file_name=upload.file_name,
+                        media_type=upload.media_type,
+                        digest=digest,
+                        byte_length=len(content),
+                        replacement=ingestion,
+                        conflict=error,
+                    ),
                     lookup=lambda: self.get_capture_by_client_request_id(client_request_id),
                     delete_replacement=lambda: self._delete_ingestion_quietly(replacement_id),
                 )
-            self._delete_ingestion_quietly(replacement_id)
+            # Delete only an ingestion this call created that no capture can use.
+            if created and (not starting or is_definite_rejection(error)):
+                self._delete_ingestion_quietly(replacement_id)
             raise
 
     def _send_chunks(self, ingestion: Ingestion, content: bytes) -> Ingestion:

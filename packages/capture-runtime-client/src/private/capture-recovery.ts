@@ -2,6 +2,7 @@ import type {
   CaptureOperation,
   CaptureUpload,
   Ingestion,
+  RuntimeTransport,
   RuntimeTransportRequest,
 } from '../contracts.js';
 import {
@@ -16,12 +17,12 @@ type RuntimeJson = <T>(
   model?: RuntimeResponseModel,
 ) => Promise<T>;
 
-/** What the client knows about the upload whose start the runtime rejected. */
+/** What the client knows about the upload whose start the runtime refused. */
 export interface RejectedStart {
   readonly upload: CaptureUpload;
   readonly digest: string;
   readonly byteLength: number;
-  /** The ingestion this call created and finalized; the runtime refused to start it. */
+  /** The ingestion this call finalized; the runtime refused to start it. */
   readonly replacement: Ingestion;
   /** The runtime's `409 capture_ingestion_mismatch`. */
   readonly conflict: CaptureRuntimeError;
@@ -40,6 +41,31 @@ export function isIngestionMismatch(error: unknown): error is CaptureRuntimeErro
   );
 }
 
+/**
+ * Whether the runtime certainly refused a request without binding anything to
+ * it: a 4xx answer other than a conflict. A 5xx answer, a transport failure,
+ * an abort or an unreadable answer leaves open that a capture now uses the
+ * ingestion, and so does `idempotency_conflict`, whose ingestion may be the
+ * original capture's.
+ */
+export function isDefiniteRejection(error: unknown): boolean {
+  return (
+    error instanceof CaptureRuntimeError &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500 &&
+    error.statusCode !== 409
+  );
+}
+
+/**
+ * Whether the runtime answered the ingestion open with a new ingestion. The
+ * open is keyed by the client request id, so a retry gets back the earlier
+ * ingestion, which an earlier capture may use; that one is never deleted.
+ */
+export function isNewIngestion(opened: Ingestion): boolean {
+  return opened.status === 'open' && opened.receivedBytes === 0;
+}
+
 /** A request to the capture a start request created, keyed by its client request id. */
 export function captureByClientRequestId(
   clientRequestId: string,
@@ -55,33 +81,39 @@ export function captureByClientRequestId(
 }
 
 /**
- * Delete an ingestion this call created, without the caller's signal so an
- * abort still cleans up. A failure here never replaces the caller's error.
+ * Delete an ingestion this call created: one request, no retries, and without
+ * the caller's signal so an abort still cleans up. A failure here never
+ * replaces the caller's error; the runtime's ingestion expiry is the fallback.
  */
 export async function deleteIngestionQuietly(
-  json: RuntimeJson,
+  transport: RuntimeTransport,
   ingestionId: string,
 ): Promise<void> {
-  await json({
-    path: `/v2/ingestions/${encodeURIComponent(ingestionId)}`,
-    method: 'DELETE',
-  }).catch(() => undefined);
+  try {
+    const response = await transport.request({
+      path: `/v2/ingestions/${encodeURIComponent(ingestionId)}`,
+      method: 'DELETE',
+    });
+    await response.body?.cancel().catch(() => undefined);
+  } catch {
+    // Best effort only.
+  }
 }
 
 /**
  * Return the capture an earlier start with the same client request id created,
- * after the runtime refused this call's replacement ingestion. One lookup, no
- * new start. The replacement ingestion is deleted; the recovered capture and
- * its own ingestion are left alone. Aborts and authentication failures of the
- * lookup propagate as they are; every other doubt is a `CaptureRecoveryError`.
+ * after the runtime refused this call's ingestion. One lookup, no new start.
+ * The refused ingestion is deleted; the recovered capture and its own
+ * ingestion are left alone. Aborts and authentication failures of the lookup
+ * propagate as they are; every other doubt is a `CaptureRecoveryError`.
  */
 export async function recoverStartedCapture(
-  json: RuntimeJson,
+  context: { readonly json: RuntimeJson; readonly transport: RuntimeTransport },
   rejected: RejectedStart,
 ): Promise<CaptureOperation> {
   let recovered: CaptureOperation;
   try {
-    recovered = await json<CaptureOperation>(
+    recovered = await context.json<CaptureOperation>(
       captureByClientRequestId(
         rejected.upload.clientRequestId,
         'GET',
@@ -90,50 +122,54 @@ export async function recoverStartedCapture(
       'CaptureOperation',
     );
   } catch (error) {
-    await deleteIngestionQuietly(json, rejected.replacement.ingestionId);
-    if (rejected.upload.signal?.aborted || error instanceof CaptureAuthenticationError)
-      throw error;
+    // Read before the cleanup: an abort during the cleanup does not make a
+    // failed lookup an aborted one.
+    const aborted = rejected.upload.signal?.aborted === true;
+    await deleteIngestionQuietly(context.transport, rejected.replacement.ingestionId);
+    if (aborted || error instanceof CaptureAuthenticationError) throw error;
     throw new CaptureRecoveryError(
       'The capture this request started earlier could not be found.',
       rejected.conflict,
       error,
     );
   }
-  // A runtime that names the replacement as the original contradicts its own
-  // conflict; deleting that ingestion could remove the recovered capture's source.
-  if (recovered.ingestionId !== rejected.replacement.ingestionId)
-    await deleteIngestionQuietly(json, rejected.replacement.ingestionId);
+  // A runtime that names the refused ingestion as the original contradicts its
+  // own conflict; deleting that ingestion could remove the recovered capture's source.
+  if (!sameIngestion(recovered.ingestionId, rejected.replacement.ingestionId))
+    await deleteIngestionQuietly(context.transport, rejected.replacement.ingestionId);
   const doubt = sourceDoubt(recovered, rejected);
-  if (doubt !== undefined)
-    throw new CaptureRecoveryError(doubt, rejected.conflict);
+  if (doubt !== undefined) throw new CaptureRecoveryError(doubt, rejected.conflict);
   return recovered;
+}
+
+function sameIngestion(left: string, right: string): boolean {
+  return left.toLowerCase() === right.toLowerCase();
 }
 
 /**
  * Why the recovered capture may not be this upload's, or `undefined`. Between
  * the conflict and the lookup the request id can be released and reused, so
- * the source check is the guard.
+ * the source check is the guard. File name and media type are compared with
+ * both the upload and the runtime's record of it (the runtime trims them).
  */
 function sourceDoubt(
   recovered: CaptureOperation,
   rejected: RejectedStart,
 ): string | undefined {
-  const { replacement } = rejected;
-  if (recovered.ingestionId === replacement.ingestionId)
+  const { replacement, upload } = rejected;
+  if (sameIngestion(recovered.ingestionId, replacement.ingestionId))
     return 'The runtime named the refused ingestion as the original capture.';
-  if (recovered.kind !== rejected.upload.sourceKind || recovered.kind !== replacement.kind)
+  if (recovered.kind !== upload.sourceKind || recovered.kind !== replacement.kind)
     return 'The capture found for this request id has a different source kind.';
   const source = recovered.source;
-  if (!source)
-    return 'The capture found for this request id does not name its source.';
-  if (
-    source.sha256.toLowerCase() !== rejected.digest ||
-    source.bytes !== rejected.byteLength
-  )
+  if (!source) return 'The capture found for this request id does not name its source.';
+  if (source.sha256.toLowerCase() !== rejected.digest || source.bytes !== rejected.byteLength)
     return 'The capture found for this request id has different content.';
+  const fileNames = [upload.fileName.trim(), replacement.fileName];
+  const mediaTypes = [(upload.mediaType ?? 'application/octet-stream').trim(), replacement.mediaType];
   if (
-    source.fileName !== replacement.fileName ||
-    source.mediaType !== replacement.mediaType
+    fileNames.some((name) => name !== source.fileName) ||
+    mediaTypes.some((type) => type !== source.mediaType)
   )
     return 'The capture found for this request id has a different file name or media type.';
   return undefined;

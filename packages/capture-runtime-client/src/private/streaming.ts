@@ -4,6 +4,7 @@ import type {
   CaptureUpload,
   Ingestion,
   RuntimeDiscovery,
+  RuntimeTransport,
   RuntimeTransportRequest,
 } from '../contracts.js';
 import {
@@ -21,7 +22,9 @@ import {
 } from './codec-plumbing.js';
 import {
   deleteIngestionQuietly,
+  isDefiniteRejection,
   isIngestionMismatch,
+  isNewIngestion,
   recoverStartedCapture,
 } from './capture-recovery.js';
 
@@ -37,6 +40,7 @@ interface CaptureRequestContext {
   readonly json: RuntimeJson;
   readonly discover: (signal?: AbortSignal) => Promise<RuntimeDiscovery>;
   readonly request: (request: RuntimeTransportRequest) => Promise<Response>;
+  readonly transport: RuntimeTransport;
 }
 
 /**
@@ -46,12 +50,16 @@ interface CaptureRequestContext {
  * When the runtime refuses the start with `409 capture_ingestion_mismatch`
  * (an earlier start with this `clientRequestId` used another ingestion of the
  * same source, which may since have been deleted), the client looks that
- * capture up once, checks its source against this upload, deletes the new
+ * capture up once, checks its source against this upload, deletes the refused
  * ingestion and returns the earlier capture, whatever its status. Any doubt is
  * a `CaptureRecoveryError`; nothing is started again.
+ *
+ * Otherwise a failure deletes the ingestion only when this call created it and
+ * no capture can be using it: the start was never sent, or the runtime
+ * refused it with a 4xx other than a conflict.
  */
 export async function startCapture(
-  context: Pick<CaptureRequestContext, 'json' | 'discover'>,
+  context: Pick<CaptureRequestContext, 'json' | 'discover' | 'transport'>,
   upload: CaptureUpload,
 ): Promise<CaptureOperation> {
   const pdfPageNumbers = pdfPageSelection(upload.pdfPageNumbers);
@@ -63,21 +71,12 @@ export async function startCapture(
     openIngestionRequest(upload, bytes.byteLength, digest),
     'Ingestion',
   );
+  const created = isNewIngestion(ingestion);
   let starting = false;
   try {
     ingestion = await sendChunks({ json: context.json, signal: upload.signal, maxChunk }, ingestion, bytes);
     ingestion = await context.json<Ingestion>(
-      {
-        path: `/v2/ingestions/${encodeURIComponent(ingestion.ingestionId)}/finalize`,
-        method: 'POST',
-        signal: upload.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          protocolVersion: '2',
-          totalBytes: bytes.byteLength,
-          sha256: digest,
-        }),
-      },
+      finalizeRequest(upload, ingestion.ingestionId, bytes.byteLength, digest),
       'Ingestion',
     );
     starting = true;
@@ -89,7 +88,7 @@ export async function startCapture(
   } catch (error) {
     // Only the start itself is recovered; an upload step never is.
     if (starting && isIngestionMismatch(error)) {
-      return recoverStartedCapture(context.json, {
+      return recoverStartedCapture(context, {
         upload,
         digest,
         byteLength: bytes.byteLength,
@@ -97,9 +96,25 @@ export async function startCapture(
         conflict: error,
       });
     }
-    await deleteIngestionQuietly(context.json, ingestion.ingestionId);
+    if (created && (!starting || isDefiniteRejection(error)))
+      await deleteIngestionQuietly(context.transport, ingestion.ingestionId);
     throw error;
   }
+}
+
+function finalizeRequest(
+  upload: CaptureUpload,
+  ingestionId: string,
+  totalBytes: number,
+  digest: string,
+): RuntimeTransportRequest {
+  return {
+    path: `/v2/ingestions/${encodeURIComponent(ingestionId)}/finalize`,
+    method: 'POST',
+    signal: upload.signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ protocolVersion: '2', totalBytes, sha256: digest }),
+  };
 }
 
 function openIngestionRequest(

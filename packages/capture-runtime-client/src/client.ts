@@ -288,7 +288,7 @@ export class CaptureRuntimeClient {
    */
   startCapture(upload: CaptureUpload): Promise<CaptureOperation> {
     return startCaptureRequest(
-      { json: this.json.bind(this), discover: this.discover.bind(this) },
+      { json: this.json.bind(this), discover: this.discover.bind(this), transport: this.transport },
       upload,
     );
   }
