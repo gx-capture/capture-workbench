@@ -40,6 +40,8 @@ import {
   startCapture as startCaptureRequest,
 } from './private/streaming.js';
 import { requestWithRetry } from './private/transport-retry.js';
+import { captureByClientRequestId } from './private/capture-recovery.js';
+import { assertOpenStructuringSessionFields } from './private/structuring-requests.js';
 
 /**
  * Public framework-neutral facade for authenticated Capture Runtime v2 calls.
@@ -278,7 +280,12 @@ export class CaptureRuntimeClient {
     );
   }
 
-  /** Upload a file through a chunked ingestion and start its capture. */
+  /**
+   * Upload a file through a chunked ingestion and start its capture. A start
+   * the runtime refuses with `409 capture_ingestion_mismatch` returns the
+   * capture an earlier start with the same `clientRequestId` created, after
+   * one lookup and a source check; otherwise it throws `CaptureRecoveryError`.
+   */
   startCapture(upload: CaptureUpload): Promise<CaptureOperation> {
     return startCaptureRequest(
       { json: this.json.bind(this), discover: this.discover.bind(this) },
@@ -390,6 +397,34 @@ export class CaptureRuntimeClient {
       method: 'DELETE',
       signal,
     });
+  }
+
+  /**
+   * Read the capture a start request created, by that request's
+   * `clientRequestId`, whatever its status. The runtime answers
+   * `404 capture_not_found` once the capture is deleted or pruned. Reading it
+   * does not extend its retention.
+   */
+  getCaptureByClientRequestId(
+    clientRequestId: string,
+    signal?: AbortSignal,
+  ): Promise<CaptureOperation> {
+    return this.json(
+      captureByClientRequestId(clientRequestId, 'GET', signal),
+      'CaptureOperation',
+    );
+  }
+
+  /**
+   * Delete the capture a start request created, by that request's
+   * `clientRequestId`, exactly as `deleteCapture` would: active work is
+   * cancelled first.
+   */
+  deleteCaptureByClientRequestId(
+    clientRequestId: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return this.json<void>(captureByClientRequestId(clientRequestId, 'DELETE', signal));
   }
 
   /**
@@ -548,38 +583,4 @@ function isTransport(
   value: CaptureRuntimeClientOptions | RuntimeTransport,
 ): value is RuntimeTransport {
   return typeof (value as RuntimeTransport).request === 'function';
-}
-
-const OPEN_STRUCTURING_SESSION_FIELDS: ReadonlySet<string> = new Set([
-  'protocolVersion',
-  'targetLanguage',
-  'profileId',
-  'providerCapability',
-  'schemaDialect',
-]);
-const PROVIDER_CAPABILITY_FIELDS: ReadonlySet<string> = new Set([
-  'provider',
-  'schemaDialect',
-]);
-
-/**
- * A variable can satisfy the request type and still carry fields the runtime
- * rejects, such as the retired `captureId`, `clientRequestId` and
- * `capability`: the route and the idempotency key now carry the first two.
- */
-function assertOpenStructuringSessionFields(request: OpenStructuringSession): void {
-  const capability = (request as { providerCapability?: unknown }).providerCapability;
-  const unknown = [
-    ...Object.keys(request).filter((field) => !OPEN_STRUCTURING_SESSION_FIELDS.has(field)),
-    ...(capability !== null && typeof capability === 'object'
-      ? Object.keys(capability)
-          .filter((field) => !PROVIDER_CAPABILITY_FIELDS.has(field))
-          .map((field) => `providerCapability.${field}`)
-      : []),
-  ];
-  if (unknown.length > 0) {
-    throw new CaptureRuntimeProtocolError(
-      `Structuring session request has fields outside the contract: ${unknown.join(', ')}.`,
-    );
-  }
 }

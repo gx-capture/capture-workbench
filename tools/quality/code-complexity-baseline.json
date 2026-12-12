@@ -403,7 +403,7 @@
     "rule": "max-lines",
     "file": "packages/capture-runtime-client/src/client.ts",
     "symbol": "<file>",
-    "value": 493
+    "value": 483
   },
   {
     "tool": "eslint",
@@ -502,13 +502,6 @@
     "file": "packages/capture-runtime-client/src/private/discovery.ts",
     "symbol": "validateContractBundle",
     "value": 174
-  },
-  {
-    "tool": "eslint",
-    "rule": "max-lines-per-function",
-    "file": "packages/capture-runtime-client/src/private/streaming.ts",
-    "symbol": "startCapture",
-    "value": 105
   },
   {
     "tool": "eslint",
@@ -914,7 +907,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/progressive_capture.py",
     "symbol": "ProgressiveCaptureProcessor.process",
-    "value": 28
+    "value": 25
   },
   {
     "tool": "ruff",
@@ -1299,7 +1292,7 @@
     "rule": "PLR0913",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/speech_recognition.py",
     "symbol": "TeaAsrAdapter.__init__",
-    "value": 16
+    "value": 15
   },
   {
     "tool": "ruff",
@@ -1523,7 +1516,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/progressive_capture.py",
     "symbol": "ProgressiveCaptureProcessor.process",
-    "value": 104
+    "value": 96
   },
   {
     "tool": "ruff",

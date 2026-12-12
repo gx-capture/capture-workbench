@@ -11,12 +11,14 @@ import {
   type CaptureEvent,
   type CaptureOperation,
   type RuntimeInstallation,
+  type RuntimeTransportRequest,
   type StructuringSession,
   type SubmitStructuringBatch,
 } from './contracts';
 import { decodeJson, type RuntimeResponseModel } from './codec';
 import {
   CaptureAuthenticationError,
+  CaptureRecoveryError,
   CaptureRemoteError,
   CaptureRuntimeCompatibilityError,
   CaptureRuntimeError,
@@ -2190,4 +2192,300 @@ describe('a pull session names the device its provider ran on', () => {
       );
     },
   );
+});
+
+describe('a start whose response was lost', () => {
+  const body = new TextEncoder().encode('audio');
+  const digest = createHash('sha256').update(body).digest('hex');
+  const replacement = (status: 'open' | 'ready', received: number) => ({
+    protocolVersion: '2',
+    kind: 'recording',
+    ingestionId: 'ingestion-new',
+    status,
+    fileName: 'meeting.m4a',
+    mediaType: 'audio/mp4',
+    totalBytes: body.byteLength,
+    receivedBytes: received,
+    contiguousBytes: received,
+    nextChunkIndex: received > 0 ? 1 : 0,
+    nextOffset: received,
+    sourceSha256: digest,
+    finalizedSha256: status === 'ready' ? digest : null,
+    expiresAt: '2026-01-01T00:00:00Z',
+  });
+  const original = (overrides: Record<string, unknown> = {}) => ({
+    protocolVersion: '2',
+    captureId: 'capture-original',
+    ingestionId: 'ingestion-original',
+    kind: 'recording',
+    status: 'completed',
+    partialRevision: 2,
+    lastEventSequence: 7,
+    source: {
+      sha256: digest,
+      fileName: 'meeting.m4a',
+      mediaType: 'audio/mp4',
+      bytes: body.byteLength,
+    },
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:01:00Z',
+    completedAt: '2026-01-01T00:01:00Z',
+    ...overrides,
+  });
+  const problem = (status: number, code: string) =>
+    Response.json({ error: { code, message: code } }, { status });
+  const upload = {
+    fileName: 'meeting.m4a',
+    body,
+    mediaType: 'audio/mp4',
+    sourceKind: 'recording' as const,
+    clientRequestId: 'recording-reference-1',
+  };
+
+  function runtime(handlers: {
+    readonly start: (request: RuntimeTransportRequest) => Response;
+    readonly lookup?: (request: RuntimeTransportRequest) => Response;
+    readonly deleteIngestion?: () => Response;
+  }) {
+    const log: string[] = [];
+    const headers: Record<string, string | null> = {};
+    const starts: Record<string, unknown>[] = [];
+    const record = (request: RuntimeTransportRequest) => {
+      const line = `${request.method ?? 'GET'} ${request.path}`;
+      log.push(line);
+      headers[line] = new Headers(request.headers).get('X-Idempotency-Key');
+    };
+    const transport = new InMemoryRuntimeTransport(
+      withDiscovery([
+        {
+          method: 'POST',
+          path: '/v2/ingestions',
+          handle: (request) => {
+            record(request);
+            return Response.json(replacement('open', 0), { status: 201 });
+          },
+        },
+        {
+          method: 'PUT',
+          path: '/v2/ingestions/ingestion-new/chunks/0',
+          handle: (request) => {
+            record(request);
+            return Response.json(replacement('open', body.byteLength));
+          },
+        },
+        {
+          method: 'POST',
+          path: '/v2/ingestions/ingestion-new/finalize',
+          handle: (request) => {
+            record(request);
+            return Response.json(replacement('ready', body.byteLength));
+          },
+        },
+        {
+          method: 'POST',
+          path: '/v2/captures',
+          handle: (request) => {
+            record(request);
+            starts.push(JSON.parse(String(request.body)) as Record<string, unknown>);
+            return handlers.start(request);
+          },
+        },
+        {
+          method: 'GET',
+          path: '/v2/captures/by-client-request-id',
+          handle: (request) => {
+            record(request);
+            return handlers.lookup?.(request) ?? problem(404, 'capture_not_found');
+          },
+        },
+        {
+          method: 'DELETE',
+          path: /^\/v2\/(?:ingestions|captures)\//u,
+          handle: (request) => {
+            record(request);
+            return handlers.deleteIngestion?.() ?? new Response(null, { status: 204 });
+          },
+        },
+      ]),
+    );
+    const client = new CaptureRuntimeClient({ baseUrl: 43123, transport, maxRetries: 0 });
+    return { client, log, headers, starts };
+  }
+
+  it('asks for speech recognition on the GPU only when told', async () => {
+    const { client, starts } = runtime({
+      start: () => Response.json(original({ status: 'queued', ingestionId: 'ingestion-new', completedAt: null }), { status: 202 }),
+    });
+
+    await client.startCapture({ ...upload, requireSpeechRecognitionGpu: true });
+    await client.startCapture({ ...upload, requireSpeechRecognitionGpu: false });
+    await client.startCapture(upload);
+
+    expect(starts[0]?.['requireSpeechRecognitionGpu']).toBe(true);
+    expect(starts[1]).not.toHaveProperty('requireSpeechRecognitionGpu');
+    expect(starts[2]).not.toHaveProperty('requireSpeechRecognitionGpu');
+  });
+
+  it('returns the earlier capture and deletes only the new ingestion', async () => {
+    const { client, log, headers } = runtime({
+      start: () => problem(409, 'capture_ingestion_mismatch'),
+      lookup: () => Response.json(original()),
+    });
+
+    const operation = await client.startCapture(upload);
+
+    expect(operation.captureId).toBe('capture-original');
+    expect(operation.status).toBe('completed');
+    expect(log).toEqual([
+      'POST /v2/ingestions',
+      'PUT /v2/ingestions/ingestion-new/chunks/0',
+      'POST /v2/ingestions/ingestion-new/finalize',
+      'POST /v2/captures',
+      'GET /v2/captures/by-client-request-id',
+      'DELETE /v2/ingestions/ingestion-new',
+    ]);
+    expect(headers['POST /v2/captures']).toBe('recording-reference-1');
+    expect(headers['GET /v2/captures/by-client-request-id']).toBe('recording-reference-1');
+  });
+
+  it('keeps the recovered capture when deleting the new ingestion fails', async () => {
+    const { client, log } = runtime({
+      start: () => problem(409, 'capture_ingestion_mismatch'),
+      lookup: () => Response.json(original({ status: 'extracting', completedAt: null })),
+      deleteIngestion: () => problem(500, 'internal_error'),
+    });
+
+    await expect(client.startCapture(upload)).resolves.toMatchObject({
+      captureId: 'capture-original',
+      status: 'extracting',
+    });
+    expect(log[log.length - 1]).toBe('DELETE /v2/ingestions/ingestion-new');
+  });
+
+  it.each([
+    ['an ordinary conflict', 409, 'idempotency_conflict'],
+    ['a server failure', 500, 'internal_error'],
+    ['a missing ingestion', 404, 'ingestion_not_found'],
+  ])('passes %s through and deletes the new ingestion', async (_name, status, code) => {
+    const { client, log } = runtime({ start: () => problem(status, code) });
+
+    const failure = await client.startCapture(upload).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(CaptureRemoteError);
+    expect(failure).not.toBeInstanceOf(CaptureRecoveryError);
+    expect((failure as CaptureRemoteError).code).toBe(code);
+    expect(log.slice(3)).toEqual(['POST /v2/captures', 'DELETE /v2/ingestions/ingestion-new']);
+  });
+
+  it('keeps the start failure when deleting the new ingestion fails too', async () => {
+    const { client } = runtime({
+      start: () => problem(409, 'idempotency_conflict'),
+      deleteIngestion: () => problem(500, 'internal_error'),
+    });
+
+    await expect(client.startCapture(upload)).rejects.toMatchObject({
+      code: 'idempotency_conflict',
+    });
+  });
+
+  it('passes an authentication failure of the start through without a lookup', async () => {
+    const { client, log } = runtime({ start: () => problem(401, 'unauthorized') });
+
+    await expect(client.startCapture(upload)).rejects.toBeInstanceOf(
+      CaptureAuthenticationError,
+    );
+    expect(log).not.toContain('GET /v2/captures/by-client-request-id');
+  });
+
+  it.each([
+    ['is gone', () => problem(404, 'capture_not_found'), 'capture_not_found'],
+    ['fails', () => problem(503, 'runtime_unavailable'), 'runtime_unavailable'],
+  ])('reports a recovery failure when the lookup %s', async (_name, lookup, lookupCode) => {
+    const { client, log } = runtime({
+      start: () => problem(409, 'capture_ingestion_mismatch'),
+      lookup,
+    });
+
+    const failure = await client.startCapture(upload).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(CaptureRecoveryError);
+    const recovery = failure as CaptureRecoveryError;
+    expect(recovery.code).toBe('capture_recovery_failed');
+    expect(recovery.conflict.code).toBe('capture_ingestion_mismatch');
+    expect((recovery.lookupError as CaptureRuntimeError).code).toBe(lookupCode);
+    expect(log.filter((line) => line === 'POST /v2/captures')).toHaveLength(1);
+    expect(log[log.length - 1]).toBe('DELETE /v2/ingestions/ingestion-new');
+  });
+
+  it.each([
+    ['different content', { source: { ...original().source, sha256: 'c'.repeat(64) } }],
+    ['a different size', { source: { ...original().source, bytes: body.byteLength + 1 } }],
+    ['a different file name', { source: { ...original().source, fileName: 'other.m4a' } }],
+    ['a different media type', { source: { ...original().source, mediaType: 'audio/mpeg' } }],
+    ['a different source kind', { kind: 'pdf' }],
+    ['no source', { source: null }],
+  ])('refuses a capture with %s and deletes the new ingestion', async (_name, overrides) => {
+    const { client, log } = runtime({
+      start: () => problem(409, 'capture_ingestion_mismatch'),
+      lookup: () => Response.json(original(overrides)),
+    });
+
+    const failure = await client.startCapture(upload).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(CaptureRecoveryError);
+    expect((failure as CaptureRecoveryError).conflict.code).toBe('capture_ingestion_mismatch');
+    expect((failure as CaptureRecoveryError).lookupError).toBeUndefined();
+    expect(log.slice(4)).toEqual([
+      'GET /v2/captures/by-client-request-id',
+      'DELETE /v2/ingestions/ingestion-new',
+    ]);
+  });
+
+  it('does not delete the ingestion the runtime names as the original', async () => {
+    const { client, log } = runtime({
+      start: () => problem(409, 'capture_ingestion_mismatch'),
+      lookup: () => Response.json(original({ ingestionId: 'ingestion-new' })),
+    });
+
+    await expect(client.startCapture(upload)).rejects.toBeInstanceOf(CaptureRecoveryError);
+    expect(log.some((line) => line.startsWith('DELETE'))).toBe(false);
+  });
+
+  it('passes an abort during the lookup through and still deletes the new ingestion', async () => {
+    const controller = new AbortController();
+    const aborted = new DOMException('The operation was aborted.', 'AbortError');
+    const { client, log } = runtime({
+      start: () => problem(409, 'capture_ingestion_mismatch'),
+      lookup: () => {
+        controller.abort();
+        throw aborted;
+      },
+    });
+
+    await expect(
+      client.startCapture({ ...upload, signal: controller.signal }),
+    ).rejects.toBe(aborted);
+    expect(log.filter((line) => line === 'POST /v2/captures')).toHaveLength(1);
+    expect(log[log.length - 1]).toBe('DELETE /v2/ingestions/ingestion-new');
+  });
+
+  it('finds and deletes a capture by its client request id', async () => {
+    const { client, log, headers } = runtime({
+      start: () => problem(500, 'internal_error'),
+      lookup: () => Response.json(original({ status: 'failed', completedAt: null })),
+    });
+
+    await expect(
+      client.getCaptureByClientRequestId('recording-reference-1'),
+    ).resolves.toMatchObject({ captureId: 'capture-original', status: 'failed' });
+    await expect(
+      client.deleteCaptureByClientRequestId('recording-reference-1'),
+    ).resolves.toBeUndefined();
+    expect(log).toEqual([
+      'GET /v2/captures/by-client-request-id',
+      'DELETE /v2/captures/by-client-request-id',
+    ]);
+    expect(headers['GET /v2/captures/by-client-request-id']).toBe('recording-reference-1');
+    expect(headers['DELETE /v2/captures/by-client-request-id']).toBe('recording-reference-1');
+  });
 });
