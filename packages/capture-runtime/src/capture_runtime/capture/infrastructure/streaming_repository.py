@@ -434,17 +434,20 @@ class StreamingRepository:
         if request.model_copy(update={"ingestion_id": original.ingestion_id}) != original:
             return False
         # A legacy projection can infer a kind without a recorded kind or ingestion.
-        if existing.stored_kind is None and original.ingestion_id.lower() not in self._ingestions:
-            return False
+        original_id = original.ingestion_id.lower()
+        if existing.stored_kind is None:
+            ingestion = self._ingestions.get(original_id)
+            if ingestion is None or ingestion.request.kind != existing.operation.kind:
+                return False
         source = existing.operation.source
         replacement = self._ingestions.get(request.ingestion_id.lower())
         return (
             source is not None
             and replacement is not None
-            and replacement.ingestion_id != original.ingestion_id.lower()
+            and replacement.ingestion_id.lower() != original_id
             and replacement.status is IngestionStatus.READY
             and replacement.request.kind == existing.operation.kind
-            and replacement.finalized_sha256 is not None
+            and replacement.finalized_sha256 == source.sha256
             and self._source_for(replacement) == source
         )
 
@@ -965,7 +968,9 @@ class StreamingRepository:
                 raise StreamingTransitionError("capture workers are still running")
             self._captures.pop(normalized, None)
             self._terminal_event_pending.discard(normalized)
-            self._capture_idempotency.pop(record.request.client_request_id, None)
+            key = record.request.client_request_id
+            if self._capture_idempotency.get(key) == normalized:
+                del self._capture_idempotency[key]
             directory = self._capture_directory(normalized)
             self._persistence.delete_capture_directory(directory)
             ingestion_id = record.operation.ingestion_id
@@ -1112,6 +1117,7 @@ class StreamingRepository:
     def _load_captures(self) -> bool:
         """Load captures; returns whether every capture directory could be loaded."""
         records, complete = self._persistence.load_captures(self._ingestions)
+        ambiguous: set[str] = set()
         for record in records:
             try:
                 ingestion_id = _identifier(record.operation.ingestion_id)
@@ -1144,9 +1150,15 @@ class StreamingRepository:
                 self._terminal_event_pending.add(record.operation.capture_id)
                 _LOGGER.warning("Startup terminal event recovery deferred after an I/O failure")
                 self._recovery_deferred.add(ingestion_id)
-            self._capture_idempotency[record.request.client_request_id] = (
-                record.operation.capture_id
-            )
+            key = record.request.client_request_id
+            if key in ambiguous:
+                continue
+            if key in self._capture_idempotency:
+                del self._capture_idempotency[key]
+                ambiguous.add(key)
+                _LOGGER.warning("Ambiguous client request ID omitted from capture index")
+            else:
+                self._capture_idempotency[key] = record.operation.capture_id
         return complete
 
 

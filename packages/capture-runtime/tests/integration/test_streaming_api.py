@@ -7,6 +7,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -26,6 +27,7 @@ from capture_runtime.capture.infrastructure.capture_extraction import (
 )
 from capture_runtime.capture.infrastructure.capture_worker_client import WorkerClient
 from capture_runtime.capture.infrastructure.source_sniffing import SniffedSource
+from capture_runtime.capture.infrastructure.streaming_repository import StreamingRecordNotFoundError
 from capture_runtime.clock import SystemClock
 from capture_runtime.config import RuntimeSettings
 from capture_runtime.contract_set import SCHEMA_DIALECT
@@ -503,6 +505,9 @@ class _GatedHostProofExtractor(_HostProofExtractor):
         super().__init__(text, with_projection=True)
         self.entered = threading.Event()
         self.release = threading.Event()
+        self.stopping = threading.Event()
+        self.allow_shutdown = threading.Event()
+        self.allow_shutdown.set()
         self.finished = threading.Event()
 
     async def extract(
@@ -521,6 +526,9 @@ class _GatedHostProofExtractor(_HostProofExtractor):
                 pdf_page_numbers=pdf_page_numbers,
             )
         finally:
+            self.stopping.set()
+            while not self.allow_shutdown.is_set():
+                await asyncio.sleep(0)
             self.finished.set()
 
 
@@ -1844,15 +1852,23 @@ def test_delete_before_host_ocr_checkpoint_publishes_no_execution_proof(
 
     assert extractor.entered.wait(timeout=5)
     assert service.get_capture(capture_id).status is CaptureStatus.EXTRACTING
-    if by_request:
-        deleted = client.delete(
-            "/v2/captures/by-client-request-id",
-            headers={"X-Idempotency-Key": "host-ocr-delete-before-checkpoint-capture"},
+    headers = {"X-Idempotency-Key": "host-ocr-delete-before-checkpoint-capture"}
+    path = f"/v2/captures/{capture_id}"
+    extractor.allow_shutdown.clear()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(
+            client.delete, _BY_REQUEST if by_request else path, headers=headers if by_request else {}
         )
-    else:
-        deleted = client.delete(f"/v2/captures/{capture_id}")
+        try:
+            assert extractor.stopping.wait(timeout=5)
+            assert not wait([pending], timeout=0.1).done
+        finally:
+            extractor.allow_shutdown.set()
+        deleted = pending.result(timeout=5)
     assert deleted.status_code == 204, deleted.text
-    assert extractor.finished.wait(timeout=5)
+    assert extractor.finished.is_set()
+    assert client.get(path).status_code == 404
+    assert client.get(_BY_REQUEST, headers=headers).status_code == 404
 
     assert sink.proofs == []
 
@@ -3438,6 +3454,47 @@ def test_recover_lost_start_after_terminal_ingestion_cleanup(client: TestClient)
     assert client.get(_BY_REQUEST, headers=headers).status_code == 404
     assert client.delete(_BY_REQUEST, headers=headers).status_code == 404
     assert client.get(f"/v2/captures/{capture_id}").status_code == 404
+
+
+def test_delete_by_request_keeps_original_target_across_worker_wait(client: TestClient) -> None:
+    service = client.app.state.streaming_capture_service
+    repository = service.repository
+    ingestion_id, _ = _open(client)
+    request = StartCapture(
+        client_request_id="reused", ingestion_id=ingestion_id, structuring_mode=StructuringMode.HOST
+    )
+    original = repository.create_capture(request).capture_id
+    repository.create_capture(request.model_copy(update={"client_request_id": "shared"}))
+
+    async def race() -> str:
+        stopping = asyncio.Event()
+        release = asyncio.Event()
+
+        async def worker() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopping.set()
+                await release.wait()
+
+        service._tasks[original] = asyncio.create_task(worker())
+        deletion = asyncio.create_task(service.delete_capture_by_client_request_id("reused"))
+        try:
+            await asyncio.wait_for(stopping.wait(), timeout=5)
+            repository.delete_capture(original)
+            replacement = repository.create_capture(request).capture_id
+        finally:
+            release.set()
+            service._tasks.pop(original, None)
+        with pytest.raises(StreamingRecordNotFoundError):
+            await asyncio.wait_for(deletion, timeout=5)
+        return replacement
+
+    replacement = asyncio.run(race())
+    assert replacement != original
+    found = client.get(_BY_REQUEST, headers={"X-Idempotency-Key": "reused"})
+    assert found.json()["captureId"] == replacement
+    assert client.get(f"/v2/captures/{replacement}").status_code == 200
 
 
 def test_delete_by_request_preserves_shared_upload_and_releases_key(client: TestClient) -> None:

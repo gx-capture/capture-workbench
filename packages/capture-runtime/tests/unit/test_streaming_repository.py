@@ -1686,6 +1686,82 @@ def test_unfinalized_source_on_either_side_cannot_establish_a_match(tmp_path: Pa
         assert repository.get_capture_by_client_request_id(original).capture_id == capture_id
 
 
+def test_ambiguous_restart_key_is_omitted_and_cleanup_preserves_reuse(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = MutableClock()
+    repository = StreamingRepository(
+        tmp_path, clock=clock, retention_hours=24, policy=_DEFAULT_POLICY
+    )
+    repository.initialize()
+    upload = _ready_ingestion(repository, b"data", client_request_id="upload")
+    key = "private-duplicate-key"
+    first = _start(repository, upload, key)
+    for other in ("second", "third"):
+        capture = _start(repository, upload, other)
+        path = tmp_path / "captures" / capture / "metadata.json"
+        payload = json.loads(path.read_bytes())
+        payload["request"]["clientRequestId"] = key
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    repository.initialize()
+    with pytest.raises(StreamingRecordNotFoundError):
+        repository.get_capture_by_client_request_id(key)
+    assert caplog.text.count("Ambiguous client request ID") == 1
+    assert key not in caplog.text
+    clock.current += timedelta(hours=23)
+    new = _start(repository, upload, key)
+    repository.delete_capture(first)
+    assert repository.get_capture_by_client_request_id(key).capture_id == new
+    clock.current += timedelta(hours=2)
+    repository.prune_expired()
+    assert repository.get_capture_by_client_request_id(key).capture_id == new
+
+
+@pytest.mark.parametrize("disagree", [False, True])
+def test_legacy_kind_requires_original_ingestion_agreement(tmp_path: Path, disagree: bool) -> None:
+    repository = StreamingRepository(
+        tmp_path, clock=MutableClock(), retention_hours=24, policy=_DEFAULT_POLICY
+    )
+    repository.initialize()
+    original = _ready_ingestion(
+        repository, b"data", client_request_id="original", kind=CaptureSourceKind.PDF
+    )
+    replacement = _ready_ingestion(repository, b"data", client_request_id="replacement")
+    capture = _start(repository, original, "capture")
+    path = tmp_path / "captures" / capture / "metadata.json"
+    payload = json.loads(path.read_bytes())
+    del payload["operation"]["kind"]
+    payload["operation"]["ingestionId"] = (replacement if disagree else original).upper()
+    payload["request"]["ingestionId"] = original.upper()
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    repository.initialize()
+    expected = CaptureSourceKind.RECORDING if disagree else CaptureSourceKind.PDF
+    assert repository.get_capture(capture).kind == expected
+    with pytest.raises(StreamingIdempotencyConflictError) as conflict:
+        _start(repository, replacement, "capture")
+    assert type(conflict.value) is StreamingIdempotencyConflictError
+
+
+@pytest.mark.parametrize("digest", ["malformed", "0" * 64])
+def test_invalid_replacement_digest_after_restart_is_a_conflict(tmp_path: Path, digest: str) -> None:
+    repository = StreamingRepository(
+        tmp_path, clock=MutableClock(), retention_hours=24, policy=_DEFAULT_POLICY
+    )
+    repository.initialize()
+    original = _ready_ingestion(repository, b"data", client_request_id="original")
+    _start(repository, original, "capture")
+    replacement = _ready_ingestion(repository, b"data", client_request_id="replacement")
+    path = tmp_path / "ingestions" / replacement / "metadata.json"
+    payload = json.loads(path.read_bytes())
+    payload["finalizedSha256"] = digest
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    repository.initialize()
+    with pytest.raises(StreamingIdempotencyConflictError) as conflict:
+        _start(repository, replacement, "capture")
+    assert type(conflict.value) is StreamingIdempotencyConflictError
+
+
 def test_matching_digest_alone_does_not_establish_source_identity(tmp_path: Path) -> None:
     repository = StreamingRepository(
         tmp_path, clock=MutableClock(), retention_hours=24, policy=_DEFAULT_POLICY
