@@ -13,6 +13,7 @@ from contextlib import suppress
 from functools import partial
 from typing import Any
 
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.worker_contracts import (
     MAX_WORKER_INPUT_BYTES,
     WORKER_PROTOCOL_VERSION,
@@ -28,6 +29,14 @@ WorkerHandler = Callable[[WorkerRequest, threading.Event, WorkerProgressReporter
 WorkerPreparer = Callable[[WorkerRequest], None]
 INPUT_POLL_SECONDS = 0.05
 INPUT_CHUNK_BYTES = 64 * 1024
+
+
+def _operation_failure(request_id: str, error: Exception) -> None:
+    if isinstance(error, SpeechGpuUnavailable):
+        _failure(request_id, error.code, str(error), retryable=error.retryable)
+        return
+    report_worker_error(error)
+    _failure(request_id, "worker_failed", "Worker operation failed.", retryable=True)
 
 
 def _write(response: WorkerResponse) -> None:
@@ -251,13 +260,7 @@ def serve(
         )
         code = 0
     except Exception as error:
-        report_worker_error(error)
-        _failure(
-            request.request_id,
-            "worker_failed",
-            "Worker operation failed.",
-            retryable=True,
-        )
+        _operation_failure(request.request_id, error)
         code = 1
     os._exit(code)
 
@@ -385,13 +388,7 @@ def _serve_persistent(handler: WorkerHandler, prepare: WorkerPreparer | None) ->
             )
             os._exit(0)
         except Exception as error:
-            report_worker_error(error)
-            _failure(
-                request.request_id,
-                "worker_failed",
-                "Worker operation failed.",
-                retryable=True,
-            )
+            _operation_failure(request.request_id, error)
             os._exit(1)
         inbox.finished(request)
         _write(WorkerResponse(request.request_id, True, result, None))

@@ -557,9 +557,12 @@ class StreamingCaptureService:
             _validate_recording_options(request, operation.kind)
             if operation.kind is CaptureSourceKind.RECORDING:
                 await self._retire(self._release_warm_ocr_worker())
-            if request.identify_speakers and self._extractor is not None:
-                # Speakers are decided over the whole recording, so this path
-                # transcribes it in one pass instead of progressive windows.
+            if (
+                request.identify_speakers
+                or (request.require_speech_recognition_gpu and processor is None)
+            ) and self._extractor is not None:
+                # Speakers need the whole recording. The deterministic runtime
+                # also handles GPU requests here because it has no session worker.
                 extraction = await self._extract_finalized_source(
                     capture_id,
                     operation.source,
@@ -831,12 +834,12 @@ class StreamingCaptureService:
         await self._wait_for_cancelled_captures(cancellation)
         if cancellation.is_set():
             raise asyncio.CancelledError
-        if request.identify_speakers:
+        if declared_kind is CaptureSourceKind.RECORDING:
             extraction = await extractor.extract(
                 content,
                 source,
                 cancellation,
-                identify_speakers=True,
+                identify_speakers=request.identify_speakers,
                 staged_progress=lambda stage, permille: report_progress(permille, 1000, stage),
                 **_speech_options(request),
             )
@@ -1123,6 +1126,11 @@ class StreamingCaptureService:
 
 def _validate_recording_options(request: StartCaptureRequest, kind: CaptureSourceKind) -> None:
     recording = kind is CaptureSourceKind.RECORDING
+    if request.require_speech_recognition_gpu and not recording:
+        raise CaptureProcessingError.from_registry(
+            "GPU speech recognition can only be required for recordings.",
+            code="invalid_speech_recognition_gpu_requirement",
+        )
     if request.expected_terms is not None and (
         not recording or request.spoken_language not in (None, "zh")
     ):
@@ -1144,6 +1152,8 @@ def _validate_recording_options(request: StartCaptureRequest, kind: CaptureSourc
 
 def _speech_options(request: StartCaptureRequest) -> SpeechCaptureOptions:
     options: SpeechCaptureOptions = {}
+    if request.require_speech_recognition_gpu:
+        options["require_speech_recognition_gpu"] = True
     if request.spoken_language is not None:
         options["spoken_language"] = request.spoken_language
     if request.expected_terms is not None:

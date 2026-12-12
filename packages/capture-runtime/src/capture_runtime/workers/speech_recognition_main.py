@@ -268,6 +268,7 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
         raise ValueError("Speech recognition run paths/options are invalid")
     max_duration_ms = options.get("maxDurationMs")
     prefer_gpu = options.get("preferGpu")
+    require_gpu = options.get("requireSpeechRecognitionGpu", False)
     allow_cpu_fallback = options.get("allowCpuFallback", True)
     word_timestamps = options.get("wordTimestamps", False)
     language = options.get("language")
@@ -289,6 +290,7 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
             "maxDurationMs",
             "preferGpu",
             "allowCpuFallback",
+            "requireSpeechRecognitionGpu",
             "wordTimestamps",
             "language",
             "expectedTerms",
@@ -299,6 +301,7 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
         or isinstance(max_duration_ms, bool)
         or max_duration_ms <= 0
         or not isinstance(prefer_gpu, bool)
+        or not isinstance(require_gpu, bool)
         or not isinstance(allow_cpu_fallback, bool)
         or not isinstance(word_timestamps, bool)
         or not language_valid
@@ -316,6 +319,7 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
         content=content,
         prefer_gpu=prefer_gpu,
         max_duration_ms=max_duration_ms,
+        require_gpu=require_gpu,
         allow_cpu_fallback=allow_cpu_fallback,
         word_timestamps=word_timestamps,
         stage_reporter=_report_stage,
@@ -402,6 +406,7 @@ def _session() -> None:
         fallback_provenance_model="tea-asr-1.1-mini",
         model=os.environ.get("CAPTURE_SESSION_SPEECH_MODEL") or None,
         content=_session_content(),
+        require_gpu=os.environ.get("CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU") == "1",
         prefer_gpu=os.environ.get("CAPTURE_SESSION_PREFER_GPU", "1") == "1",
         allow_cpu_fallback=os.environ.get("CAPTURE_SESSION_ALLOW_CPU_FALLBACK", "1") == "1",
         max_duration_ms=8 * 60 * 60 * 1000,

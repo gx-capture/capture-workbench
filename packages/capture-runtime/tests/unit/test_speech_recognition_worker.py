@@ -8,6 +8,7 @@ import pytest
 import capture_runtime.workers.speech_recognition_main as speech_main
 from capture_runtime.constants import RUNTIME_VERSION
 from capture_runtime.contracts import RecognitionIssue, RecognitionIssueCode, TimeLocator
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_content_allows_model,
 )
@@ -302,6 +303,7 @@ def test_session_worker_runs_the_model_the_runtime_chose(
     monkeypatch.setattr(
         "capture_runtime.workers.speech_session_server.serve_session", lambda *_a, **_k: None
     )
+    monkeypatch.setenv("CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU", "1")
     monkeypatch.setenv("CAPTURE_SESSION_MODEL_PATH", str(tmp_path))
     monkeypatch.setenv("CAPTURE_SESSION_TEMP_DIR", str(tmp_path))
     if chosen is None:
@@ -311,6 +313,7 @@ def test_session_worker_runs_the_model_the_runtime_chose(
 
     speech_main._session()
 
+    assert constructors[0]["require_gpu"] is True
     assert constructors[0]["model"] == chosen
 
 
@@ -516,3 +519,18 @@ def test_a_content_allows_a_model_exactly_when_the_worker_loads_one(
 
     _result, calls, _constructors = _run_with_factory(monkeypatch, request, fail_cuda=False)
     assert calls
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_required_gpu_worker_reports_only_device_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, available: bool
+) -> None:
+    model_tree(tmp_path)
+    source = tmp_path / "fixture.wav"
+    source.write_bytes(b"RIFF00000000WAVE")
+    request = _request(tmp_path, source, prefer_gpu=False, content="cuda", word_timestamps=True)
+    request.payload["options"]["requireSpeechRecognitionGpu"] = True
+    fake = FakeModels(monkeypatch, cuda=available)
+    with pytest.raises(SpeechGpuUnavailable):
+        _run_with_factory(monkeypatch, request, fail_cuda=available, fake=fake)
+    assert fake.devices("asr") == (["cuda"] if available else [])

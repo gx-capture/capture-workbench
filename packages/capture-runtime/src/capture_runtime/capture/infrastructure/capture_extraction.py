@@ -100,6 +100,7 @@ from capture_runtime.ocr.infrastructure.ocr_worker_result import (
     WorkerOcrProgress,
 )
 from capture_runtime.pdf_page_selection import is_ascending_page_numbers
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_catalog import EngineCatalogError
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_model_not_installed_message,
@@ -792,6 +793,12 @@ class StandaloneRuntimeCaptureExtractor:
             raise ExtractionRuntimeUnavailableError(
                 f"Runtime requirement {requirement_id} is not installed and ready."
             )
+        if (
+            requirement_id == SPEECH_RECOGNITION_REQUIREMENT_ID
+            and worker_options.get("requireSpeechRecognitionGpu")
+            and engine.content_id == "cpu"
+        ):
+            raise SpeechGpuUnavailable()
         if requirement_id == TEXT_RECOGNITION_REQUIREMENT_ID:
             selection_resolver = getattr(self.engine_manager, "ocr_compute_selection", None)
             if not callable(selection_resolver):
@@ -898,6 +905,8 @@ class StandaloneRuntimeCaptureExtractor:
                 timeout_seconds=timeout_seconds,
             )
         except WorkerExecutionError as error:
+            if error.code == SpeechGpuUnavailable.CODE:
+                raise SpeechGpuUnavailable() from error
             raise RecordingWorkerFailure(
                 "speech_recognition_worker_failed", error.diagnostics
             ) from error
@@ -1209,10 +1218,13 @@ class StandaloneRuntimeCaptureExtractor:
     ) -> dict[str, object]:
         spoken_language = speech_options.get("spoken_language")
         expected_terms = speech_options.get("expected_terms")
+        required = speech_options.get("require_speech_recognition_gpu", False)
+        config = self.config.for_speech(required)
         return {
             "maxDurationMs": self.config.max_audio_duration_ms,
-            "preferGpu": self.config.speech_prefer_gpu,
-            "allowCpuFallback": self.config.speech_recognition_allow_cpu_fallback,
+            "preferGpu": config.speech_prefer_gpu,
+            "allowCpuFallback": config.speech_recognition_allow_cpu_fallback,
+            **({"requireSpeechRecognitionGpu": True} if required else {}),
             **({"wordTimestamps": True} if identify_speakers else {}),
             **({"language": spoken_language} if spoken_language else {}),
             **({"expectedTerms": expected_terms} if expected_terms is not None else {}),
@@ -1478,12 +1490,21 @@ class StandaloneRuntimeCaptureExtractor:
                 raise ExtractionRuntimeUnavailableError(
                     "Speech recognition worker is not configured."
                 )
-            result = TranscribeAudio(self.speech_recognition_adapter).execute(
+            adapter = self.speech_recognition_adapter
+            required = speech_options.get("require_speech_recognition_gpu", False)
+            if required:
+                requiring_gpu = getattr(adapter, "requiring_gpu", None)
+                if not callable(requiring_gpu):
+                    raise SpeechGpuUnavailable()
+                adapter = requiring_gpu()
+            result = TranscribeAudio(adapter).execute(
                 path,
                 should_cancel=cancel_event.is_set,
                 language=speech_options.get("spoken_language"),
                 expected_terms=speech_options.get("expected_terms"),
             )
+            if required and result.device != "cuda":
+                raise SpeechGpuUnavailable()
         finally:
             path.unlink(missing_ok=True)
         segments = [

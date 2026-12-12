@@ -16,6 +16,7 @@ from capture_runtime.contracts import (
     RecognitionIssueCode,
     TimeLocator,
 )
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
     ProgressiveAudioSession,
@@ -347,3 +348,21 @@ def test_session_protocol_rejects_oversized_declared_frame_before_buffering() ->
         decoder.feed(
             struct.pack(">BI", ord(SessionFrameType.INPUT.value), MAX_SESSION_FRAME_PAYLOAD + 1)
         )
+
+
+def test_gpu_failure_has_a_distinct_terminal_session_frame() -> None:
+    class UnavailableBackend(FakeBackend):
+        def input(self, _window: DecodedAudioWindow) -> list[ProgressiveSessionEvent]:
+            raise SpeechGpuUnavailable()
+
+    protocol = SpeechSessionProtocol(UnavailableBackend())
+    decoder = SessionFrameDecoder()
+    for frame in decoder.feed(_start() + encode_credit(1)):
+        protocol.handle(frame)
+    audio = encode_audio_input(DecodedAudioWindow(0, 1, b"x"))
+    output = protocol.handle(next(iter(decoder.feed(audio))))
+    frame = next(iter(decoder.feed(output[0])))
+    assert frame.frame_type is SessionFrameType.ERROR
+    payload = json.loads(frame.payload)
+    assert payload["code"] == "speech_recognition_gpu_unavailable"
+    assert payload["retryable"] is False

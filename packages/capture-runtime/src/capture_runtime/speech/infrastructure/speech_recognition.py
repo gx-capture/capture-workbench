@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, Unpack, cast
@@ -23,6 +24,7 @@ from capture_runtime.contracts import (
     RecognitionIssueCode,
     TimeLocator,
 )
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.speech.application.use_cases import DetectRepetitionLoop, expected_terms_prompt
 from capture_runtime.speech.domain import (
     LOOP_MAX_PERIOD,
@@ -375,6 +377,11 @@ class _TranscriptionRequestOptions(TypedDict):
     prompt: NotRequired[str]
 
 
+class _GpuOptions(TypedDict, total=False):
+    require_gpu: bool
+    allow_cpu_fallback: bool
+
+
 class TeaAsrAdapter:
     """One checkpoint on CUDA when a GPU is available, otherwise on CPU.
 
@@ -397,13 +404,13 @@ class TeaAsrAdapter:
         content: str | None = None,
         prefer_gpu: bool,
         max_duration_ms: int,
-        allow_cpu_fallback: bool = True,
         word_timestamps: bool = False,
         torch_module: Any = None,
         transformers_module: Any = None,
         decoder: Callable[..., Any] = decode_audio,
         stage_reporter: Callable[[str], None] | None = None,
         progress_reporter: Callable[[int, int], None] | None = None,
+        **gpu_options: Unpack[_GpuOptions],
     ) -> None:
         self.models_dir = models_dir.resolve()
         self.primary_model, self.fallback_model = primary_model, fallback_model
@@ -420,8 +427,12 @@ class TeaAsrAdapter:
         if model not in {None, primary_provenance_model, fallback_provenance_model}:
             raise ValueError("Speech recognition model is invalid")
         self.chosen_model = model
+        self.require_gpu = gpu_options.get("require_gpu", False)
         self._reject_uninstalled_model()
-        self.prefer_gpu, self.allow_cpu_fallback = prefer_gpu, allow_cpu_fallback
+        self.prefer_gpu = self.require_gpu or prefer_gpu
+        self.allow_cpu_fallback = (
+            gpu_options.get("allow_cpu_fallback", True) and not self.require_gpu
+        )
         self.max_duration_ms, self.word_timestamps = max_duration_ms, word_timestamps
         # The default spoken language. TEA-ASR is a Taiwan Mandarin model; its card recommends
         # forcing Chinese, which also keeps dense Chinese-English code-switching from being
@@ -437,6 +448,15 @@ class TeaAsrAdapter:
         # capture transcribes 120 s windows, and 0.7.1 reloaded both models for
         # each (about 10 s a window).
         self._models: dict[str, tuple[tuple[str, str, str], Any, Any]] = {}
+
+    def requiring_gpu(self) -> TeaAsrAdapter:
+        """Isolate the in-process capture from the adapter's settings and model caches."""
+        adapter = copy(self)
+        adapter.require_gpu = adapter.prefer_gpu = True
+        adapter.allow_cpu_fallback = False
+        adapter._models = {}
+        adapter._digests = {}
+        return adapter
 
     def _resident(
         self,
@@ -455,7 +475,12 @@ class TeaAsrAdapter:
         try:
             processor, model = load()
         except Exception as error:
-            if device != "cuda" or not self._models or not _out_of_memory(error, torch):
+            if (
+                self.require_gpu
+                or device != "cuda"
+                or not self._models
+                or not _out_of_memory(error, torch)
+            ):
                 raise
             self._models.clear()
             _release(torch, device)
@@ -466,6 +491,8 @@ class TeaAsrAdapter:
     def _reject_uninstalled_model(self) -> None:
         """A cpu content has no TEA-ASR 1.1 checkpoint. Do not substitute mini."""
 
+        if self.require_gpu and self.content == "cpu":
+            raise SpeechGpuUnavailable()
         if self.content == "cpu" and self.chosen_model == self.primary_provenance_model:
             raise EngineRuntimeUnavailableError("model not installed")
 
@@ -585,6 +612,29 @@ class TeaAsrAdapter:
         assert callback_error is not None
         raise callback_error
 
+    def _can_retry_on_cpu(self, error: Exception) -> bool:
+        if _cuda_failure_reason(error) is None:
+            return False
+        if self.require_gpu:
+            raise SpeechGpuUnavailable() from error
+        return self.allow_cpu_fallback
+
+    def _recognition_device(self) -> str:
+        if self.content == "cpu" or not self.prefer_gpu:
+            return "cpu"
+        try:
+            if self.cuda_available():
+                return "cuda"
+        except Exception as error:
+            if not self._can_retry_on_cpu(error):
+                raise
+            _clear_fallback_error(error)
+        if self.require_gpu:
+            raise SpeechGpuUnavailable()
+        if not self.allow_cpu_fallback:
+            raise EngineRuntimeUnavailableError("Speech recognition CUDA device is unavailable.")
+        return "cpu"
+
     def _transcribe(
         self,
         source_path: Path,
@@ -607,23 +657,8 @@ class TeaAsrAdapter:
         if len(audio) * 1000 > self.max_duration_ms * SAMPLE_RATE:
             raise ValueError("Audio duration exceeds the configured limit.")
         self._report_stage(speech_stage("device-probe-start"))
-        device, warning = "cpu", None
-        # A cpu content ships no CUDA runtime. prefer_gpu cannot select one,
-        # and disallowing CPU fallback must not report the device as missing.
-        if self.content != "cpu" and self.prefer_gpu:
-            try:
-                available = self.cuda_available()
-            except Exception as error:
-                if not self.allow_cpu_fallback or _cuda_failure_reason(error) is None:
-                    raise
-                _clear_fallback_error(error)
-                available = False
-            if available:
-                device = "cuda"
-            elif not self.allow_cpu_fallback:
-                raise EngineRuntimeUnavailableError(
-                    "Speech recognition CUDA device is unavailable."
-                )
+        device = self._recognition_device()
+        warning = None
         self._report_stage(speech_stage("device-probe-complete"))
         if device == "cuda":
             try:
@@ -637,8 +672,7 @@ class TeaAsrAdapter:
                     **request_options,
                 )
             except Exception as error:
-                reason = _cuda_failure_reason(error)
-                if not self.allow_cpu_fallback or reason is None:
+                if not self._can_retry_on_cpu(error):
                     raise
                 warning = f"Speech recognition GPU fallback: {type(error).__name__}"
                 _clear_fallback_error(error)

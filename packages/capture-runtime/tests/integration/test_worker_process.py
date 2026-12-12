@@ -1187,6 +1187,7 @@ os._exit(7)
             str(raised.value)
             == "worker returned no response with code 7 at stage worker-entry-start"
         )
+        assert raised.value.code is None
         assert "SECRET_STDERR" not in str(raised.value)
         assert "private-source.pdf" not in str(raised.value)
         assert owner.active_process_count == 0
@@ -1273,6 +1274,7 @@ os._exit(1)
     async def run() -> None:
         with pytest.raises(WorkerExecutionError) as raised:
             await owner.request(worker, "run", {}, timeout_seconds=5)
+        assert raised.value.code == "worker_failed"
         assert str(raised.value) == (
             "worker_failed: Worker operation failed. at stage worker-process-response-error"
         )
@@ -1953,3 +1955,34 @@ def test_worker_client_keeps_only_a_small_ocr_run_warm_and_never_for_a_proof(
     assert released == (
         [True] if requirement_id == "text-recognition" and expected == "request" else []
     )
+
+
+@pytest.mark.parametrize("warm", [False, True])
+def test_worker_gpu_error_survives_the_response(tmp_path: Path, warm: bool) -> None:
+    worker = tmp_path / "gpu_worker.py"
+    source_root = Path(capture_runtime.__file__).parents[1]
+    worker.write_text(
+        f"""import sys
+sys.path.insert(0, {str(source_root)!r})
+from capture_runtime.processing_error import SpeechGpuUnavailable
+from capture_runtime.workers.server import serve
+
+def handle(request, cancellation, progress):
+    raise SpeechGpuUnavailable()
+
+serve(handle, persistent={warm!r})
+""",
+        encoding="utf-8",
+    )
+
+    async def scenario() -> None:
+        owner = WorkerProcess()
+        with pytest.raises(WorkerExecutionError) as raised:
+            if warm:
+                await owner.request_warm(worker, "run", {}, idle_seconds=30, timeout_seconds=10)
+            else:
+                await owner.request(worker, "run", {}, timeout_seconds=10)
+        assert raised.value.code == "speech_recognition_gpu_unavailable"
+        assert owner.active_process_count == 0
+
+    asyncio.run(scenario())

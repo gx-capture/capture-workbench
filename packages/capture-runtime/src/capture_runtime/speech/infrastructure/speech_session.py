@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from capture_runtime.contracts import EXPECTED_TERMS_ADAPTER, SPOKEN_LANGUAGES, CaptureEventType
 from capture_runtime.problem_registry import failure_retryable
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
     ProgressiveSessionEvent,
@@ -155,6 +156,9 @@ class SpeechSessionProtocol:
             raise SpeechSessionProtocolError(
                 "session_frame_invalid", "Frame type is not valid for a client session."
             )
+        except SpeechGpuUnavailable as error:
+            self._terminal = True
+            return [self._error(error.code, str(error))]
         except SpeechSessionProtocolError as error:
             self._terminal = error.code in {"session_cancelled", "session_failed"}
             return [self._error(error.code, str(error))]

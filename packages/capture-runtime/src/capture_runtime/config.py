@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import secrets
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -141,6 +141,17 @@ class ExtractionRuntimeConfig:
     # auto follows the NVIDIA driver; cuda or cpu forces that content.
     # A requirement without contents ignores it.
     speech_recognition_variant: str = "auto"
+    require_speech_recognition_gpu: bool = False
+
+    def for_speech(self, require_gpu: bool) -> ExtractionRuntimeConfig:
+        if not require_gpu:
+            return self
+        return replace(
+            self,
+            speech_prefer_gpu=True,
+            speech_recognition_allow_cpu_fallback=False,
+            require_speech_recognition_gpu=True,
+        )
 
 
 def _external_ollama_endpoint(value: str) -> str:

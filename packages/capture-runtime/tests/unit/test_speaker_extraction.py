@@ -10,6 +10,7 @@ import pytest
 from capture_runtime._worker_payloads import WorkerRunResult, WorkerSegment, WorkerWord
 from capture_runtime.capture.infrastructure.capture_extraction import (
     CaptureExtractionOutcome,
+    RecordingWorkerFailure,
     StandaloneRuntimeCaptureExtractor,
 )
 from capture_runtime.clock import SystemClock
@@ -28,6 +29,7 @@ from capture_runtime.diarization.infrastructure.speaker_turns import SpeakerTurn
 from capture_runtime.diarization.infrastructure.speaker_worker_result import (
     WorkerDiarizationResult,
 )
+from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_catalog import EngineCatalogError
 from capture_runtime.provisioning.infrastructure.engine_installation import (
     EngineResolutionTimeoutError,
@@ -37,6 +39,7 @@ from capture_runtime.structuring.infrastructure.structuring_provider import (
     FakeCaptureStructuringProvider,
 )
 from capture_runtime.worker_client import InstalledEngine
+from capture_runtime.worker_process import WorkerExecutionError
 
 AUDIO = b"RIFF\x00\x00\x00\x00WAVEpayload"
 
@@ -125,6 +128,8 @@ def _extract(
     *,
     installed: set[str],
     identify_speakers: bool,
+    require_gpu: bool = False,
+    prefer_gpu: bool = True,
     in_catalog: bool = True,
     staged_progress: Any = None,
     speech_recognition_model: str = "auto",
@@ -170,7 +175,7 @@ def _extract(
             max_image_pixels=100_000,
             ocr_render_scale=2,
             max_audio_duration_ms=60_000,
-            speech_prefer_gpu=True,
+            speech_prefer_gpu=prefer_gpu,
             speech_recognition_model=speech_recognition_model,
             speech_recognition_variant=speech_recognition_variant,
         ),
@@ -188,6 +193,7 @@ def _extract(
             source,
             asyncio.Event(),
             identify_speakers=identify_speakers,
+            require_speech_recognition_gpu=require_gpu,
             staged_progress=staged_progress,
             expected_terms=expected_terms,
         )
@@ -424,3 +430,43 @@ def test_progress_covers_transcription_then_speaker_identification(tmp_path: Pat
         ("identifying-speakers", 725),
         ("identifying-speakers", 1000),
     ]
+
+
+def test_only_recognition_requires_gpu_for_speakers(tmp_path: Path) -> None:
+    _, client = _extract(
+        tmp_path,
+        installed={"speech-recognition", "speaker-diarization"},
+        identify_speakers=True,
+        require_gpu=True,
+        prefer_gpu=False,
+        content_id="cuda",
+    )
+    (_, recognition), (_, diarization) = client.calls
+    assert recognition["requireSpeechRecognitionGpu"] is True
+    assert recognition["preferGpu"] is True and recognition["allowCpuFallback"] is False
+    assert "requireSpeechRecognitionGpu" not in diarization
+    assert diarization["preferGpu"] is False and diarization["allowCpuFallback"] is True
+
+
+@pytest.mark.parametrize("case", ["cpu", "unavailable", "generic"])
+def test_strict_recording_failure_uses_only_the_worker_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    async def fail(*args: Any, **kwargs: Any) -> None:
+        assert case != "cpu", "CPU content must be rejected before launch"
+        code = SpeechGpuUnavailable.CODE if case == "unavailable" else "worker_failed"
+        raise WorkerExecutionError("speech_recognition_gpu_unavailable", code=code)
+
+    monkeypatch.setattr(_WorkerClient, "run", fail)
+    expected = RecordingWorkerFailure if case == "generic" else SpeechGpuUnavailable
+    with pytest.raises(expected) as raised:
+        _extract(
+            tmp_path,
+            installed={"speech-recognition", "speaker-diarization"},
+            identify_speakers=True,
+            require_gpu=True,
+            content_id="cpu" if case == "cpu" else "cuda",
+        )
+    assert raised.value.code == (
+        "speech_recognition_worker_failed" if case == "generic" else SpeechGpuUnavailable.CODE
+    )
