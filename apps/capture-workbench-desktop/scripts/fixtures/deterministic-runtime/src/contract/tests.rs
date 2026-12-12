@@ -529,7 +529,11 @@ fn only_an_authorized_request_for_an_issued_capture_names_it_for_the_request_log
     let capture_id = created["captureId"].as_str().unwrap();
     assert_eq!(creation.capture_id(), Some(capture_id));
     let refused = state.route(start_request("no-such-ingestion", "host"));
-    assert_eq!(refused.status, 404);
+    assert_eq!(refused.status, 409);
+    assert_eq!(
+        refused.body.as_ref().unwrap()["error"]["code"],
+        "idempotency_conflict"
+    );
     assert_eq!(refused.capture_id(), None);
     let policy = crate::http::LocalRequestPolicy::new(TOKEN, HOST);
     let request = |path: &str, token: &str| {
@@ -1311,4 +1315,122 @@ fn expected_terms_are_checked_as_sent_without_trimming() {
     let mut omitted = json!({ "expectedTerms": null });
     assert_eq!(validate_expected_terms(&mut omitted, "recording"), Ok(None));
     assert_eq!(omitted, json!({}));
+}
+
+const BY_REQUEST: &str = "/v2/captures/by-client-request-id";
+
+fn strict_start_request(id: &str, strict: Value) -> Request {
+    json_request(
+        "POST",
+        "/v2/captures",
+        Some(REQUEST_ID),
+        json!({
+            "protocolVersion": "2", "clientRequestId": REQUEST_ID,
+            "ingestionId": id, "structuringMode": "runtime", "startPolicy": "eager",
+            "requireSpeechRecognitionGpu": strict,
+        }),
+    )
+}
+
+#[test]
+fn request_lookup_survives_ingestion_cleanup_and_guards_recovery() {
+    let state = fixture();
+    let lookup = |method, key: Option<&str>, status| {
+        exchange(
+            &state,
+            json_request(method, BY_REQUEST, key, Value::Null),
+            status,
+        )
+    };
+    for method in ["GET", "DELETE"] {
+        for key in [None, Some(""), Some("x".repeat(129).as_str())] {
+            assert_eq!(
+                lookup(method, key, 422)["error"]["code"],
+                "validation_error"
+            );
+        }
+        assert_eq!(
+            lookup(method, Some(REQUEST_ID), 404)["error"]["code"],
+            "capture_not_found"
+        );
+    }
+    let id = upload(&state, "recording", "audio/wav", AUDIO);
+    let created = exchange(&state, start_request(&id, "runtime"), 202);
+    let start =
+        |id: &str, strict, status| exchange(&state, strict_start_request(id, strict), status);
+    assert_eq!(start(&id, json!(false), 202), created);
+    assert_eq!(
+        start(&id, json!(true), 409)["error"]["code"],
+        "idempotency_conflict"
+    );
+    let discard = |id: &str| {
+        let path = format!("/v2/ingestions/{id}");
+        exchange(
+            &state,
+            json_request("DELETE", &path, None, Value::Null),
+            204,
+        );
+    };
+    discard(&id);
+    assert_eq!(lookup("GET", Some(REQUEST_ID), 200), created);
+    assert_eq!(start(&id, json!(false), 202), created);
+    let other = upload(&state, "recording", "audio/wav", &[AUDIO, b"!"].concat());
+    assert_eq!(
+        start(&other, json!(false), 409)["error"]["code"],
+        "idempotency_conflict"
+    );
+    discard(&other);
+    let replacement = upload(&state, "recording", "audio/wav", AUDIO);
+    assert_eq!(
+        start(&replacement, json!(false), 409)["error"]["code"],
+        "capture_ingestion_mismatch"
+    );
+    assert_eq!(
+        start(&replacement, json!(true), 409)["error"]["code"],
+        "idempotency_conflict"
+    );
+    assert!(lookup("DELETE", Some(REQUEST_ID), 204).is_null());
+    lookup("GET", Some(REQUEST_ID), 404);
+    assert_eq!(start(&replacement, json!(true), 202)["status"], "completed");
+}
+
+#[test]
+fn strict_speech_failure_is_terminal_and_visible_by_request_and_event() {
+    let state = controlled_fixture(CaptureControl::fixed(CaptureControlSettings {
+        fail_captures: true,
+        ..CaptureControlSettings::default()
+    }));
+    let id = upload(&state, "recording", "audio/wav", AUDIO);
+    for invalid in [Value::Null, json!("true"), json!(1)] {
+        exchange(&state, strict_start_request(&id, invalid), 422);
+    }
+    let operation = exchange(&state, strict_start_request(&id, json!(true)), 202);
+    assert_eq!(operation["status"], "failed");
+    assert_eq!(
+        operation["error"]["code"],
+        "speech_recognition_gpu_unavailable"
+    );
+    let request = json_request("GET", BY_REQUEST, Some(REQUEST_ID), Value::Null);
+    assert_eq!(exchange(&state, request, 200), operation);
+    let capture_id = operation["captureId"].as_str().unwrap();
+    let events = sse_events(&events_body(&state, capture_id));
+    assert_eq!(events[0]["error"], operation["error"]);
+    let path = format!("/v2/captures/{capture_id}");
+    assert_eq!(
+        get(&state, &format!("{path}/partial"), 200)["segments"],
+        json!([])
+    );
+    get(&state, &format!("{path}/result"), 409);
+}
+
+#[test]
+fn a_document_cannot_require_speech_recognition_on_gpu() {
+    let state = fixture();
+    let id = upload(&state, "pdf", "application/pdf", PDF);
+    let operation = exchange(&state, strict_start_request(&id, json!(true)), 202);
+    assert_eq!(operation["status"], "failed");
+    assert_eq!(
+        operation["error"]["code"],
+        "invalid_speech_recognition_gpu_requirement"
+    );
 }

@@ -189,6 +189,7 @@ fn route_template(path: &str) -> &'static str {
             "/v2/ingestions/{ingestionId}/chunks/{chunkIndex}"
         }
         ["", "v2", "captures"] => "/v2/captures",
+        ["", "v2", "captures", "by-client-request-id"] => "/v2/captures/by-client-request-id",
         ["", "v2", "captures", _] => "/v2/captures/{captureId}",
         ["", "v2", "captures", _, "raw"] => "/v2/captures/{captureId}/raw",
         ["", "v2", "captures", _, "result"] => "/v2/captures/{captureId}/result",
@@ -270,6 +271,9 @@ mod tests {
         assert_eq!(value["route"], "/v2/captures/{captureId}/events");
         assert_eq!(value["captureId"], "capture-42");
         assert!(!value.to_string().contains("private"));
+        let lookup = entry("DELETE", "/v2/captures/by-client-request-id", &resolved);
+        assert_eq!(lookup["route"], "/v2/captures/by-client-request-id");
+        assert_eq!(lookup["captureId"], "capture-42");
         // A path shaped like a fixture id is not enough: an unknown capture or
         // a denied request has no resolved id, and its entry names none.
         for response in [

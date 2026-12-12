@@ -72,8 +72,8 @@ struct CaptureRecord {
     /// Set when a cancel reached the capture before it ended, with how far
     /// the capture had come.
     cancelled: Option<CancelledAt>,
-    /// Set when the capture was created while captures were made to fail.
-    failed: bool,
+    /// Terminal error selected at start, independent of later control changes.
+    failure: Option<&'static str>,
 }
 
 /// Where a cancel ended a capture. As in the product runtime, a cancel at the
@@ -155,7 +155,7 @@ impl CaptureRecord {
     /// Latches the checkpoint the first time a request sees a host-structured
     /// capture past the hold, so a hold applied later no longer moves it back.
     fn observe_extraction(&mut self, held: bool) {
-        if self.host_structured && !held && !self.failed && self.cancelled.is_none() {
+        if self.host_structured && !held && self.failure.is_none() && self.cancelled.is_none() {
             self.checkpoint_reached = true;
         }
     }
@@ -163,7 +163,7 @@ impl CaptureRecord {
     fn state(&self, held: bool) -> CaptureState {
         if let Some(at) = self.cancelled {
             CaptureState::Cancelled(at)
-        } else if self.failed {
+        } else if self.failure.is_some() {
             CaptureState::Failed
         } else if self.checkpoint_reached {
             CaptureState::AwaitingStructuring
@@ -194,7 +194,7 @@ impl CaptureRecord {
             CaptureState::Failed => ("failed", 0.5, 1, COMPLETED_AT, Some(COMPLETED_AT)),
         };
         let error = if self.state(held) == CaptureState::Failed {
-            json!({ "code": CAPTURE_FAILURE_CODE, "message": CAPTURE_FAILURE_MESSAGE })
+            json!({ "code": self.failure, "message": CAPTURE_FAILURE_MESSAGE })
         } else {
             Value::Null
         };
@@ -314,6 +314,8 @@ impl FixtureState {
             ("POST", "/v2/runtime/structuring-model-installations") => {
                 self.create_model_installation(&request)
             }
+            ("GET", "/v2/captures/by-client-request-id")
+            | ("DELETE", "/v2/captures/by-client-request-id") => self.capture_by_request(&request),
             ("POST", "/v2/captures") => self.create_capture(&request),
             ("POST", "/v2/ingestions") => self.open_ingestion(&request),
             _ if request.path.starts_with("/v2/ingestions/") => self.route_ingestion(&request),
@@ -459,10 +461,10 @@ impl FixtureState {
                 .as_str()
                 .and_then(|id| items.get(id).cloned())
         });
-        let Some(ingestion) = ingestion else {
-            return api_error(404, "ingestion_not_found", "Ingestion was not found.");
-        };
-        let key = match matching_request_key(request, &payload, ingestion.kind == "recording") {
+        let recording = ingestion
+            .as_ref()
+            .is_some_and(|item| item.kind == "recording");
+        let key = match matching_request_key(request, &payload, recording) {
             Ok(key) => key,
             Err(response) => return response,
         };
@@ -475,10 +477,30 @@ impl FixtureState {
         {
             return validation_error("Capture start metadata is invalid.");
         }
-        let expected_term_count = match validate_expected_terms(&mut payload, &ingestion.kind) {
-            Ok(count) => count,
-            Err(message) => return validation_error(message),
+        let strict = match payload.get("requireSpeechRecognitionGpu") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            _ => return validation_error("requireSpeechRecognitionGpu must be a boolean."),
         };
+        payload["requireSpeechRecognitionGpu"] = json!(strict);
+        // Compare ingestion identity separately from the normalized settings.
+        let fields = payload.as_object_mut().expect("validated capture metadata");
+        let Some(Value::String(ingestion_id)) = fields.remove("ingestionId") else {
+            return validation_error("ingestionId is required.");
+        };
+        fields.entry("protocolVersion").or_insert(json!("2"));
+        fields.entry("startPolicy").or_insert(json!("eager"));
+        fields.entry("identifySpeakers").or_insert(json!(false));
+        for name in [
+            "expectedTerms",
+            "spokenLanguage",
+            "targetLanguage",
+            "pdfPageNumbers",
+        ] {
+            if fields.get(name).is_some_and(Value::is_null) {
+                fields.remove(name);
+            }
+        }
         let fingerprint = sha256_hex(&serde_json::to_vec(&payload).unwrap_or_default());
         let Ok(mut keys) = self.capture_idempotency.lock() else {
             return api_error(500, "runtime_unavailable", "Capture state is unavailable.");
@@ -491,17 +513,19 @@ impl FixtureState {
                     "Capture request metadata conflicts.",
                 );
             }
-            return self.capture_response(&existing.resource_id, 202);
+            return self.replay_capture(&existing.resource_id, &ingestion_id, ingestion.as_ref());
         }
+        let Some(ingestion) = ingestion else {
+            return api_error(404, "ingestion_not_found", "Ingestion was not found.");
+        };
+        let expected_term_count = match validate_expected_terms(&mut payload, &ingestion.kind) {
+            Ok(count) => count,
+            Err(message) => return validation_error(message),
+        };
         if ingestion.finalized_sha256.is_none() {
             return api_error(409, "invalid_capture_state", "Ingestion must be finalized.");
         }
-        let source = json!({
-            "sha256": ingestion.finalized_sha256,
-            "fileName": safe_filename(&ingestion.file_name),
-            "mediaType": ingestion.media_type,
-            "bytes": ingestion.total_bytes,
-        });
+        let source = ingestion_source(&ingestion);
         let mut raw = build_raw_capture(&source, &ingestion.kind, &ingestion.content);
         if let Some(count) = expected_term_count {
             raw["extractionEngine"]["expectedTermCount"] = json!(count);
@@ -560,7 +584,12 @@ impl FixtureState {
             host_structured: payload["structuringMode"] == "host",
             checkpoint_reached: false,
             cancelled: None,
-            failed: control.fail_captures,
+            failure: match (strict, recording, control.fail_captures) {
+                (true, false, _) => Some("invalid_speech_recognition_gpu_requirement"),
+                (true, true, true) => Some("speech_recognition_gpu_unavailable"),
+                (_, _, true) => Some(CAPTURE_FAILURE_CODE),
+                _ => None,
+            },
         };
         record.observe_extraction(held);
         let Ok(mut captures) = self.captures.lock() else {
@@ -674,7 +703,9 @@ impl FixtureState {
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
-                let heard = if state == CaptureState::Extracting {
+                let heard = if state == CaptureState::Failed {
+                    Vec::new()
+                } else if state == CaptureState::Extracting {
                     all.into_iter().take(1).collect::<Vec<_>>()
                 } else {
                     all
@@ -765,7 +796,34 @@ impl FixtureState {
         }
     }
 
-    fn capture_response(&self, capture_id: &str, status: u16) -> Response {
+    fn capture_by_request(&self, request: &Request) -> Response {
+        let key = match required_idempotency_key(request) {
+            Ok(key) => key,
+            Err(response) => return response,
+        };
+        let Ok(keys) = self.capture_idempotency.lock() else {
+            return api_error(500, "runtime_unavailable", "Capture state is unavailable.");
+        };
+        let Some(entry) = keys.get(&key) else {
+            return api_error(404, "capture_not_found", "Capture job was not found.");
+        };
+        let capture_id = entry.resource_id.clone();
+        drop(keys);
+        self.route_capture(&Request {
+            method: request.method.clone(),
+            path: format!("/v2/captures/{capture_id}"),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        })
+        .for_capture(&capture_id)
+    }
+
+    fn replay_capture(
+        &self,
+        capture_id: &str,
+        ingestion_id: &str,
+        replacement: Option<&IngestionRecord>,
+    ) -> Response {
         let held = match self.settings.capture_control.current() {
             Ok(control) => control.hold_captures,
             Err(message) => return api_error(500, "runtime_unavailable", &message),
@@ -775,9 +833,25 @@ impl FixtureState {
             .as_mut()
             .and_then(|items| items.get_mut(capture_id))
         {
+            Some(record) if ingestion_id != record.ingestion_id => {
+                let matches = replacement.is_some_and(|item| {
+                    item.finalized_sha256.is_some()
+                        && item.kind == record.kind
+                        && ingestion_source(item) == record.source
+                });
+                if matches {
+                    api_error(
+                        409,
+                        "capture_ingestion_mismatch",
+                        "Capture ingestion differs.",
+                    )
+                } else {
+                    api_error(409, "idempotency_conflict", "Capture source conflicts.")
+                }
+            }
             Some(record) => {
                 record.observe_extraction(held);
-                Response::json(status, record.wire(held))
+                Response::json(202, record.wire(held)).for_capture(capture_id)
             }
             None => api_error(404, "capture_not_found", "Capture job was not found."),
         }
@@ -1034,7 +1108,7 @@ fn build_raw_capture(source: &Value, source_kind: &str, content: &[u8]) -> Value
 /// The OCR projection of a failed capture: every page failed, nothing recognized.
 fn build_failed_ocr(record: &CaptureRecord) -> Value {
     let mut projection = build_ocr(record);
-    let failure = json!({ "code": CAPTURE_FAILURE_CODE, "message": CAPTURE_FAILURE_MESSAGE });
+    let failure = json!({ "code": record.failure, "message": CAPTURE_FAILURE_MESSAGE });
     if let Some(pages) = projection["pages"].as_array_mut() {
         for page in pages {
             let mut failed = json!({
@@ -1121,6 +1195,15 @@ fn build_result(raw: &Value, target_language: Option<&str>) -> Value {
         "warnings": raw["warnings"],
         "createdAt": raw["createdAt"],
         "completedAt": COMPLETED_AT,
+    })
+}
+
+fn ingestion_source(ingestion: &IngestionRecord) -> Value {
+    json!({
+        "sha256": ingestion.finalized_sha256,
+        "fileName": safe_filename(&ingestion.file_name),
+        "mediaType": ingestion.media_type,
+        "bytes": ingestion.total_bytes,
     })
 }
 
