@@ -45,7 +45,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, createReadStream, existsSync, writeFileSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
-import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -61,6 +61,8 @@ import {
   preflightScenario,
   renderMarkdownReport,
   resolveEngineDirectory,
+  scenarioCases,
+  speechWorkerEvidence,
   summarizeObservation,
   summarizeResults,
   type CaptureInput,
@@ -99,6 +101,7 @@ interface RunOptions {
 }
 
 interface StartedRuntime {
+  readonly trace: string;
   readonly child: ChildProcess;
   readonly port: number;
   readonly token: string;
@@ -111,7 +114,14 @@ interface RawCaptureView {
     readonly device?: string | null;
     readonly stageMs?: Record<string, number> | null;
   };
-  readonly diarizationEngine?: { readonly device?: string | null } | null;
+  readonly segments: readonly { segmentId: string; order: number; text: string; locator: unknown }[];
+  readonly source: unknown;
+  readonly sourceText: string;
+  readonly createdAt: string;
+  readonly speakers?: unknown[];
+  readonly recognitionIssues?: unknown[];
+  readonly suggestedRequirementIds?: string[];
+  readonly diarizationEngine?: { readonly engine?: string; readonly device?: string | null } | null;
   readonly warnings?: readonly string[];
 }
 
@@ -159,11 +169,12 @@ async function main(): Promise<void> {
   }
   const driverPresent = existsSync(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'nvcuda.dll'));
   const selectedIds = values.scenarios?.split(',').map((id) => id.trim()).filter(Boolean);
-  const scenarios = selectedIds ? selectedIds.map((id) => {
+  const selected = selectedIds ? selectedIds.map((id) => {
     const scenario = all.find((item) => item.id === id);
     if (!scenario) throw new Error(`Unknown scenario ${id}; --list shows the scenarios.`);
     return scenario;
   }) : all;
+  const scenarios = selected.flatMap(scenarioCases);
   const inputs: Partial<Record<CaptureInput, string>> = {};
   const runnable = scenarios.filter((scenario) => !preflightScenario(scenario, adapters, driverPresent));
   for (const input of new Set(runnable.flatMap((scenario) => scenario.captures))) {
@@ -222,7 +233,7 @@ async function run(options: RunOptions): Promise<readonly ScenarioResult[]> {
   const mirror = canRun ? await startWorkerMirror(options.releaseDirectory, mirrorPort) : undefined;
   const results: ScenarioResult[] = [];
   const preamble = [
-    `Runtime: \`${join(options.releaseDirectory, runtimeExecutableName)}\`. Run tree: \`${options.runTree}\`.`,
+    'Runtime: local release build.',
     `Adapters: ${options.adapters.map((adapter) => `${adapter.adapterClass} ${adapter.luid} ${adapter.description}`).join('; ') || 'none'}. NVIDIA driver: ${options.driverPresent ? 'present' : 'absent'}.`,
   ];
   try {
@@ -277,18 +288,23 @@ async function runScenario(
         await mkdir(directory);
         const sampler = startSamplers({ pid: runtimePid }, directory, options.nvidiaPresent, resolveEngineDirectory(appData));
         let complete: boolean;
+        let started: number;
+        let ended: number;
         try {
           const baseline = await waitForSample(directory);
-          captures.push(await captureAndReport(active, input, source, scenario.identifySpeakers));
-          const captureEnded = new Date().toISOString();
+          started = Date.now();
+          captures.push(await captureAndReport(active, input, source, scenario));
+          ended = Date.now();
+          const captureEnded = new Date(ended).toISOString();
           complete = baseline && await waitForSample(directory, captureEnded);
         } finally {
           sampler.stop();
         }
         if (complete) {
+          const window = scenario.requireSpeechRecognitionGpu ? { started, ended } : undefined;
           observations[input] = {
-            extraction: await readObservation(directory, options.adapters, scenario.expectation.engine),
-            ...(scenario.identifySpeakers ? { speaker: await readObservation(directory, options.adapters, 'speaker-diarization') } : {}),
+            extraction: await readObservation(directory, options.adapters, scenario.expectation.engine, window),
+            ...(scenario.identifySpeakers ? { speaker: await readObservation(directory, options.adapters, 'speaker-diarization', window) } : {}),
           };
         }
       }
@@ -300,6 +316,12 @@ async function runScenario(
       failure ??= `runtime cleanup: ${error instanceof Error ? error.message : String(error)}`;
     });
   }
+  // Read after teardown so a late retry cannot escape the attempt count.
+  if (runtime && scenario.expectUnavailable && captures.length === 1) {
+    const trace = await readFile(runtime.trace, 'ascii').catch(() => '');
+    captures[0] = { ...captures[0], workerEvidence: speechWorkerEvidence(trace) };
+  }
+  if (failure && scenario.requireSpeechRecognitionGpu) failure = 'Device check failed during setup, capture or cleanup.';
   const decided = failure ? { verdict: 'failed' as const, reasons: [runtime ? failure.replaceAll(runtime.token, '[token]') : failure] }
     : decideVerdict({ scenario, captures, ocrCompute, observations, installedPack, unavailable });
   const result: ScenarioResult = {
@@ -313,7 +335,7 @@ async function runScenario(
     installedPack,
     verdict: decided.verdict,
     reasons: decided.reasons,
-    evidenceDirectory,
+    evidenceDirectory: basename(evidenceDirectory),
   };
   await writeFile(join(evidenceDirectory, 'result.json'), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
   await writeFile(
@@ -343,13 +365,19 @@ async function startRuntime(
       cwd: options.releaseDirectory,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: runtimeEnvironment({ appData, temp, port, token, mirrorPort, scenario: scenario.environment }),
+      env: runtimeEnvironment({ appData, temp, port, token, mirrorPort, scenario: {
+        ...scenario.environment,
+        ...(scenario.expectUnavailable ? {
+          CAPTURE_TEST_SPEECH_DEVICE_CHECK: scenario.appData === 'cpu-pack' ? 'observe' : 'hide-gpu',
+        } : {}),
+      } }),
     },
   );
   const { stdout, stderr } = child;
   if (stdout === null || stderr === null) throw new Error('Capture Runtime output is not piped.');
   for (const output of [stdout, stderr]) {
     createInterface({ input: output, crlfDelay: Infinity }).on('line', (line: string) => {
+      if (scenario.requireSpeechRecognitionGpu) return;
       appendFileSync(logPath, `${line.replaceAll(token, '[token]')}\n`, 'utf8');
     });
   }
@@ -357,7 +385,7 @@ async function startRuntime(
     child.once('spawn', resolveSpawn);
     child.once('error', rejectSpawn);
   });
-  return { child, port, token };
+  return { child, port, token, trace: join(temp, 'speech-device-check.txt') };
 }
 
 function runtimeEnvironment(input: {
@@ -445,11 +473,51 @@ async function installRequirements(runtime: StartedRuntime, requirementIds: read
   }
 }
 
+async function unavailableOutput(runtime: StartedRuntime, id: string, kind: 'raw' | 'result') {
+  const response = await fetch(`http://127.0.0.1:${runtime.port}/v2/captures/${id}/${kind}`, {
+    headers: { authorization: 'Bearer ' + runtime.token, origin: 'http://tauri.localhost' },
+    redirect: 'error',
+  });
+  if (response.status !== 409) {
+    await response.body?.cancel();
+    return false;
+  }
+  return (await response.json() as { error?: { code?: string } }).error?.code === kind + '_unavailable';
+}
+
+// Commit an identity projection in memory. Only the operation status leaves this helper.
+async function finishSpeechCapture(runtime: StartedRuntime, id: string, raw: RawCaptureView, deadline: number) {
+  const path = '/v2/captures/' + id;
+  const blocks = raw.segments.map(({ order, segmentId, locator, text }) => ({
+    blockId: 'block-' + (order + 1), order, type: 'transcript', sourceSegmentId: segmentId,
+    locator, sourceText: text, targetText: text,
+  }));
+  let operation = await request<CaptureOperation>(runtime.port, runtime.token, path + '/structure/commit', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-idempotency-key': randomUUID() },
+    body: JSON.stringify({
+      schemaVersion: '2', source: raw.source, rawSegments: raw.segments, blocks,
+      sourceText: raw.sourceText, targetText: blocks.map((block) => block.targetText).join('\n'),
+      extractionEngine: raw.extractionEngine, diarizationEngine: raw.diarizationEngine,
+      speakers: raw.speakers, recognitionIssues: raw.recognitionIssues,
+      suggestedRequirementIds: raw.suggestedRequirementIds, warnings: raw.warnings,
+      structuringEngine: { engine: 'host', model: 'identity-host', digest: 'sha256:' + '1'.repeat(64) },
+      createdAt: raw.createdAt, completedAt: new Date().toISOString(),
+    }),
+  });
+  while (!isTerminalCaptureStatus(operation.status)) {
+    if (Date.now() > deadline) throw new Error('Host commit timed out.');
+    await delay(1_000);
+    operation = await request(runtime.port, runtime.token, path);
+  }
+  return operation.status;
+}
+
 async function captureAndReport(
   runtime: StartedRuntime,
   input: CaptureInput,
   path: string,
-  identifySpeakers: boolean,
+  scenario: DeviceScenario,
 ): Promise<ReportedCapture> {
   const extension = extname(path).toLowerCase();
   const mediaType = mediaTypes[extension];
@@ -465,7 +533,8 @@ async function captureAndReport(
       throw new Error(`Could not read ${input} fixture (${code && /^[A-Z][A-Z0-9_]{1,30}$/u.test(code) ? code : 'READ_ERROR'}).`);
     }),
     structuringMode: 'host',
-    ...(input === 'audio' && identifySpeakers ? { identifySpeakers: true } : {}),
+    requireSpeechRecognitionGpu: scenario.requireSpeechRecognitionGpu,
+    ...(input === 'audio' && scenario.identifySpeakers ? { identifySpeakers: true } : {}),
   });
   try {
     const deadline = Date.now() + captureTimeoutMs;
@@ -480,6 +549,10 @@ async function captureAndReport(
       return {
         input,
         status: current.status,
+        ...(scenario.expectUnavailable ? {
+          rawUnavailable: await unavailableOutput(runtime, created.captureId, 'raw'),
+          resultUnavailable: await unavailableOutput(runtime, created.captureId, 'result'),
+        } : {}),
         fallbackWarnings: [],
         stages: [],
         ...(current.error?.code ? { errorCode: current.error.code } : {}),
@@ -489,7 +562,9 @@ async function captureAndReport(
     const raw = await request<RawCaptureView>(runtime.port, runtime.token, `/v2/captures/${created.captureId}/raw`);
     return {
       input,
-      status: current.status,
+      status: scenario.requireSpeechRecognitionGpu
+        ? await finishSpeechCapture(runtime, created.captureId, raw, deadline) : current.status,
+      diarizationEngine: raw.diarizationEngine?.engine,
       engine: raw.extractionEngine?.engine,
       model: raw.extractionEngine?.model,
       device: raw.extractionEngine?.device ?? null,
@@ -497,8 +572,8 @@ async function captureAndReport(
       // Only the runtime's own fallback notices; other warnings may quote the source.
       fallbackWarnings: (raw.warnings ?? [])
         .filter((warning) => /GPU fallback/u.test(warning))
-        .map((warning) => warning.slice(0, 120)),
-      stages: Object.keys(raw.extractionEngine?.stageMs ?? {}),
+        .map(() => 'GPU fallback'),
+      stages: scenario.requireSpeechRecognitionGpu ? [] : Object.keys(raw.extractionEngine?.stageMs ?? {}),
     };
   } finally {
     await request<void>(runtime.port, runtime.token, `/v2/captures/${created.captureId}`, { method: 'DELETE' }).catch(() => undefined);
@@ -688,9 +763,16 @@ async function waitForSample(directory: string, after?: string): Promise<boolean
   return false;
 }
 
-async function readObservation(evidenceDirectory: string, adapters: readonly GpuAdapter[], worker?: string) {
-  const windows = parseWindowsSamples(await readFile(join(evidenceDirectory, 'windows-devices.csv'), 'utf8').catch(() => ''));
+async function readObservation(evidenceDirectory: string, adapters: readonly GpuAdapter[], worker?: string,
+  window?: { started: number; ended: number }) {
+  const windows = { ...parseWindowsSamples(await readFile(join(evidenceDirectory, 'windows-devices.csv'), 'utf8').catch(() => '')) };
   const nvidia = parseNvidiaSamples(await readFile(join(evidenceDirectory, 'nvidia.csv'), 'utf8').catch(() => ''));
+  // Keep a single baseline for cumulative counters. Never count the post-capture poll.
+  if (window) {
+    const before = windows.cpu.filter((tick) => Date.parse(tick.time) < window.started);
+    windows.cpu = [...before.slice(-1), ...windows.cpu.filter((tick) =>
+      Date.parse(tick.time) >= window.started && Date.parse(tick.time) <= window.ended)];
+  }
   const observation = summarizeObservation({ ...windows, nvidia, adapters, worker });
   await writeFile(join(evidenceDirectory, `${worker ?? 'observation'}.json`), `${JSON.stringify(observation, null, 2)}\n`, 'utf8');
   return observation;

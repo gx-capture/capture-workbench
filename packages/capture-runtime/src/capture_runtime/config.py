@@ -67,6 +67,13 @@ def worker_child_environment(base: Mapping[str, str] | None = None) -> dict[str,
     environment = sanitized_child_environment(base)
     if not environment.get("USERNAME"):
         environment["USERNAME"] = _WORKER_DEFAULT_USERNAME
+    # Only the local device-check harness opts in. Never forward ambient GPU settings.
+    check = os.environ.get("CAPTURE_TEST_SPEECH_DEVICE_CHECK")
+    if os.environ.get("CAPTURE_SMOKE_WORKER_MIRROR_OPT_IN") == "1" and check in {
+        "observe",
+        "hide-gpu",
+    }:
+        environment["CAPTURE_TEST_SPEECH_DEVICE_CHECK"] = check
     return environment
 
 

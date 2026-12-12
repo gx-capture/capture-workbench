@@ -14,6 +14,24 @@ from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Any
 
+# Both the session and one-shot entry points run here after child sanitization.
+_device_check = os.environ.get("CAPTURE_TEST_SPEECH_DEVICE_CHECK")
+if _device_check == "hide-gpu":
+    os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+
+
+def _device_count() -> int:
+    return int(importlib.import_module("torch").cuda.device_count())
+
+
+def _sample_device(event: str) -> None:
+    if _device_check in {"observe", "hide-gpu"}:
+        with (Path(os.environ["TEMP"]) / "speech-device-check.txt").open(
+            "a", encoding="ascii"
+        ) as stream:
+            stream.write(event + "\n")
+
+
 from capture_runtime.constants import RECORDING_MAX_SOURCE_BYTES
 
 from capture_runtime.worker_stage_policy import (
@@ -36,6 +54,8 @@ def _report_stage(stage: str) -> None:
     safe_stage = sanitize_worker_stage(stage)
     if safe_stage is None:
         return
+    if safe_stage.endswith("gpu-fallback"):
+        _sample_device("fallback")
     _WORKER_STAGES.append(safe_stage)
     del _WORKER_STAGES[:-16]
     sys.stderr.write(f"{STAGE_PREFIX}{safe_stage}\n")
@@ -121,6 +141,26 @@ _report_stage("python-import-capture-runtime-complete")
 _SPEECH_CONTENTS = frozenset({"cuda", "cpu"})
 
 
+# Instrument only test workers. Count attempts at the adapter boundary, including
+# cached models, so a failed CPU retry cannot disappear from the evidence.
+if _device_check in {"observe", "hide-gpu"}:
+
+    from capture_runtime.speech.infrastructure.speech_recognition import (
+        TeaAsrAdapter as _SpeechAdapter,
+    )
+
+    class _ObservedAdapter(_SpeechAdapter):
+        def _recognition_device(self) -> str:
+            _sample_device(f"selection={_device_count()}")
+            return super()._recognition_device()
+
+        def _attempt(self, audio: Any, device: str, *args: Any, **kwargs: Any) -> Any:
+            _sample_device(f"attempt={device}")
+            return super()._attempt(audio, device, *args, **kwargs)
+
+    TeaAsrAdapter = _ObservedAdapter
+
+
 def _content_option(options: dict[str, Any]) -> str | None:
     """The installed content, when the runtime sent one.
 
@@ -159,6 +199,9 @@ def _payload(request: WorkerRequestModel, expected: set[str]) -> dict[str, Any]:
 
 
 def _probe(request: WorkerRequestModel) -> dict[str, Any]:
+    if _device_check == "observe":
+        # A CPU pack rejects strict captures before launching a recognition job.
+        _sample_device(f"probe={_device_count()}")
     base_fields = {"requirementId", "artifactVersion", "modelPath"}
     payload_fields = frozenset(request.payload)
     if payload_fields not in {frozenset(base_fields), frozenset(base_fields | {"options"})}:

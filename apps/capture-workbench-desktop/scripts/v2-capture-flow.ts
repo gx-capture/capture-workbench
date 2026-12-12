@@ -100,6 +100,7 @@ export function buildStartCaptureRequest(input: {
   readonly structuringMode?: 'runtime' | 'host';
   readonly targetLanguage?: string;
   readonly identifySpeakers?: boolean;
+  readonly requireSpeechRecognitionGpu?: boolean;
 }): {
   readonly protocolVersion: '2';
   readonly clientRequestId: string;
@@ -108,6 +109,7 @@ export function buildStartCaptureRequest(input: {
   readonly targetLanguage: string;
   readonly startPolicy: 'eager';
   readonly identifySpeakers?: true;
+  readonly requireSpeechRecognitionGpu?: true;
 } {
   return {
     protocolVersion: '2',
@@ -116,6 +118,7 @@ export function buildStartCaptureRequest(input: {
     structuringMode: input.structuringMode ?? 'runtime',
     targetLanguage: input.targetLanguage ?? 'zh-TW',
     startPolicy: 'eager',
+    ...(input.requireSpeechRecognitionGpu ? { requireSpeechRecognitionGpu: true as const } : {}),
     ...(input.identifySpeakers ? { identifySpeakers: true as const } : {}),
   };
 }
@@ -162,6 +165,7 @@ export async function startV2Capture(input: {
   readonly structuringMode?: 'runtime' | 'host';
   readonly targetLanguage?: string;
   readonly identifySpeakers?: boolean;
+  readonly requireSpeechRecognitionGpu?: boolean;
   readonly chunkBytes?: number;
 }): Promise<CaptureOperation> {
   const sourceSha256 =
@@ -221,6 +225,7 @@ export async function startV2Capture(input: {
         structuringMode: input.structuringMode,
         targetLanguage: input.targetLanguage,
         identifySpeakers: input.identifySpeakers,
+        requireSpeechRecognitionGpu: input.requireSpeechRecognitionGpu,
       }),
     ),
   });
