@@ -1115,11 +1115,13 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   independent.
 - Pull requests run only the quick `checks` job of `ci.yml` (lint, type
   checks, unit tests, and `capture-workbench:production-bundle-check` when the
-  Workbench is affected); docs-only ones run nothing. Only `main` runs the full
-  verification, so a build, packaging, or installer failure first shows on
-  `main`'s push run: run the affected build targets locally before merging such
-  a change, and fix `main` before dispatching a candidate. Tests never assert
-  documentation prose, so docs edits alone cannot fail CI.
+  Workbench is affected). One that changes only Markdown or `.agents/` runs
+  `document-checks.yml` instead: retired names and pinned values,
+  `architecture:check` when `docs/architecture/` changes, and the runtime tests
+  that read `docs/domain/` and the glossary when those change. Only `main` runs
+  the full verification, so a build, packaging, or installer failure first
+  shows on `main`'s push run: run the affected build targets locally before
+  merging such a change, and fix `main` before dispatching a candidate.
 - Engine downloads are served from the machine-wide cache
   (`%LOCALAPPDATA%\gx-capture\engine-cache`) once any host has installed
   them. Set `CAPTURE_ENGINE_CACHE_DIR=off` to time or debug a cold download.
