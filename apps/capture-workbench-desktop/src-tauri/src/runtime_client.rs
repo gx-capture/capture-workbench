@@ -211,7 +211,7 @@ pub(crate) fn create_capture(
         Some(&input.client_request_id),
         &[],
     );
-    finish_capture_start(&config, &ingestion_id, result)
+    finish_capture_start(&config, &ingestion_id, &input.client_request_id, result)
 }
 
 fn validate_recording_capture_input(input: &RuntimeRecordingCaptureInput) -> Result<(), String> {
@@ -296,7 +296,7 @@ fn start_recording_capture_inner(
         Some(&input.client_request_id),
         &[],
     );
-    finish_capture_start(config, &ingestion_id, result)
+    finish_capture_start(config, &ingestion_id, &input.client_request_id, result)
 }
 
 fn cancel_before_capture_start(
@@ -320,11 +320,31 @@ fn cancel_before_capture_start(
 fn finish_capture_start(
     config: &BackendConfig,
     ingestion_id: &str,
+    client_request_id: &str,
     result: Result<Value, transport::RequestError>,
 ) -> Result<Value, String> {
     match result {
-        Err(error) if error.transient => Err("Capture could not be confirmed.".into()),
         Err(error) => {
+            let message = if error.transient {
+                let message = "Capture could not be confirmed.".to_string();
+                // The runtime may have started a capture that nobody will follow.
+                let cleanup = transport::request_classified(
+                    config,
+                    "DELETE",
+                    "/v2/captures/by-client-request-id",
+                    None,
+                    Some(client_request_id),
+                    &[],
+                );
+                // A runtime that does not answer would only make the user wait
+                // for a second timeout.
+                if cleanup.is_err_and(|error| error.transient) {
+                    return Err(message);
+                }
+                message
+            } else {
+                error.message
+            };
             let _ = request(
                 config,
                 "DELETE",
@@ -332,7 +352,7 @@ fn finish_capture_start(
                 None,
                 None,
             );
-            Err(error.message)
+            Err(message)
         }
         Ok(value) => Ok(value),
     }
@@ -1673,18 +1693,34 @@ mod tests {
                     drop(stream);
                 }
                 if index == stage && !succeeds {
-                    // An exhausted transient start may already own the source.
-                    if stage != 4 || !matches!(status, None | Some(502..=504)) {
-                        let (mut stream, _) = listener.accept().expect("accept cleanup");
+                    if stage == 4 && matches!(status, None | Some(502..=504)) {
+                        let (mut stream, _) = listener.accept().expect("accept capture cleanup");
                         let req = read_http_request(&mut stream);
-                        assert!(req.starts_with("DELETE /v2/ingestions/replay-ingestion HTTP/1.1"));
+                        assert!(
+                            req.starts_with("DELETE /v2/captures/by-client-request-id HTTP/1.1")
+                        );
+                        assert!(req.contains("X-Idempotency-Key: replay-request\r\n"));
+                        let (code, body) = if status.is_none() {
+                            ("204 No Content", "")
+                        } else {
+                            ("404 Not Found", r#"{"code":"capture_not_found"}"#)
+                        };
                         write!(
                             stream,
-                            "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
+                            "HTTP/1.1 {code}\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
                         )
-                        .expect("cleanup");
-                        drop(stream);
+                        .expect("capture cleanup");
                     }
+                    let (mut stream, _) = listener.accept().expect("accept cleanup");
+                    let req = read_http_request(&mut stream);
+                    assert!(req.starts_with("DELETE /v2/ingestions/replay-ingestion HTTP/1.1"));
+                    write!(
+                        stream,
+                        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
+                    )
+                    .expect("cleanup");
+                    drop(stream);
                     break;
                 }
             }
@@ -1743,6 +1779,104 @@ mod tests {
         for status in [None, Some(503)] {
             replay_scenario(4, 3, status, false);
         }
+    }
+
+    fn finish_unconfirmed_start(config: &BackendConfig) -> Result<Value, String> {
+        let error = transport::RequestError {
+            message: "No answer.".into(),
+            transient: true,
+        };
+        finish_capture_start(config, "lost-ingestion", "lost-request", Err(error))
+    }
+
+    #[test]
+    fn unreachable_cleanup_preserves_the_unconfirmed_start_error() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let config = test_backend_config(listener.local_addr().unwrap().port());
+        drop(listener);
+        assert_eq!(
+            finish_unconfirmed_start(&config),
+            Err("Capture could not be confirmed.".into())
+        );
+    }
+
+    #[test]
+    fn unanswered_capture_cleanup_is_not_followed_by_the_ingestion_cleanup() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let config = test_backend_config(listener.local_addr().unwrap().port());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept capture cleanup");
+            let request = read_http_request(&mut stream);
+            assert!(request.starts_with("DELETE /v2/captures/by-client-request-id HTTP/1.1"));
+            drop(stream);
+            listener.set_nonblocking(true).expect("nonblocking");
+            listener
+        });
+        assert_eq!(
+            finish_unconfirmed_start(&config),
+            Err("Capture could not be confirmed.".into())
+        );
+        let listener = server.join().expect("server");
+        assert!(listener.accept().is_err(), "unexpected additional request");
+    }
+
+    #[test]
+    fn document_start_without_an_answer_deletes_the_capture_then_the_ingestion() {
+        let directory = tempfile::tempdir().expect("temporary app data");
+        let page = directory.path().join("page.pdf");
+        fs::write(&page, b"%PDF-1.7\npage").expect("page");
+        let library = LibraryStore::open(directory.path()).expect("library");
+        let document = library
+            .import_source(crate::contracts::LibraryImportSourceRequest {
+                source_path: page.to_string_lossy().into_owned(),
+                ..Default::default()
+            })
+            .expect("import");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        let server = thread::spawn(move || {
+            let answered = |start: &str, body: &str| {
+                let (mut stream, _) = listener.accept().expect("accept request");
+                let request = read_http_request(&mut stream);
+                assert!(request.starts_with(start), "unexpected request route");
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .expect("answer");
+                request
+            };
+            answered(
+                "POST /v2/ingestions HTTP/1.1",
+                r#"{"ingestionId":"page-ingestion"}"#,
+            );
+            answered("PUT /v2/ingestions/page-ingestion/chunks/0 HTTP/1.1", "{}");
+            answered("POST /v2/ingestions/page-ingestion/finalize HTTP/1.1", "{}");
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().expect("accept start");
+                let request = read_http_request(&mut stream);
+                assert!(request.starts_with("POST /v2/captures HTTP/1.1"));
+            }
+            let cleanup = answered("DELETE /v2/captures/by-client-request-id HTTP/1.1", "");
+            assert!(cleanup.contains("X-Idempotency-Key: page-request\r\n"));
+            answered("DELETE /v2/ingestions/page-ingestion HTTP/1.1", "");
+            listener.set_nonblocking(true).expect("nonblocking");
+            listener
+        });
+        let result = create_capture(
+            &DesktopState::with_backend_config_for_test(test_backend_config(port)),
+            &library,
+            RuntimeCreateCaptureInput {
+                document_id: document.document_id,
+                client_request_id: "page-request".into(),
+                pdf_page_numbers: None,
+            },
+            &test_upload(),
+        );
+        let listener = server.join().expect("server");
+        assert_eq!(result, Err("Capture could not be confirmed.".into()));
+        assert!(listener.accept().is_err(), "unexpected additional request");
     }
 
     #[test]

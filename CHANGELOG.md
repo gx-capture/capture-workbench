@@ -13,6 +13,8 @@ contract and the runtime do not change.
   (`requireSpeechRecognitionGpu`, off by default). When the GPU cannot be used,
   the recording fails and the queue, History and the result page say what to do.
   Start again keeps the choices stored with the recording.
+- When the answer to the start of a capture is lost, the Workbench deletes the
+  capture the runtime may have started by its request ID, then its ingestion.
 - A long failure text wraps inside the queue and History tables instead of
   pushing the buttons out of view. In a window narrower than 768 px, History
   leaves out the length and the date.

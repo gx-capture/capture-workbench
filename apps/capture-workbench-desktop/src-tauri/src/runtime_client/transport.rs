@@ -120,7 +120,7 @@ fn retry_request(
     send()
 }
 
-fn request_classified(
+pub(super) fn request_classified(
     config: &BackendConfig,
     method: &str,
     path: &str,
