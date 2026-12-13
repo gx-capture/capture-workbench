@@ -9,6 +9,8 @@ export interface PreviewScenario {
   readonly description: string;
   readonly requirements: readonly Record<string, unknown>[];
   readonly options: FakeDesktopOptions;
+  /** The page its link opens; the start page when absent. */
+  readonly path?: string;
 }
 
 export const DEFAULT_PREVIEW_SCENARIO = 'ready';
@@ -34,6 +36,27 @@ export const PREVIEW_SCENARIOS: Readonly<Record<string, PreviewScenario>> = {
     description: '匯入文件後，每一頁皆為空白，擷取直接完成，結果顯示「沒有辨識到文字。」。',
     requirements: scenarioRequirements('ready'),
     options: { cudaAvailable: true, persistLibrary: true, ocrJourney: true, emptyCapture: true, installTimeline: DEFAULT_INSTALL_TIMELINE },
+  },
+  'recording-options': {
+    label: '中文錄音的詞彙與 GPU 選項',
+    description: '已填入兩個可能出現的詞彙，可勾選「只用 GPU 辨識」後加入錄音。改填超過 20 行、單行超過 64 個字元或含定位字元的內容，可看到三種提示。',
+    path: '/asr',
+    requirements: scenarioRequirements('ready'),
+    options: { cudaAvailable: true, recordingJourney: true, typedExpectedTerms: ['星潮計畫', '霧島雲帆'] },
+  },
+  'recording-gpu-unavailable': {
+    label: '錄音無法使用 GPU',
+    description: '這段錄音要求只用 GPU 辨識。重新開始仍會使用原來的選項。',
+    path: '/asr',
+    requirements: scenarioRequirements('ready'),
+    options: { cudaAvailable: false, recordingJourney: true, gpuFailedRecording: true },
+  },
+  'recording-issues': {
+    label: '建議核對的片段',
+    description: '開啟「海岸觀察.wav」的結果，先列出五段，可展開全部七段；逐字稿有對應的標記，一段位置不明。',
+    path: `/history/${'b'.repeat(32)}`,
+    requirements: scenarioRequirements('ready'),
+    options: { cudaAvailable: true, recordingWithIssues: true },
   },
   'silent-recording': {
     label: '錄音沒有辨識到語音',

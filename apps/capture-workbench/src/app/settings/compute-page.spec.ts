@@ -22,7 +22,7 @@ describe('ComputePage', () => {
       ),
       speechStatus: signal<DesktopSpeechGpuStatus | null>(
         options.speechStatus === undefined
-          ? { cudaAvailable: false, preferGpu: true }
+          ? { cudaAvailable: false, speechContentSupportsGpu: false, preferGpu: true }
           : options.speechStatus,
       ),
       speechGpu: signal<DesktopSpeechGpuStatus | null>(
@@ -60,8 +60,8 @@ describe('ComputePage', () => {
 
   it('binds the speech GPU preference checkbox, saving status, and error', () => {
     const { fixture, compute, el } = setup({
-      speechStatus: { cudaAvailable: true, preferGpu: true },
-      speechGpu: { cudaAvailable: true, preferGpu: true },
+      speechStatus: { cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: true },
+      speechGpu: { cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: true },
     });
 
     const checkbox = el.querySelector(
@@ -99,8 +99,8 @@ describe('ComputePage', () => {
   it('renders English labels when the locale is en', () => {
     setDesktopLocale('en');
     const { el } = setup({
-      speechStatus: { cudaAvailable: true, preferGpu: true },
-      speechGpu: { cudaAvailable: true, preferGpu: true },
+      speechStatus: { cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: true },
+      speechGpu: { cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: true },
     });
 
     expect(el.querySelector('h2')?.textContent?.trim()).toBe('Compute');

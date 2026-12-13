@@ -61,6 +61,7 @@
           hlmBtn
           type="button"
           data-testid="asr-choose-files"
+          [disabled]="!!queue.termsError()"
           (click)="queue.chooseFiles()"
         >
           {{ m().chooseFiles }}
@@ -137,6 +138,55 @@
         }
       </div>
 
+      @if (queue.spokenLanguage() === 'zh') {
+        <div class="flex min-w-0 flex-col gap-2">
+          <label for="asr-terms" class="text-sm text-secondary-foreground">{{ m().asrTerms }}</label>
+          <textarea
+            #terms
+            id="asr-terms"
+            rows="3"
+            data-testid="asr-expected-terms"
+            class="w-full resize-y rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            [value]="queue.expectedTermsText()"
+            [attr.aria-invalid]="!!queue.termsError()"
+            [attr.aria-describedby]="queue.termsError() ? 'asr-terms-error asr-terms-hint' : 'asr-terms-hint'"
+            (input)="queue.expectedTermsText.set(terms.value)"
+          ></textarea>
+          @if (queue.termsError(); as problem) {
+            <p
+              id="asr-terms-error"
+              role="alert"
+              data-testid="asr-terms-error"
+              class="text-xs text-destructive"
+            >
+              {{ problem }}
+            </p>
+          }
+          <p id="asr-terms-hint" class="text-xs text-muted-foreground">{{ m().asrTermsHint }}</p>
+        </div>
+      }
+
+      @if (queue.canRequireGpu()) {
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <label
+            for="asr-gpu"
+            class="flex cursor-pointer items-center gap-2 text-sm text-secondary-foreground"
+          >
+            <input
+              #gpu
+              id="asr-gpu"
+              type="checkbox"
+              data-testid="asr-require-gpu"
+              class="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              aria-describedby="asr-gpu-hint"
+              [checked]="queue.requireSpeechRecognitionGpu()"
+              (change)="queue.requireSpeechRecognitionGpu.set(gpu.checked)"
+            />
+            <span>{{ m().asrGpuOnly }}</span>
+          </label>
+          <p id="asr-gpu-hint" class="text-xs text-muted-foreground">{{ m().asrGpuOnlyHint }}</p>
+        </div>
+      }
     </section>
   }
 
@@ -296,7 +346,7 @@
                 [attr.data-document-id]="row.documentId"
                 [attr.data-user-status]="row.userStatus"
               >
-                <td hlmTd class="font-medium text-foreground">
+                <td hlmTd class="min-w-24 max-sm:min-w-16 font-medium text-foreground whitespace-normal wrap-anywhere">
                   {{ row.fileName }}
                 </td>
                 <td
@@ -306,7 +356,7 @@
                 >
                   {{ row.durationLabel }}
                 </td>
-                <td hlmTd data-testid="asr-row-status" aria-live="polite">
+                <td hlmTd class="whitespace-normal" data-testid="asr-row-status" aria-live="polite">
                   <div class="flex flex-col items-start gap-1">
                     <span
                       class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap"

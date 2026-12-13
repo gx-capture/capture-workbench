@@ -5,6 +5,7 @@ import type { DesktopSpeechGpuStatus } from '../contracts';
 import { DesktopRuntimeClientService } from './desktop-runtime-client.service';
 import { DesktopCaptureService } from './desktop-capture.service';
 import { errorMessage } from './desktop-errors';
+import { isFeatureReady } from './recognition-requirements';
 import { RecognitionFeaturesStore } from './recognition-features.store';
 
 @Injectable({ providedIn: 'root' })
@@ -18,8 +19,10 @@ export class SpeechGpuSettingsStore {
   readonly savingCompute = signal(false);
   readonly error = signal<string | null>(null);
 
-  private readonly computeResource = rxResource<DesktopSpeechGpuStatus, undefined>(
+  private readonly computeResource = rxResource<DesktopSpeechGpuStatus, boolean>(
     {
+      // Read again once speech recognition is installed: the content decides about the GPU.
+      params: () => isFeatureReady(this.features.requirements(), 'asr'),
       stream: ({ abortSignal }) => this.runtime.getComputeStatus(abortSignal),
     },
   );

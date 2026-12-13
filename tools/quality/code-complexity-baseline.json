@@ -382,14 +382,14 @@
     "rule": "max-lines",
     "file": "apps/capture-workbench/src/app/i18n/desktop-messages.ts",
     "symbol": "<file>",
-    "value": 943
+    "value": 937
   },
   {
     "tool": "eslint",
     "rule": "max-lines",
     "file": "apps/capture-workbench/src/app/services/desktop-capture.service.ts",
     "symbol": "<file>",
-    "value": 664
+    "value": 663
   },
   {
     "tool": "eslint",

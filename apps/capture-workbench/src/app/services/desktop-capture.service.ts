@@ -51,6 +51,7 @@ import {
 import { errorMessage } from './desktop-errors';
 import { isRecordingMediaType, isPdfMediaType } from './capture-media-types';
 import { isFeatureReady } from './recognition-requirements';
+import { recordingStartOptions } from './recording-start-options';
 import { inImportOrder } from './ocr-queue';
 import { desktopMessages } from '../i18n/desktop-messages';
 
@@ -738,7 +739,6 @@ export class DesktopCaptureService {
   }
 
   private captureRecording$(attempt: CaptureAttempt, host: DesktopCaptureHost): Observable<void> {
-    const options = attempt.stored.captureOptions;
     return this.create$(
       attempt,
       () => this.runtime.startRecordingCapture({
@@ -746,10 +746,9 @@ export class DesktopCaptureService {
         clientRequestId: attempt.clientRequestId,
         structuringMode: 'runtime',
         // The import stores the user's choice with the recording.
-        identifySpeakers:
-          (options?.identifySpeakers ?? false)
-          && isFeatureReady(host.requirements(), 'asr.speakers'),
-        ...(options?.spokenLanguage ? { spokenLanguage: options.spokenLanguage } : {}),
+        ...recordingStartOptions(
+          attempt.stored.captureOptions, isFeatureReady(host.requirements(), 'asr.speakers'),
+        ),
       }).pipe(tap((operation) => this.rememberRecordingOperation(attempt.documentId, operation))),
       host,
     ).pipe(

@@ -43,6 +43,7 @@ export interface CaptureRowState {
   /**
    * Why this run could not start or end the document's capture, as the host's
    * error said: only on a row shown interrupted or passed by for that reason.
+   * Otherwise what to do about a stored failure the user can act on.
    */
   readonly failureReason: string | null;
 }
@@ -88,8 +89,24 @@ export function captureRowState(input: CaptureRowInput): CaptureRowState {
     canStartAgain: unstoredWaiting || canStartAgain(document),
     canView: userStatus === 'done' || document.hasRaw === true,
     canExport: userStatus === 'done' && document.hasRaw === true,
-    failureReason: explainedByThisRun ? input.failureReason ?? null : null,
+    failureReason: explainedByThisRun
+      ? input.failureReason ?? null
+      : storedFailureGuidance(document, userStatus),
   };
+}
+
+/**
+ * A required GPU that could not be used is the one stored failure with its own
+ * advice: starting again keeps the requirement, so the row says how to drop it.
+ */
+function storedFailureGuidance(
+  document: DesktopLibrarySummary,
+  userStatus: CaptureUserStatus,
+): string | null {
+  return userStatus === 'needs-attention'
+    && document.errorCode === 'speech_recognition_gpu_unavailable'
+    ? desktopMessages().asrGpuUnavailable
+    : null;
 }
 
 /** The status of a stored document no attempt of this run owns and that is not interrupted. */

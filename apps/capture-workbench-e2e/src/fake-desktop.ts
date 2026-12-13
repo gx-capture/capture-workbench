@@ -1,5 +1,11 @@
 export interface FakeDesktopOptions {
   readonly cudaAvailable?: boolean;
+  /** Types these expected terms on the speech page: the app keeps them only for its run. */
+  readonly typedExpectedTerms?: readonly string[];
+  /** Adds a recording that failed because the GPU it required could not be used. */
+  readonly gpuFailedRecording?: boolean;
+  /** Adds a finished recording with clips to review. */
+  readonly recordingWithIssues?: boolean;
   readonly editedResults?: boolean;
   readonly completeInstallOnPoll?: number;
   readonly holdRunningUntilCancel?: boolean;
@@ -245,6 +251,32 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     pageCount: 3,
   });
   let documents: StoredDoc[] = [historyDocument()];
+  if (installOptions.gpuFailedRecording) {
+    documents.push({
+      documentId: 'f'.repeat(32),
+      fileName: '星潮會議.mp3',
+      mediaType: 'audio/mpeg',
+      byteLength: 1200,
+      createdAtMs: 2,
+      updatedAtMs: 3,
+      status: 'failed',
+      stage: 'failed',
+      captureOptions: { spokenLanguage: 'zh', requireSpeechRecognitionGpu: true },
+      errorCode: 'speech_recognition_gpu_unavailable',
+      errorMessage: 'Speech recognition requires an available GPU.',
+    });
+  }
+  const { typedExpectedTerms } = installOptions;
+  if (typedExpectedTerms) {
+    const observer = new MutationObserver(() => {
+      const box = document.querySelector<HTMLTextAreaElement>('#asr-terms');
+      if (!box) return;
+      observer.disconnect();
+      box.value = typedExpectedTerms.join('\n');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  }
   const rawByDocument = new Map<string, unknown>();
   // The structured document stored beside the raw result, as the host keeps both.
   const resultByDocument = new Map<string, unknown>();
@@ -270,6 +302,70 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       segments: [{ segmentId: 'page-1', order: 0, locator: { kind: 'page', page: 1 }, text: '先前版本保留的文字' }],
     });
   }
+  if (installOptions.recordingWithIssues) {
+    const documentId = 'b'.repeat(32);
+    const lineMs = 20_000;
+    const at = (line: number) => ({ kind: 'time', startMs: line * lineMs, endMs: (line + 1) * lineMs });
+    const segments = [
+      '清晨抵達海邊，先記錄潮位。',
+      '岸邊有一群白鷺，大約二十隻。',
+      '風從東北方來，浪不高。',
+      '第二個測點在燈塔下方。',
+      '這裡的水溫比昨天低。',
+      '礁石上看到寄居蟹和海葵。',
+      '我們在第三個測點停了半小時。',
+      '下午回程，把樣本放進冰箱。',
+      '晚上整理筆記和照片。',
+      '明天再量一次潮位。',
+    ].map((text, order) => ({ segmentId: `line-${order}`, order, text, locator: at(order) }));
+    // Not in time order, to show that the page sorts them. The clip at line 3 has both problems.
+    const recognitionIssues = [
+      { code: 'repetition_stopped', locator: null },
+      { code: 'generation_limit_reached', locator: at(6) },
+      { code: 'generation_limit_reached', locator: at(0) },
+      { code: 'repetition_stopped', locator: at(2) },
+      { code: 'generation_limit_reached', locator: at(3) },
+      { code: 'repetition_stopped', locator: at(3) },
+      { code: 'repetition_stopped', locator: at(5) },
+      { code: 'generation_limit_reached', locator: at(7) },
+    ];
+    const sourceText = segments.map(({ text }) => text).join('\n');
+    documents.push({
+      ...historyDocument(),
+      documentId,
+      fileName: '海岸觀察.wav',
+      mediaType: 'audio/wav',
+      pageCount: undefined,
+      durationMs: segments.length * lineMs,
+    });
+    rawByDocument.set(documentId, { segments, sourceText, recognitionIssues });
+    resultByDocument.set(documentId, {
+      rawSegments: segments, sourceText, blocks: segments, recognitionIssues,
+    });
+  }
+  /** Silence the player can seek in: 8-bit mono WAV at 8 kHz. */
+  const silentWav = (durationMs: number): ArrayBuffer => {
+    const headerBytes = 44;
+    const rate = 8_000;
+    const samples = Math.round((durationMs / 1000) * rate);
+    const bytes = new Uint8Array(headerBytes + samples).fill(128);
+    const view = new DataView(bytes.buffer);
+    const tag = (offset: number, text: string): void =>
+      bytes.set(new TextEncoder().encode(text), offset);
+    tag(0, 'RIFF');
+    view.setUint32(4, headerBytes - 8 + samples, true);
+    tag(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate, true);
+    view.setUint16(32, 1, true);
+    view.setUint16(34, 8, true);
+    tag(36, 'data');
+    view.setUint32(40, samples, true);
+    return bytes.buffer;
+  };
   if (installOptions.editedResults) {
     rawByDocument.set(historyId, {
       sourceText: 'recognized page',
@@ -507,6 +603,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     { step: 'completed', afterMs: Math.round(recordingStepMs / 2) },
   ];
   interface RecordingCapture {
+    readonly engine: typeof recordingEngine & { readonly expectedTermCount?: number };
     readonly captureId: string;
     readonly ingestionId: string;
     readonly source: Record<string, unknown>;
@@ -657,12 +754,19 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     coveredUntilMs: capture.revision * recordingLineMs,
     segments: recordingSegments(capture.revision),
     sourceText: recordingSourceText(capture.revision),
-    extractionEngine: recordingEngine,
+    extractionEngine: capture.engine,
     updatedAt: new Date(capture.updatedAtMs).toISOString(),
   });
-  const startRecording = (current: StoredDoc, requireGpu: boolean): Record<string, unknown> => {
+  const startRecording = (
+    current: StoredDoc,
+    requireGpu: boolean,
+    terms: unknown,
+  ): Record<string, unknown> => {
     const nowMs = Date.now();
     const capture: RecordingCapture = {
+      engine: Array.isArray(terms) && terms.length > 0
+        ? { ...recordingEngine, expectedTermCount: terms.length }
+        : recordingEngine,
       captureId: `${recordingCaptureIdPrefix}${crypto.randomUUID()}`,
       ingestionId: `ingestion-recording-${crypto.randomUUID()}`,
       source: {
@@ -781,7 +885,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         source: capture.source,
         segments,
         sourceText,
-        extractionEngine: recordingEngine,
+        extractionEngine: capture.engine,
         recognitionIssues: [],
         createdAt,
       },
@@ -800,7 +904,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         })),
         sourceText,
         targetText: sourceText,
-        extractionEngine: recordingEngine,
+        extractionEngine: capture.engine,
         recognitionIssues: [],
         structuringEngine: segments.length === 0 ? null : {
           engine: 'structuring-runtime',
@@ -883,6 +987,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
           readonly optionId?: string;
           readonly documentId?: string;
           readonly requireSpeechRecognitionGpu?: boolean;
+          readonly expectedTerms?: readonly string[];
           readonly lastEventId?: number | null;
         };
         readonly request?: Record<string, unknown>;
@@ -898,6 +1003,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       if (command === 'desktop_speech_gpu_status') {
         return Promise.resolve({
           cudaAvailable: Boolean(installOptions.cudaAvailable),
+          speechContentSupportsGpu: Boolean(installOptions.cudaAvailable),
           preferGpu,
         });
       }
@@ -906,6 +1012,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         preferGpu = Boolean(payload?.preferGpu);
         return Promise.resolve({
           cudaAvailable: Boolean(installOptions.cudaAvailable),
+          speechContentSupportsGpu: Boolean(installOptions.cudaAvailable),
           preferGpu,
         });
       }
@@ -1194,7 +1301,13 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         if (installOptions.recordingJourney && typeof spokenLanguage === 'string') {
           captureOptions['spokenLanguage'] = spokenLanguage;
         }
-        if (installOptions.recordingJourney && typeof requireGpu === 'boolean') {
+        const terms = options !== null && typeof options === 'object'
+          ? (options as { readonly expectedTerms?: unknown }).expectedTerms
+          : undefined;
+        if (installOptions.recordingJourney && Array.isArray(terms) && terms.length > 0) {
+          captureOptions['expectedTerms'] = [...terms];
+        }
+        if (installOptions.recordingJourney && requireGpu === true) {
           captureOptions['requireSpeechRecognitionGpu'] = requireGpu;
         }
         if (installOptions.recordingJourney && typeof identifySpeakers === 'boolean') {
@@ -1320,6 +1433,9 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
           }
           return Promise.resolve(bytes.buffer);
         }
+        if (current.mediaType === 'audio/wav') {
+          return Promise.resolve(silentWav(current.durationMs ?? 1_000));
+        }
         return Promise.resolve(
           new Uint8Array([
             137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0,
@@ -1406,7 +1522,8 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         }
         const requireGpu = args.input?.requireSpeechRecognitionGpu
           ?? current.captureOptions?.['requireSpeechRecognitionGpu'];
-        return Promise.resolve(startRecording(current, requireGpu === true));
+        const terms = args.input?.expectedTerms ?? current.captureOptions?.['expectedTerms'];
+        return Promise.resolve(startRecording(current, requireGpu === true, terms));
       }
       const runtimeCaptureId = String(args.input?.id ?? '');
       if (

@@ -167,6 +167,8 @@ export class DesktopRuntimeClientService {
     readonly clientRequestId: string;
     readonly structuringMode: 'runtime' | 'host';
     readonly identifySpeakers?: boolean;
+    readonly expectedTerms?: readonly string[];
+    readonly requireSpeechRecognitionGpu?: boolean;
     readonly spokenLanguage?: string;
   }, signal?: AbortSignal): Observable<CaptureOperation> {
     return this.commands.invoke('runtime_start_recording_capture', { input }, signal);

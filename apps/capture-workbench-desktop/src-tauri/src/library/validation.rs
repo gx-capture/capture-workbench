@@ -32,7 +32,7 @@ pub(crate) const RECORDING_MEDIA_TYPES: &[&str] = &[
     "video/mp2t",
 ];
 
-/// Validates capture options stored with a document (`pdf_page_count`, `pdf_page_numbers`, and `spoken_language`).
+/// Validates capture options stored with a document.
 pub(crate) fn validate_capture_options(options: &LibraryCaptureOptions) -> Result<(), String> {
     if options.pdf_page_count.is_some() && options.pdf_page_numbers.is_some() {
         return Err("Capture PDF page selection is invalid.".into());
@@ -47,6 +47,30 @@ pub(crate) fn validate_capture_options(options: &LibraryCaptureOptions) -> Resul
     }
     if let Some(language) = options.spoken_language.as_deref() {
         validate_spoken_language(language)?;
+    }
+    validate_expected_terms(
+        options.expected_terms.as_deref(),
+        options.spoken_language.as_deref(),
+    )
+}
+
+pub(crate) fn validate_expected_terms(
+    terms: Option<&[String]>,
+    language: Option<&str>,
+) -> Result<(), String> {
+    let Some(terms) = terms else { return Ok(()) };
+    if !matches!(language, None | Some("zh"))
+        || !(1..=20).contains(&terms.len())
+        || terms.iter().enumerate().any(|(index, term)| {
+            term.is_empty()
+                || term.trim() != term
+                || term.chars().count() > 64
+                || term.contains(['\u{2028}', '\u{2029}'])
+                || term.chars().any(char::is_control)
+                || terms[..index].contains(term)
+        })
+    {
+        return Err("Capture expected terms are invalid.".into());
     }
     Ok(())
 }

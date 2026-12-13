@@ -811,8 +811,7 @@ fn format_bounded_confidence(value: f64) -> String {
 /// Options stored with a file before a capture starts.
 ///
 /// `pdf_page_count` is `1..=K`.
-/// `spoken_language` and `identify_speakers` let queued recordings retain their
-/// ASR options until speech recognition is ready. Start-capture has no
+/// Recordings retain their speech options across retries. Start-capture has no
 /// vertical-Japanese flag; the runtime passes that reader into the worker when
 /// the unit is installed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -826,6 +825,10 @@ pub(crate) struct LibraryCaptureOptions {
     pub spoken_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identify_speakers: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_terms: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_speech_recognition_gpu: bool,
 }
 
 #[cfg(test)]

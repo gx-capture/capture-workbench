@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
-import type { OcrComputePreflight } from '@gx-capture/capture-workbench-ui';
+import type { OcrComputePreflight, RuntimeRequirement } from '@gx-capture/capture-workbench-ui';
 import type { DesktopSpeechGpuStatus } from '../contracts';
 import { SpeechGpuSettingsStore } from './speech-gpu-settings.store';
 import { DesktopRuntimeClientService } from './desktop-runtime-client.service';
@@ -11,10 +11,11 @@ import { RecognitionFeaturesStore } from './recognition-features.store';
 describe('SpeechGpuSettingsStore', () => {
   it('offers the GPU setting only when a CUDA driver is present', () => {
     const cpuStore = setupComputeStore({
-      getComputeStatus: vi.fn(() => of({ cudaAvailable: false, preferGpu: true })),
+      getComputeStatus: vi.fn(() => of({ cudaAvailable: false, speechContentSupportsGpu: false, preferGpu: true })),
     });
     expect(cpuStore.store.speechStatus()).toEqual({
       cudaAvailable: false,
+      speechContentSupportsGpu: false,
       preferGpu: true,
     });
     expect(cpuStore.store.speechGpu()).toBeNull();
@@ -22,18 +23,19 @@ describe('SpeechGpuSettingsStore', () => {
     TestBed.resetTestingModule();
 
     const gpuStore = setupComputeStore({
-      getComputeStatus: vi.fn(() => of({ cudaAvailable: true, preferGpu: true })),
+      getComputeStatus: vi.fn(() => of({ cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: true })),
     });
     expect(gpuStore.store.speechGpu()).toEqual({
       cudaAvailable: true,
+      speechContentSupportsGpu: true,
       preferGpu: true,
     });
   });
 
   it('disables changing compute while a capture or installation is active', () => {
-    const setPreferGpu = vi.fn(() => of({ cudaAvailable: true, preferGpu: false }));
+    const setPreferGpu = vi.fn(() => of({ cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: false }));
     const { store, busyIds, installing } = setupComputeStore({
-      getComputeStatus: vi.fn(() => of({ cudaAvailable: true, preferGpu: true })),
+      getComputeStatus: vi.fn(() => of({ cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: true })),
       setPreferGpu,
     });
 
@@ -52,9 +54,9 @@ describe('SpeechGpuSettingsStore', () => {
   });
 
   it('tracks saving state while updating the GPU preference and reloads runtime on success', () => {
-    const saved: DesktopSpeechGpuStatus = { cudaAvailable: true, preferGpu: false };
+    const saved: DesktopSpeechGpuStatus = { cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: false };
     const pending = new Subject<DesktopSpeechGpuStatus>();
-    const getComputeStatus = vi.fn(() => of({ cudaAvailable: true, preferGpu: true }));
+    const getComputeStatus = vi.fn(() => of({ cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: true }));
     const setPreferGpu = vi.fn(() => pending);
     const { store, runtime, features } = setupComputeStore({
       getComputeStatus,
@@ -82,8 +84,22 @@ describe('SpeechGpuSettingsStore', () => {
     expect(store.error()).toBeNull();
   });
 
+  it('reads the status again when speech recognition becomes ready', () => {
+    const getComputeStatus = vi.fn()
+      .mockReturnValueOnce(of({ cudaAvailable: true, speechContentSupportsGpu: false, preferGpu: true }))
+      .mockReturnValue(of({ cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: true }));
+    const { store, features } = setupComputeStore({ getComputeStatus });
+    expect(store.speechGpu()?.speechContentSupportsGpu).toBe(false);
+
+    features.requirements.set([
+      { requirementId: 'speech-recognition', status: 'ready' } as RuntimeRequirement,
+    ]);
+    TestBed.tick();
+    expect(store.speechGpu()?.speechContentSupportsGpu).toBe(true);
+  });
+
   it('reports an error and reloads compute status when saving fails', () => {
-    const getComputeStatus = vi.fn(() => of({ cudaAvailable: true, preferGpu: true }));
+    const getComputeStatus = vi.fn(() => of({ cudaAvailable: true, speechContentSupportsGpu: true, preferGpu: true }));
     const setPreferGpu = vi.fn(() => throwError(() => new Error('save failed')));
     const { store, runtime } = setupComputeStore({
       getComputeStatus,
@@ -110,11 +126,12 @@ function setupComputeStore(overrides: {
     ocrCompute: signal<OcrComputePreflight | null>(null),
     getComputeStatus:
       overrides.getComputeStatus ??
-      vi.fn(() => of({ cudaAvailable: false, preferGpu: true })),
+      vi.fn(() => of({ cudaAvailable: false, speechContentSupportsGpu: false, preferGpu: true })),
     setPreferGpu: overrides.setPreferGpu ?? vi.fn(),
     reload: vi.fn(),
   };
   const features = {
+    requirements: signal<readonly RuntimeRequirement[]>([]),
     installing,
     initialize: vi.fn(),
   };

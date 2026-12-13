@@ -25,6 +25,10 @@ export interface DesktopCaptureOptions {
   readonly spokenLanguage?: string | null;
   /** Whether to label speakers when speaker-diarization is ready. */
   readonly identifySpeakers?: boolean | null;
+  /** Terms likely to occur in a Chinese recording; absent when none were entered. */
+  readonly expectedTerms?: readonly string[] | null;
+  /** Recognize on the GPU or fail; absent when the CPU may be used. */
+  readonly requireSpeechRecognitionGpu?: boolean;
 }
 
 export interface DesktopLibrarySummary {
@@ -73,6 +77,8 @@ export interface DesktopLibraryExport {
 /** Whether a CUDA driver is present and speech recognition may use the GPU. */
 export interface DesktopSpeechGpuStatus {
   readonly cudaAvailable: boolean;
+  /** Whether the installed speech content can run on that GPU. */
+  readonly speechContentSupportsGpu: boolean;
   readonly preferGpu: boolean;
 }
 

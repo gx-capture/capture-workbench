@@ -250,9 +250,9 @@
                 [attr.data-user-status]="row.userStatus"
                 class="border-b border-border last:border-b-0"
               >
-                <td hlmTd class="px-3 py-4 font-medium text-foreground">{{ row.fileName }}</td>
+                <td hlmTd class="min-w-24 max-sm:min-w-16 px-3 py-4 font-medium text-foreground whitespace-normal wrap-anywhere">{{ row.fileName }}</td>
                 <td hlmTd data-testid="ocr-row-pages" class="tabular-nums px-3 py-4 text-foreground whitespace-nowrap">{{ row.pageLabel }}</td>
-                <td hlmTd data-testid="ocr-row-status" aria-live="polite" class="px-3 py-4 align-middle">
+                <td hlmTd data-testid="ocr-row-status" aria-live="polite" class="px-3 py-4 align-middle whitespace-normal">
                   @if (row.userStatus === 'processing') {
                     <div class="flex flex-col gap-1.5">
                       <div class="flex items-center justify-between gap-2">
