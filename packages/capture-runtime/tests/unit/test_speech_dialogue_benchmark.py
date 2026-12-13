@@ -26,8 +26,255 @@ try:
     score = _load("speech_dialogue_score")
     mix = _load("speech_dialogue_mix")
     benchmark = _load("speech_dialogue_benchmark")
+    stretches = _load("speech_unrecognized_stretches")
 finally:
     sys.path.remove(str(SCRIPTS))
+
+
+def test_frame_energy_scales_with_gain_and_ignores_incomplete_frame() -> None:
+    samples = np.repeat(np.array([0, 2, 8000, 8000], dtype=np.int16), 320)
+    levels = stretches.frame_energy(np.append(samples, np.int16(100)))
+    assert levels.tolist() == [0, 2, 8000, 8000]
+    for gain in (1, 0.1):
+        assert stretches.active_frames(levels * gain).tolist() == [False, False, True, True]
+    assert not stretches.active_frames(np.zeros(100)).any()
+
+
+def test_word_margins_split_stretches_even_for_a_moment() -> None:
+    words = [{"startMs": 1100, "endMs": 1100}, {"startMs": 2300, "endMs": 2900}]
+    assert stretches.stretches(np.ones(200, dtype=bool), words, 1000, 70) == [
+        (0, 1000),
+        (1200, 2200),
+        (3000, 4000),
+    ]
+
+
+def test_stretches_find_local_energy_and_preserve_share_when_combining_windows() -> None:
+    active = np.zeros(200, dtype=bool)
+    active[70:95] = True
+    assert stretches.stretches(active, [], 1000, 50) == [(900, 1900)]
+    assert stretches.stretches(active, [], 1000, 70) == []
+    assert stretches.stretches(active, [], 1500, 50) == []
+
+
+def test_turn_stretches_use_the_union_of_speakers_and_ignore_silence() -> None:
+    turns = [
+        {"startMs": 1000, "endMs": 3000, "speaker": "A"},
+        {"startMs": 2500, "endMs": 5000, "speaker": "B"},
+        {"startMs": 8000, "endMs": 9900, "speaker": "A"},
+    ]
+    words = [{"startMs": 1100, "endMs": 1500}, {"startMs": 9000, "endMs": 9000}]
+    assert stretches.turn_stretches(turns, words, 12000, 1000) == [(1600, 5000)]
+    assert stretches.turn_stretches(turns, words, 12000, 900) == [(1600, 5000), (8000, 8900)]
+    assert stretches.turn_stretches([], words, 12000, 900) == []
+
+
+def test_sounds_with_alarm_count_each_sound_once() -> None:
+    sounds = [(1000, 5000), (9000, 13000), (20000, 24000)]
+    alarms = [(900, 1001), (3000, 4000), (13000, 20000)]
+    assert stretches.sounds_with_alarm(alarms, sounds) == 1
+
+
+def test_alarm_on_an_inserted_sound_is_false_even_beside_a_loss() -> None:
+    lost = [(1000, 3000)]
+    alarms = [(3500, 7000)]
+    length = 20 * mix.SAMPLE_RATE
+    assert stretches.matching(alarms, lost, length)["misses"] == 0
+    result = stretches.matching(alarms, lost, length, [(3500, 7500)])
+    assert result["misses"] == result["sounds"] == result["soundsWithAlarm"] == 1
+    assert not result["alarms"][0]["true"] and not result["alarms"][0]["true5s"]
+
+
+def test_lost_parts_follow_normalized_row_order_and_stay_within_turns() -> None:
+    dialogue = {
+        "utterances": [
+            {"startMs": 0, "endMs": 4000, "text": "A, bcd!"},
+            {"startMs": 4000, "endMs": 4300, "text": "e"},
+        ],
+        "rows": [
+            {"startMs": 3000, "endMs": 4000, "text": "d"},
+            {"startMs": 0, "endMs": 1000, "text": "a"},
+        ],
+    }
+    assert stretches.lost_parts(dialogue) == [(1000, 3000), (4000, 4300)]
+
+
+def test_matching_counts_shared_time_once_and_recall_once_per_loss() -> None:
+    lost = [(0, 2000), (3200, 3600), (3300, 3600), (5000, 6000)]
+    alarms = [(0, 1000), (1500, 2500), (3000, 4000)]
+    result = stretches.matching(alarms, lost, 16000 * 60)
+    assert [a["strict"] for a in result["alarms"]] == [True, True, False]
+    assert result["alarms"][2]["lostMs"] == 400
+    assert result["shortParts"] == 2
+    summary = stretches.summarize([{**result, "shortReplies": 1}])
+    assert summary["missesStrict"] == 1
+    assert summary["recallStrict"] == 0.5
+    assert summary["precisionStrict"] == 2 / 3
+    assert summary["recall"] == summary["precision"] == 1
+    assert summary["alarmsPerHour"] == 180
+
+
+def test_distance_includes_boundaries_and_chance_weights_recording_time() -> None:
+    lost = [(0, 1000), (4000, 5000), (19000, 20000), (10000, 10999)]
+    alarms = [(7000, 10000), (10001, 14000), (11000, 13999)]
+    result = stretches.matching(alarms, lost, 20 * mix.SAMPLE_RATE)
+    assert [a["true"] for a in result["alarms"]] == [True, False, False]
+    assert [a["true5s"] for a in result["alarms"]] == [True, True, False]
+    empty = stretches.matching([], [], 5 * mix.SAMPLE_RATE)
+    rows = [{**r, "shortReplies": 0} for r in (result, empty)]
+    summary = stretches.summarize(rows)
+    assert summary["eligible"] == 3
+    assert summary["recall"] == summary["precision"] == 1 / 3
+    assert summary["recall5s"] == summary["precision5s"] == 2 / 3
+    assert summary["chance"] == 10 / 25
+    assert summary["chance5s"] == 16 / 25
+
+
+@pytest.mark.parametrize("kind", stretches.INSERTED_KINDS)
+def test_inserted_sounds_preserve_speech_and_shift_all_clocks(kind: str) -> None:
+    turns = [{"startMs": i * 1000, "endMs": (i + 1) * 1000} for i in range(7)]
+    dialogue = {
+        "utterances": turns,
+        "rows": [turns[2], turns[3], turns[6]],
+        "words": [{"startMs": 3000, "endMs": 3000}, {"startMs": 5900, "endMs": 6020}, turns[6]],
+    }
+    rate = mix.SAMPLE_RATE
+    samples = np.repeat(np.arange(1, 8), rate)
+    audio, shifted = stretches.inserted_sounds(samples, dialogue, kind)
+    again, _ = stretches.inserted_sounds(samples, dialogue, kind)
+    np.testing.assert_array_equal(audio, again)
+    assert len(audio) == 17 * rate
+    for start in (3, 11):
+        pause = audio[start * rate : (start + 5) * rate]
+        assert not pause[: rate // 2].any() and not pause[-rate // 2 :].any()
+        sound = pause[rate // 2 : -rate // 2]
+        assert all(np.any(chunk) for chunk in np.split(sound, 4))
+    recovered = np.concatenate([audio[: 3 * rate], audio[8 * rate : 11 * rate], audio[16 * rate :]])
+    np.testing.assert_array_equal(recovered, np.repeat(np.arange(1, 8), rate))
+    assert shifted["sounds"] == [(3500, 7500), (11500, 15500)]
+    assert shifted["utterances"][2]["endMs"] == 3000
+    assert shifted["utterances"][3]["startMs"] == 8000
+    assert [r["endMs"] for r in shifted["rows"]] == [3000, 9000, 17000]
+    assert shifted["words"][0] == {"startMs": 8000, "endMs": 8000}
+    # The second word crosses the end of its utterance and stays whole beside the pause.
+    assert shifted["words"][1] == {"startMs": 10900, "endMs": 11020}
+    assert shifted["words"][2]["startMs"] == 16000
+    assert dialogue["words"][0]["startMs"] == 3000
+    assert turns[6]["endMs"] == 7000
+    if kind == "hum":
+        active = stretches.active_frames(stretches.frame_energy(audio))
+        assert stretches.stretches(active, shifted["utterances"], 3000, 70)
+    if kind == "breathing":
+        power = abs(np.fft.rfft(sound)) ** 2
+        hz = np.fft.rfftfreq(len(sound), 1 / rate)
+        assert power[(hz < 280) | (hz > 3420)].sum() < 0.01 * power.sum()
+        levels = stretches.frame_energy(sound)
+        modulation = abs(np.fft.rfft(levels - levels.mean()))
+        assert 2 <= modulation.argmax() / 4 <= 6
+
+
+def test_inserted_pause_waits_for_overlapping_turn_and_keeps_loss_duration() -> None:
+    turns = [
+        {"startMs": start, "endMs": end, "text": "a"}
+        for start, end in [(0, 1000), (1000, 2000), (2000, 3000), (2700, 4000), (4000, 5000)]
+    ]
+    dialogue = {"utterances": turns, "rows": [], "words": None}
+    _, shifted = stretches.inserted_sounds(np.ones(5 * mix.SAMPLE_RATE), dialogue, "tone")
+    assert stretches.lost_parts(shifted)[-2:] == [(2700, 4000), (9000, 10000)]
+    assert shifted["words"] is None
+
+
+def test_variants_use_target_snr_and_keep_gap_sounds_out_of_speech() -> None:
+    samples = np.ones(32000)
+    turns = [{"startMs": 0, "endMs": 500}, {"startMs": 1500, "endMs": 2000}]
+    mixes = dict(stretches.variants(samples, turns))
+    for name, audio in stretches.variants(samples, turns):
+        np.testing.assert_array_equal(mixes[name], audio)
+    for snr in (10, 20):
+        noise = mixes[f"SNR {snr} dB"] - samples
+        assert np.mean(noise**2) == pytest.approx(10 ** (-snr / 10))
+    for name in ("clicks", "hum", "tone"):
+        changed = mixes[name] != samples
+        assert not changed[:8000].any() and not changed[24000:].any()
+        assert changed[8000:24000].any()
+
+
+def test_stretch_report_keeps_row_proxy_separate_and_excludes_isolated_clips(
+    tmp_path: Path,
+) -> None:
+    mix.write_json(tmp_path / "audio-index.json", {"manifestSha256": "fixture"})
+    mix.write_pcm(tmp_path / "example.wav", np.ones(32000, dtype=np.int16))
+    turn = {"text": "ab", "startMs": 0, "endMs": 2000, "missing": False, "durationMs": 2000}
+    dialogue = {
+        "id": "example",
+        "utterances": [turn],
+        "rows": [turn],
+        "words": [{"startMs": 1500, "endMs": 1500}],
+        "turns": [turn],
+    }
+    without_words = {**dialogue, "words": None, "turns": None}
+    report = {
+        "manifestSha256": "fixture",
+        "model": "fixture",
+        "conditions": {
+            "A": {"dialogues": [dialogue]},
+            "B": {"dialogues": [without_words]},
+            "C": {"dialogues": [without_words]},
+            "D": {"dialogues": [dialogue]},
+        },
+    }
+    measured = stretches.measure(report, tmp_path)
+    energy = [s for s in measured["settings"] if s["detector"] == "energy"]
+    turns = [s for s in measured["settings"] if s["detector"] == "turns"]
+    assert len(energy) == 3 * 13 * 5 * 2
+    assert {(s["condition"], s["variant"]) for s in turns} == {("A", "clean"), ("D", "clean")}
+    table = stretches.markdown(measured)
+    assert table.count("Chance within 2 s") == 3
+    assert table.count("changed audio") == 2
+    assert "| energy 50% | 5 |" not in table
+    clean = [s for s in energy if s["variant"] == "clean" and s["minimumMs"] == 1000]
+    assert {s["condition"] for s in clean if s["falseAlarms"]} == {"A", "D"}
+    assert all(s["recall"] is None for s in clean)
+    proxy = [s for s in clean if s["condition"] == "B"]
+    assert all(s["timing"] == "rows" and s["precision"] is None for s in proxy)
+
+
+def test_written_variants_get_their_own_turns_and_reject_another_manifest(tmp_path: Path) -> None:
+    audio_dir, output_dir = tmp_path / "audio", tmp_path / "variants"
+    audio_dir.mkdir()
+    output_dir.mkdir()
+    mix.write_json(audio_dir / "audio-index.json", {"manifestSha256": "fixture"})
+    mix.write_pcm(audio_dir / "example.wav", np.full(48000, 100, dtype=np.int16))
+    turns = [
+        {"text": "a", "startMs": s, "endMs": s + 1000, "missing": False, "durationMs": 1000}
+        for s in (0, 1000, 2000)
+    ]
+    dialogue = {"id": "example", "utterances": turns, "rows": turns, "words": turns}
+    report = {
+        "manifestSha256": "fixture",
+        "model": "fixture",
+        "conditions": {"A": {"dialogues": [{**dialogue, "turns": turns}]}},
+    }
+    stretches.write_variants(report, audio_dir, output_dir)
+    index = json.loads((output_dir / "audio-index.json").read_text(encoding="utf-8"))
+    assert index["kind"] == "dialogue" and len(index["dialogues"]) == 12
+    written = mix.read_pcm(output_dir / "example--inserted-hum.wav")
+    assert len(written) == 8 * mix.SAMPLE_RATE
+
+    heard = {"turns": [{"startMs": 0, "endMs": 6000, "speaker": "SPEAKER_00"}]}
+    diarization = {
+        "manifestSha256": "fixture",
+        "dialogues": {"example--inserted-hum": heard, "example--inserted-tone": {"turns": []}},
+    }
+    settings = stretches.measure(report, audio_dir, diarization)["settings"]
+    hits = {
+        s["variant"]: (s["soundsWithAlarm"], s["sounds"], len(s["alarms"]))
+        for s in settings
+        if s["detector"] == "turns" and s["minimumMs"] == 2000
+    }
+    assert hits == {"clean": (0, 0, 0), "inserted hum": (1, 1, 1), "inserted tone": (0, 1, 0)}
+    with pytest.raises(ValueError, match="different manifests"):
+        stretches.measure(report, audio_dir, {**diarization, "manifestSha256": "other"})
 
 
 def _dialogue(scored: dict) -> dict:

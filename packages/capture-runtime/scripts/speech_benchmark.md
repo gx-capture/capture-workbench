@@ -62,3 +62,41 @@ pnpm nx run capture-runtime:speech-dialogue-benchmark -- `
 Recall is per utterance within one character alignment of the whole dialogue: the reference utterances in time order against the rows in time order, so a one-character reply is not credited for the same character written elsewhere. A missing turn has recall below 0.2. Rows are grouped by measured length and by the planned gap. A row with words is merged when its words belong to two reference speakers; a row without words (B) is merged when it covers 400 ms, or half, of exclusive reference spans of two speakers. A short or mid turn is absorbed when its text is present (it is not missing) and every row that covers at least half of it is merged. Word speaker accuracy counts every word with one reference speaker after the best mapping of the diarizer's labels; a word whose start equals its end belongs to the utterance its moment lies in and counts as wrong when the capture gave it no speaker, and the report counts those words and the rows they form. For a missing turn, the report gives the distance to the nearest quiet-point chunk cut (A and D; the cuts chosen before a generation limit halves a chunk) or to the nearest chunk cut, window edge or overlap midpoint (B). Each cut also gets the share of the reference characters timed in the 5 s after it that were lost (each character placed at its share of its utterance's time), and counts as a drop at 40% or more, separately for cuts inside a turn and between turns. The report also gives the median cut distance of missing short turns more than 2 s from every cut against kept short turns, the characters lost, the row counts (rows without a speaker, rows of zero-length words, rows of at most two characters) and the number of recognized sentences; the JSON keeps the words of A and D with their assigned speakers. For A and D each short and mid turn also records how much of it the exclusive turns give to its speaker, how many of its words were assigned to that speaker, and whether one recognized sentence holds its words together with another speaker's. `d11-window-edge` and `d12-window-overlap` are longer than 120 s so that window edges fall inside them. The other dialogues are about one to one and a half minutes.
 
 Each run needs a new output directory. `--dialogue` with `--allow-subset` scores a selection. Run the scoring tests with `pnpm nx run capture-runtime:test-speech-dialogue-benchmark`. This benchmark is a research tool, not a release gate.
+
+## Stretches without a recognized word
+
+`speech_unrecognized_stretches.py` asks whether lost speech can be found afterwards, from a saved dialogue report and its audio. It is offline and needs Python 3.13 and NumPy; the speech environment has both. Run the commands from the worktree root.
+
+```powershell
+./packages/capture-runtime/.venv-speech-recognition/Scripts/python.exe `
+  packages/capture-runtime/scripts/speech_unrecognized_stretches.py `
+  --report tmp/speech-dialogue-cuda/speech-dialogue.json `
+  --audio-dir tmp/speech-dialogue-audio `
+  --variant-diarization tmp/speech-variant-diarization.json `
+  --output-dir tmp/speech-unrecognized-stretches
+```
+
+Two detectors look for a stretch of at least N seconds (1, 1.5, 2, 3 and 5) that no word touches; each word, or each row in B, blocks its span plus 100 ms on both sides, even when it is a single point.
+
+- **Energy**: at least 50% or 70% of the stretch's 20 ms frames are loud. A frame is loud above 1.5 times the recording's 10th percentile level, bounded to 10% to 80% of its 90th percentile.
+- **Turns**: the stretch lies in the union of all speakers' turns. No level is involved. A uses the diarization worker's turns, D the reference turns. B has no turns.
+
+A lost part is a run of reference characters that the dialogue score's alignment does not keep, with the characters spread evenly over their utterance; substitutions count as lost. These times are estimates, and the aligner can pull neighbouring words into a loss, so an alarm is judged by its distance to a lost part of at least 1 s: it is true within 2 s (5 s is reported beside it). Precision is the share of true alarms, recall the share of those losses with an alarm in that distance, and chance the share of the recording's time within that distance of a loss. The strict reading needs lost time under half of the alarm; it calls an alarm beside a loss false. The report also counts lost parts under 1 s and missing replies shorter than N, which no setting can find.
+
+Every mix is also measured with changed audio (seed 557): 20 dB less gain, white noise at 20 and 10 dB SNR, a hum, clicks or a tone in the gaps between utterances, and 5 s pauses inserted after every third utterance with 4 s of one sound at the mix's level: a 60 Hz hum, clicks, an 880 Hz tone, breathing-like noise bursts, laughter-like voiced bursts, or babble (eight excerpts of the same recording on top of each other). Later times move with the pauses. The words stay those of the clean run, so a word that recognition would write over a sound is not seen. An alarm that lies at least half on an inserted sound is false even beside a loss, and the report counts the sounds that any alarm touches.
+
+The turns of changed audio need a diarization run of their own. `--write-variants` writes the changed mixes (about five hours of audio, 600 MB) with the index that the diarization target reads. Without `--variant-diarization` the turn detector is measured on clean audio only.
+
+```powershell
+./packages/capture-runtime/.venv-speech-recognition/Scripts/python.exe `
+  packages/capture-runtime/scripts/speech_unrecognized_stretches.py `
+  --report tmp/speech-dialogue-cuda/speech-dialogue.json `
+  --audio-dir tmp/speech-dialogue-audio `
+  --write-variants tmp/speech-variant-audio
+pnpm nx run capture-runtime:speech-dialogue-diarization -- `
+  --audio-dir ../../tmp/speech-variant-audio `
+  --model-dir "<installed speaker-diarization model directory>" `
+  --output ../../tmp/speech-variant-diarization.json
+```
+
+The changed audio depends only on the mixes and the manifest, so one diarization serves the reports of both models. The Markdown report shows energy at 50% and the turns for changed audio and N up to 3 s; the JSON keeps every setting and lists each alarm's dialogue and times for listening. Each run needs a new or empty output directory.
