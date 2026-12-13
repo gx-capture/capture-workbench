@@ -31,7 +31,7 @@
 | 中文       | 程式名稱                 | 意思                                                                                                   |
 | ---------- | ------------------------ | ------------------------------------------------------------------------------------------------------ |
 | 逐字稿     | `transcript`、`SpeechTranscript`、`SpeechTranscriptSegment`、`SpeechWord`、`RepetitionLoopPolicy` | 語音轉成的文字與時間                                                                                   |
-| 辨識問題   | `recognitionIssues`、`RecognitionIssue`、`RecognitionIssueCode` | 生成達到上限或因重複迴圈停止的辨識片段，以及在錄音中的時間位置 |
+| 未完成片段 | `UnfinishedChunk` | 對半切分再試後仍達到生成上限或陷入重複迴圈的辨識片段；語音辨識內部以停止原因與錄音中的起訖位置計算警告的片段數 |
 | 分窗       | `window`、`AudioWindow`、`WindowSlicingPolicy`                                                     | 串流語音時每次送給模型的 120 秒音訊，前後重疊 30 秒                                                    |
 | 暖 worker  | warm worker              | 擷取結束後保留模型、供下一次擷取使用的 worker 行程                                                     |
 | 語音模型   | speech recognition model | 轉寫用的 TEA-ASR 模型（`CAPTURE_SPEECH_RECOGNITION_MODEL`）：`auto` 在 cuda 套件載入 TEA-ASR 1.1，在 cpu 套件載入 TEA-ASR 1.1 mini |

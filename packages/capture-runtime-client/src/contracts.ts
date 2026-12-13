@@ -26,7 +26,6 @@ export interface OpenIngestion extends Generated.OpenIngestion {}
 export interface PartialCapture extends Generated.PartialCapture {}
 export interface RawCaptureSegment extends Generated.RawCaptureSegment {}
 export interface RawCapture extends Generated.RawCapture {}
-export interface RecognitionIssue extends Generated.RecognitionIssue {}
 export interface ReportStructuringFailure extends Generated.ReportStructuringFailure {}
 export interface RuntimeArtifactDescriptor extends Generated.RuntimeArtifactDescriptor {}
 export interface RuntimeInstallation extends Generated.RuntimeInstallation {}
@@ -70,7 +69,6 @@ export interface RuntimeCapabilities extends Generated.RuntimeCapabilities {}
 export type CaptureLocator = Generated.CaptureLocator;
 export type PageLocator = Generated.PageLocator;
 export type TimeLocator = Generated.TimeLocator;
-export type RecognitionIssueCode = Generated.RecognitionIssueCode;
 export type CaptureRequirementId = Generated.CaptureRequirementId;
 /**
  * The requirements a general installation installs. The structuring model is
@@ -112,7 +110,7 @@ export {
 
 /** Approved current runtime contract-set identity; update only with a release. */
 export const CAPTURE_CONTRACT_SET_SHA256 =
-  '54733819653c89963b9e4041ba7cb7b8fb9f08b930af8303a95a963808aa5fe6';
+  'a60c281c787818dd392c828b14f056c32f29b16a9ebd976a0771a79fd55e8237';
 
 export interface RuntimeDiscovery {
   readonly ready: RuntimeReady;

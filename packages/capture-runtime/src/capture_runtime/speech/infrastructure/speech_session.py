@@ -400,10 +400,6 @@ def _event_frame(event: ProgressiveSessionEvent) -> bytes:
                 {
                     "stage": event.stage,
                     "warnings": list(event.warnings),
-                    "recognitionIssues": [
-                        issue.model_dump(mode="json", by_alias=True)
-                        for issue in event.recognition_issues
-                    ],
                     "extractionEngine": (
                         event.extraction_engine.model_dump(mode="json", by_alias=True)
                         if event.extraction_engine is not None

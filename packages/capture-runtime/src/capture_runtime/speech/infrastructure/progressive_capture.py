@@ -68,7 +68,6 @@ from capture_runtime.speech.infrastructure.speech_session import (
     encode_credit,
 )
 from capture_runtime.speech.infrastructure.speech_worker_result import (
-    parse_recognition_issues,
     parse_speech_warnings,
 )
 from capture_runtime.worker_client import InstalledEngine
@@ -183,7 +182,6 @@ class _ProgressiveState:
             source_text=partial.source_text,
             extraction_engine=partial.extraction_engine,
             warnings=list(completion.warnings),
-            recognition_issues=list(completion.recognition_issues),
             created_at=partial.updated_at,
         )
 
@@ -940,7 +938,6 @@ def _completion_event(payload: bytes) -> ProgressiveSessionEvent:
             "completed",
             extraction_engine=_event_engine(value.get("extractionEngine")),
             warnings=parse_speech_warnings(value.get("warnings", []), maximum=1_000),
-            recognition_issues=parse_recognition_issues(value.get("recognitionIssues", [])),
         )
     except ValueError as error:
         raise CaptureProcessingError.from_registry(

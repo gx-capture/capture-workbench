@@ -1516,6 +1516,8 @@ mod tests {
         let index_path = library.root.join(INDEX_FILE_NAME);
         let raw_bytes = br#"{
   "kind": "audio",
+  "recognitionIssues": [{"code": "generation_limit_reached",
+                         "locator": {"kind": "time", "startMs": 0, "endMs": 1000}}],
   "suggestedUnits": ["ollama-runtime"],
   "segments": [{"segmentId": "line-1", "text": "recognized",
                 "locator": {"kind": "time", "startMs": 0, "endMs": 1000}}]
@@ -1523,6 +1525,8 @@ mod tests {
         let result_bytes = br#"{
   "kind": "audio",
   "targetText": "structured",
+  "recognitionIssues": [{"code": "generation_limit_reached",
+                         "locator": {"kind": "time", "startMs": 0, "endMs": 1000}}],
   "suggestedUnits": ["capture-ollama-model"]
 }"#;
         fs::write(&raw_path, raw_bytes).unwrap();

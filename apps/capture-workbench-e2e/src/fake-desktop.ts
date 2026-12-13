@@ -501,7 +501,6 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         device: 'directml',
       },
       createdAt: '2026-07-20T00:00:00Z',
-      recognitionIssues: [],
     };
   };
   // preview.spec.ts asserts these sentences, one partial revision each.
@@ -820,7 +819,6 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         segments,
         sourceText,
         extractionEngine: capture.engine,
-        recognitionIssues: [],
         createdAt,
       },
       result: {
@@ -839,7 +837,6 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         sourceText,
         targetText: sourceText,
         extractionEngine: capture.engine,
-        recognitionIssues: [],
         structuringEngine: segments.length === 0 ? null : {
           engine: 'structuring-runtime',
           model: 'fixture-structuring',
@@ -1502,7 +1499,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
             result: {
               schemaVersion: '2', source: raw['source'], rawSegments: [], blocks: [],
               sourceText: '', targetText: '', extractionEngine: raw['extractionEngine'],
-              structuringEngine: null, recognitionIssues: raw['recognitionIssues'],
+              structuringEngine: null,
               createdAt: raw['createdAt'], completedAt: raw['createdAt'],
             },
           });

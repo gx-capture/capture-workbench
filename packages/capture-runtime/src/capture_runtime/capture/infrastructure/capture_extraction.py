@@ -54,7 +54,6 @@ from capture_runtime.contracts import (
     PageLocator,
     RawCapture,
     RawCaptureSegment,
-    RecognitionIssue,
     TimeLocator,
     project_source_text,
 )
@@ -539,7 +538,6 @@ class StandaloneRuntimeCaptureExtractor:
         execution_proof: OcrExecutionDeviceProofV1 | None = None
         diarization_engine: CaptureEngine | None = None
         speakers: list[CaptureSpeaker] = []
-        recognition_issues: list[RecognitionIssue] = []
         duration_ms: int | None = None
         suggested_requirement_ids: set[str] = set()
         try:
@@ -665,7 +663,6 @@ class StandaloneRuntimeCaptureExtractor:
                     expected_term_count=len(speech_options.get("expected_terms") or ()) or None,
                 )
                 warnings = list(speech_result.warnings)
-                recognition_issues = list(speech_result.recognition_issues)
                 if identify_speakers:
                     diarization = await self._run_diarization(
                         content,
@@ -712,7 +709,6 @@ class StandaloneRuntimeCaptureExtractor:
                 list[CaptureRequirementId], sorted(suggested_requirement_ids)
             ),
             warnings=_unique_warnings(warnings),
-            recognition_issues=recognition_issues,
             ocr_page_scope=ocr_page_scope,
             created_at=self._clock.now(),
         )
@@ -1336,7 +1332,6 @@ class StandaloneRuntimeCaptureExtractor:
         sniffed = self.sniff(content)
         self._checkpoint(cancel_event)
         ocr_page_scope: OcrPageScope | None = None
-        recognition_issues: list[RecognitionIssue] = []
         if sniffed.kind is CaptureSourceKind.PDF:
             segments, ocr_projection = self._extract_pdf(
                 content,
@@ -1372,7 +1367,7 @@ class StandaloneRuntimeCaptureExtractor:
         else:
             if pdf_page_numbers is not None:
                 raise ValueError("PDF page selection is only valid for PDF sources.")
-            segments, engine, warnings, recognition_issues = self._extract_audio(
+            segments, engine, warnings = self._extract_audio(
                 content, source.media_type, cancel_event, **speech_options
             )
             ocr_projection = None
@@ -1383,7 +1378,6 @@ class StandaloneRuntimeCaptureExtractor:
             source_text=project_source_text(segments),
             extraction_engine=engine,
             warnings=warnings,
-            recognition_issues=recognition_issues,
             ocr_page_scope=ocr_page_scope,
             created_at=self._clock.now(),
         )
@@ -1474,7 +1468,7 @@ class StandaloneRuntimeCaptureExtractor:
         media_type: str,
         cancel_event: asyncio.Event,
         **speech_options: Unpack[SpeechCaptureOptions],
-    ) -> tuple[list[RawCaptureSegment], CaptureEngine, list[str], list[RecognitionIssue]]:
+    ) -> tuple[list[RawCaptureSegment], CaptureEngine, list[str]]:
         suffix = _SOURCE_SUFFIXES.get(media_type, ".audio")
         self.config.temp_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
@@ -1529,7 +1523,6 @@ class StandaloneRuntimeCaptureExtractor:
                 expected_term_count=len(speech_options.get("expected_terms") or ()) or None,
             ),
             warnings,
-            list(result.recognition_issues),
         )
 
     @staticmethod

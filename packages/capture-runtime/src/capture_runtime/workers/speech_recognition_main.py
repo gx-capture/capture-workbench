@@ -361,9 +361,6 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
             "stageMs": result.stage_ms,
         },
         "warnings": [result.warning] if result.warning else [],
-        "recognitionIssues": [
-            issue.model_dump(mode="json", by_alias=True) for issue in result.recognition_issues
-        ],
     }
 
 

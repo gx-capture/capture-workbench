@@ -1166,6 +1166,8 @@ def test_failed_upgrade_keeps_previous_active_state(tmp_path: Path) -> None:
         )
     assert (root / "text-recognition" / "active.json").read_bytes() == active_before
     assert manager_v1.active_engine("text-recognition") is not None
+    # A runtime never runs the worker of another release, whose result fields may differ.
+    assert manager_v2.active_engine("text-recognition") is None
     assert not (root / "text-recognition" / "versions" / "engine-2").exists()
 
 

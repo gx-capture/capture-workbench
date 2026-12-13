@@ -12,9 +12,6 @@ from capture_runtime.clock import SystemClock
 from capture_runtime.contracts import (
     CaptureEventType,
     CaptureSource,
-    RecognitionIssue,
-    RecognitionIssueCode,
-    TimeLocator,
 )
 from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.speech.infrastructure.progressive_audio import (
@@ -133,7 +130,7 @@ def test_a_completed_session_accepts_the_next_start_and_cancel_is_terminal() -> 
 
 
 @pytest.mark.parametrize("transcript", ["invented signal", ""])
-def test_progressive_completion_carries_the_chunk_range_to_raw_capture(
+def test_progressive_completion_carries_the_chunk_count_to_raw_capture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transcript: str
 ) -> None:
     fake = FakeModels(monkeypatch)
@@ -173,12 +170,6 @@ def test_progressive_completion_carries_the_chunk_range_to_raw_capture(
     raw = state.raw([completion])
 
     assert raw.source_text == transcript
-    assert raw.recognition_issues == [
-        RecognitionIssue(
-            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-            locator=TimeLocator(start_ms=90_000, end_ms=91_000),
-        ),
-    ]
     assert raw.warnings == ["Speech recognition generation limit reached in 1 chunk(s)."]
     assert list(tmp_path.glob("*.wav")) == []
 

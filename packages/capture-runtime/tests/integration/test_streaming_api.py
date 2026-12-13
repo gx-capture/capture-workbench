@@ -2436,6 +2436,7 @@ def test_streaming_api_processes_pdf_ocr_through_the_same_v2_sse_lifecycle(
                 engine="windowsml-ocr", model="deterministic-windowsml-v1"
             )
             if filename != "partial.json":
+                payload["recognitionIssues"] = []
                 payload.pop("suggestedRequirementIds", None)
                 payload["suggestedUnits"] = [
                     "windowsml-ocr",
@@ -2477,6 +2478,7 @@ def test_streaming_api_processes_pdf_ocr_through_the_same_v2_sse_lifecycle(
                 )
                 assert "suggestedUnits" not in document
                 if route != "partial":
+                    assert "recognitionIssues" not in document
                     assert document["suggestedRequirementIds"] == [
                         "text-recognition",
                         "structuring-runtime",

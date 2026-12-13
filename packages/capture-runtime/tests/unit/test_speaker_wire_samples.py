@@ -6,14 +6,10 @@ tests, so a field the runtime adds must be accepted by every SDK.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-import pytest
-from pydantic import ValidationError
 
 from capture_runtime.contracts import (
     CaptureBlock,
@@ -28,8 +24,6 @@ from capture_runtime.contracts import (
     CaptureStatus,
     RawCapture,
     RawCaptureSegment,
-    RecognitionIssue,
-    RecognitionIssueCode,
     RuntimeInstallation,
     RuntimeInstallationStatus,
     RuntimeRequirement,
@@ -37,11 +31,6 @@ from capture_runtime.contracts import (
     RuntimeRequirementStatus,
     TimeLocator,
     project_source_text,
-)
-from capture_runtime.structuring.infrastructure.contracts import StructuringValidationError
-from capture_runtime.structuring.infrastructure.structuring import (
-    structure_capture,
-    validate_structuring_candidate,
 )
 
 SAMPLES = Path(__file__).parents[1] / "fixtures" / "speaker-wire-samples.json"
@@ -103,15 +92,6 @@ def _raw(*, speakers: bool) -> RawCapture:
         ),
         suggested_requirement_ids=[] if speakers else ["vertical-japanese-reader"],
         warnings=["Speech recognition generation limit reached in 2 chunk(s)."] if speakers else [],
-        recognition_issues=[
-            RecognitionIssue(
-                code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-                locator=TimeLocator(start_ms=0, end_ms=2_000),
-            ),
-            RecognitionIssue(code=RecognitionIssueCode.REPETITION_STOPPED, locator=None),
-        ]
-        if speakers
-        else [],
         created_at=CREATED,
     )
 
@@ -142,7 +122,6 @@ def wire_samples() -> dict[str, Any]:
         suggested_requirement_ids=raw.suggested_requirement_ids,
         structuring_engine=_engine("host", "deterministic", "d", "cpu"),
         warnings=raw.warnings,
-        recognition_issues=raw.recognition_issues,
         created_at=CREATED,
         completed_at=CREATED,
     )
@@ -235,80 +214,6 @@ def wire_samples() -> dict[str, Any]:
 
 def test_shared_wire_samples_match_the_runtime_models() -> None:
     assert json.loads(SAMPLES.read_text(encoding="utf-8")) == wire_samples()
-
-
-@pytest.mark.parametrize(
-    "issue",
-    [
-        {"code": "gpu_fallback", "locator": None},
-        {"code": "repetition_stopped"},
-        {"code": "repetition_stopped", "locator": {"kind": "page", "page": 1}},
-        {"code": "generation_limit_reached", "locator": {"startMs": 1_000, "endMs": 1_000}},
-    ],
-)
-def test_recognition_issue_rejects_invalid_codes_and_locators(issue: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError):
-        RecognitionIssue.model_validate(issue)
-
-
-@pytest.mark.parametrize(
-    ("model", "sample"),
-    [(RawCapture, "rawCapture"), (CaptureDocument, "captureDocument")],
-)
-def test_recognition_issues_default_to_empty_and_are_bounded(model, sample) -> None:
-    payload = wire_samples()[sample]
-    issues = payload.pop("recognitionIssues")
-    assert model.model_validate(payload).recognition_issues == []
-    with pytest.raises(ValidationError, match="recognitionIssues"):
-        model.model_validate({**payload, "recognitionIssues": [issues[0]] * 1_001})
-
-
-def test_structuring_preserves_the_raw_recognition_issues() -> None:
-    samples = wire_samples()
-    raw = samples["rawCapture"]
-    document = samples["captureDocument"]
-
-    assert (
-        validate_structuring_candidate(document, raw)["recognitionIssues"]
-        == (raw["recognitionIssues"])
-    )
-    with pytest.raises(StructuringValidationError) as error:
-        validate_structuring_candidate({**document, "recognitionIssues": []}, raw)
-    assert error.value.issues == [
-        {"location": ["recognitionIssues"], "message": "must equal raw capture"}
-    ]
-
-
-@pytest.mark.parametrize("end_ms", [1_000, 500])
-@pytest.mark.parametrize("invalid", ["rawCapture", "captureDocument"])
-def test_structuring_rejects_recognition_issue_ranges_that_do_not_end_after_they_start(
-    end_ms: int, invalid: str
-) -> None:
-    samples = wire_samples()
-    issues = [
-        samples["rawCapture"]["recognitionIssues"][0],
-        {
-            "code": "repetition_stopped",
-            "locator": {"kind": "time", "startMs": 1_000, "endMs": end_ms},
-        },
-    ]
-    samples[invalid]["recognitionIssues"] = issues
-    raw, document = samples["rawCapture"], samples["captureDocument"]
-
-    with pytest.raises(StructuringValidationError) as error:
-        validate_structuring_candidate(document, raw)
-    assert [issue["location"] for issue in error.value.issues] == [
-        ["recognitionIssues", "1", "locator"]
-    ]
-    if invalid == "rawCapture":
-
-        def unused_generation(*_: object) -> bytes:
-            raise AssertionError("the raw capture is rejected before structuring")
-
-        with pytest.raises(StructuringValidationError, match="RawCapture"):
-            asyncio.run(
-                structure_capture(raw, llm_generate=unused_generation, structuring_engine={})
-            )
 
 
 if __name__ == "__main__":

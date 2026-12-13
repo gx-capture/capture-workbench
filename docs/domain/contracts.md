@@ -77,9 +77,9 @@ sequenceDiagram
 
 `CaptureEngine.device` 與 `CaptureEngine.deviceName` 都是可省略、可為 null 的非空字串。共用的 `device` 欄位記錄執行的後端，對 OCR、語音與主機自訂的值保持開放。runtime 自己啟動的 Windows Ollama 依觀察到的實際執行，記錄 `cuda`、`rocm`、`vulkan` 或 `cpu`；觀察到 GPU 時，把 GPU 的描述寫在 `deviceName`。`cpu`、無法確認執行裝置與外部 Ollama 的 `deviceName` 是 null；無法確認執行裝置與外部 Ollama 的 `device` 也是 null。舊文件的 `device` 為 `local` 或 `remote`，或兩個欄位都沒有，在 `schemaVersion` `"2"` 下仍可讀取。
 
-## 語音辨識問題
+## 未完成的語音片段
 
-`RawCapture.recognitionIssues` 與 `CaptureDocument.recognitionIssues` 都是最多 1,000 項的清單，省略時預設為空。每項的 `code` 為 `generation_limit_reached` 或 `repetition_stopped`，`locator` 為錄音中的 `TimeLocator` 或 `null`。主機提交結構化文件時須原樣帶入原始擷取的清單。見[語音轉寫](speech.md#辨識問題)。
+`RawCapture` 與 `CaptureDocument` 的 `warnings` 提供[未完成語音片段的數量](speech.md#未完成的片段)。
 
 ## 單次擷取的語音辨識 GPU 要求
 
