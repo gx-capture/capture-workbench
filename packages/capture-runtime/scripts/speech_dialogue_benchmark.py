@@ -19,7 +19,7 @@ import json
 import tempfile
 import traceback
 from collections.abc import Callable, Sequence
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -553,7 +553,12 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
     adapter = build_adapter(args, decoder)
     collected: dict[str, list[dict[str, Any]]] = {condition: [] for condition in conditions}
     control = patch.object(speech_recognition, "shorten_digital_pauses", decoder.timeline)
-    with control, tempfile.TemporaryDirectory(prefix="speech-dialogue-") as temp:
+    level = (
+        patch.object(speech_recognition, "raise_quiet_speech", lambda audio: audio)
+        if args.original_level
+        else nullcontext()
+    )
+    with control, level, tempfile.TemporaryDirectory(prefix="speech-dialogue-") as temp:
         temp_dir = Path(temp)
         for dialogue in dialogues:
             outcomes = run_dialogue(
@@ -564,6 +569,7 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "manifestSha256": digest,
         "exactSilence": args.exact_silence,
+        "originalLevel": args.original_level,
         "dialogueCount": len(dialogues),
         "manifestDialogueCount": len(manifest["dialogues"]),
         "model": args.model,
@@ -601,7 +607,8 @@ def markdown(report: dict[str, Any]) -> str:
         "",
         f"{report['model']} on {report['device']}, diarization {diarization} on {device}, "
         f"{report['dialogueCount']} of {report['manifestDialogueCount']} dialogues.",
-        f"Digital pause shortening {'off' if report['exactSilence'] else 'on'}.",
+        f"Digital pause shortening {'off' if report['exactSilence'] else 'on'}, "
+        f"raising of quiet speech {'off' if report['originalLevel'] else 'on'}.",
         "",
         "A missing turn has character recall below 0.2 in one alignment of the whole "
         "dialogue. A short or mid turn is absorbed when its text is present and the rows that "
@@ -742,6 +749,7 @@ def main() -> int:
     parser.add_argument("--dialogue", default="", type=parse_ids)
     parser.add_argument("--allow-subset", action="store_true")
     parser.add_argument("--exact-silence", action="store_true", help="Keep digital pauses intact.")
+    parser.add_argument("--original-level", action="store_true", help="Do not raise quiet speech.")
     args = parser.parse_args()
     if "A" in args.conditions and args.diarization is None:
         parser.error("Condition A needs --diarization.")

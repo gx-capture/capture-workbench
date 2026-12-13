@@ -4,6 +4,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -26,6 +27,7 @@ try:
     score = _load("speech_dialogue_score")
     mix = _load("speech_dialogue_mix")
     benchmark = _load("speech_dialogue_benchmark")
+    level = _load("speech_level_benchmark")
 finally:
     sys.path.remove(str(SCRIPTS))
 
@@ -540,3 +542,141 @@ def _utterance(
 
 def _row(speaker: str | None, start_ms: int, end_ms: int, text: str) -> dict:
     return {"speaker": speaker, "startMs": start_ms, "endMs": end_ms, "text": text}
+
+
+@pytest.mark.parametrize("name", level.TREATMENTS)
+def test_level_treatment_keeps_impulse_time_and_partial_final_frame(name):
+    try:
+        level.check_filters([name])
+    except RuntimeError as error:
+        pytest.skip(str(error))
+    audio = np.zeros(9 * mix.SAMPLE_RATE + 137, dtype=np.float32)
+    position = 3 * mix.SAMPLE_RATE + 501
+    audio[position] = 0.5
+    output = level.treat(audio, name)
+    assert output.shape == audio.shape
+    assert output.dtype == np.float32
+    assert np.argmax(np.abs(output)) == position
+
+
+def test_level_benchmark_measures_the_runtimes_own_treatment_once(monkeypatch, tmp_path):
+    audio = np.ones(16000, dtype=np.float32)
+    monkeypatch.setattr(level.speech_level, "raise_quiet_speech", lambda samples: samples / 2)
+    np.testing.assert_array_equal(level.treat(audio, "speechnorm"), audio / 2)
+
+    def transcribe(path, **_kwargs):
+        assert path.name == "none.wav"
+        raised, chunks = level.speech_recognition._raised_chunks(audio)
+        np.testing.assert_array_equal(raised, audio / 2)
+        np.testing.assert_array_equal(chunks[0][1], audio / 2)
+        raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        level.recognize(
+            SimpleNamespace(untreated_cuts=False),
+            SimpleNamespace(transcribe=transcribe),
+            tmp_path,
+            [],
+            [{"treatment": "speechnorm"}],
+        )
+
+
+def test_window_gain_raises_quiet_speech_without_clipping_or_lifting_room_floor():
+    rate = mix.SAMPLE_RATE
+    tone = np.sin(2 * np.pi * 220 * np.arange(2 * rate) / rate).astype(np.float32)
+    noise = np.random.default_rng(7).normal(0, 0.00025, 20 * rate).astype(np.float32)
+    audio = np.concatenate([tone * 0.9, tone * 0.002, noise, tone * 0.002])
+    output = level.treat(audio, "gain")
+    np.testing.assert_allclose(output[: 2 * rate], tone * 0.9)
+    assert np.max(np.abs(output)) < 1
+    quiet = slice(2 * rate, 4 * rate)
+    assert level.rms(output[quiet]) > 5 * level.rms(audio[quiet])
+    floor = output[4 * rate : -2 * rate]
+    np.testing.assert_array_equal(floor, noise)
+    assert 20 * np.log10(level.rms(floor)) < -70
+
+
+def test_noise_characters_use_half_open_gaps_and_count_normalized_word_midpoints():
+    turns = [_utterance("A", 0, 1000, "甲", 0), _utterance("B", 21000, 22000, "乙", 20000)]
+    words = [
+        _row(None, 900, 1098, "甲"),
+        _row(None, 1000, 1000, "嗯！"),
+        _row(None, 2000, 2600, "好 吧"),
+        _row(None, 20900, 21100, "乙"),
+    ]
+    assert level.gap_characters(words, turns) == 3
+    assert level.quiet_errors(words, turns) == (0, 1)
+    assert level.quiet_errors(words[:-1], turns) == (1, 1)
+    assert level.quiet_lost("甲乙", turns) == 0
+    assert level.quiet_lost("甲", turns) == 1
+
+
+def test_level_character_errors_keep_the_edit_breakdown():
+    assert level.edits("甲乙丙丁戊己", "乙丙壬戊己庚") == {
+        "characters": 6,
+        "errors": 3,
+        "deletions": 1,
+        "insertions": 1,
+        "substitutions": 1,
+    }
+
+
+def test_room_echo_follows_the_direct_sound_and_keeps_the_length():
+    clip = np.zeros(mix.SAMPLE_RATE, dtype=np.float32)
+    clip[100] = 1
+    heard = level.in_room(clip)
+    assert heard.shape == clip.shape
+    assert heard.dtype == np.float32
+    np.testing.assert_allclose(heard[:100], 0, atol=1e-6)
+    assert np.sum(heard[101:] ** 2) == pytest.approx(1, abs=0.01)
+
+
+def test_untreated_cuts_are_the_runtimes_when_the_treatment_moves_the_quietest_point(monkeypatch):
+    rate = mix.SAMPLE_RATE
+    audio = np.tile(np.array([0.2, -0.2], dtype=np.float32), 20 * rate)
+    audio[28 * rate : 29 * rate] *= 0.05
+    moved = audio.copy()
+    moved[32 * rate : 33 * rate] *= 0.01
+    monkeypatch.setattr(level.speech_level, "raise_quiet_speech", lambda _audio: moved)
+    monkeypatch.setattr(level.speech_recognition, "raise_quiet_speech", lambda _audio: moved)
+    treated, chunks = level.treated_chunks(audio, "speechnorm", True)
+    runtime, expected = level.speech_recognition._raised_chunks(audio)
+    assert treated is runtime is moved
+    assert [start for start, _ in chunks] == [start for start, _ in expected]
+    for (_, chunk), (_, wanted) in zip(chunks, expected, strict=True):
+        np.testing.assert_array_equal(chunk, wanted)
+    _, shifted = level.treated_chunks(audio, "speechnorm", False)
+    assert shifted[1][0] >= 32 * rate > chunks[1][0]
+
+
+def test_level_tables_add_up_the_dialogues_before_dividing():
+    common = {"recording": "long", "bDb": -20, "treatment": "none", "ADbfs": -22.0}
+    rows = [
+        {**common, "dialogue": "d1", "errors": 1, "characters": 10},
+        {**common, "dialogue": "d2", "errors": 5, "characters": 30},
+    ]
+    (pool,) = level.pooled(rows)
+    assert pool["dialogues"] == 2
+    assert pool["ADbfs"] == -22
+    assert pool["cer"] == 6 / 40
+
+
+@pytest.mark.parametrize("db", level.LEVELS)
+def test_level_recording_controls_the_voice_ratio_and_room_noise(monkeypatch, db):
+    rate = mix.SAMPLE_RATE
+    clips = {"A": np.full(rate, 4000, dtype=np.int16), "B": np.full(rate, 7000, dtype=np.int16)}
+    monkeypatch.setattr(level.mix, "read_pcm", clips.__getitem__)
+    item = {
+        "utterances": [_utterance("A", 0, 1000, "甲", 0), _utterance("B", 1100, 2100, "乙", 100)],
+        "utterancePaths": ["A", "B"],
+    }
+    audio, turns = level.recording(item, "long", db)
+    assert level.intervals(turns) == [(1000, 21000)]
+    assert audio.dtype == np.float32
+    assert len(audio) == 22 * rate
+    a = level.rms(audio[:rate])
+    assert 20 * np.log10(level.rms(audio[-rate:]) / a) == pytest.approx(db, abs=0.25)
+    noise = audio[rate:-rate]
+    assert 20 * np.log10(level.rms(noise) / a) == pytest.approx(-50, abs=0.1)
+    control, _ = level.recording(item, "long", 0)
+    np.testing.assert_array_equal(noise, control[rate:-rate])

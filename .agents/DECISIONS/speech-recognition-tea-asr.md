@@ -29,6 +29,12 @@ the reference clip):
   they last at least 5 s. Retained pieces that reach the limit or still loop are counted in a
   warning, once per cause and recording range when two windows overlap. Their positions stay
   inside the speech worker (#568).
+- The recognizer does not hear the recording as it is. Long digital silence is shortened
+  ([#570](../RESEARCH/speech-recognition-dialogue-turns-2026-12-09.md#does-digital-silence-between-turns-cost-turns)),
+  and quiet speech is raised
+  ([#529](../RESEARCH/speech-recognition-level-adjustment-2026-12-13.md)). Both were judged on
+  TEA-ASR-1.1 only (owner, 2026-12-14). They run for mini too, which makes more errors with
+  raised speech; there is no condition on the model.
 - Chinese (`language="zh"`) is the default, as the model card recommends for Taiwan speech;
   it also keeps dense Chinese-English code-switching from being translated. A host may name
   the spoken language of a recording (`spokenLanguage`, 0.8.0); Japanese transcripts are then

@@ -121,7 +121,10 @@ It is a research tool, not a release gate.
 merged speaker rows on synthetic two-speaker dialogue; see
 [`scripts/speech_benchmark.md`](scripts/speech_benchmark.md) and the research note on
 [dialogue turns](../../.agents/RESEARCH/speech-recognition-dialogue-turns-2026-12-09.md).
-It is a research tool, not a release gate.
+`scripts/speech_level_benchmark.py` uses the same dialogues to compare level
+adjustments for a quiet speaker; see the research note on
+[level adjustment](../../.agents/RESEARCH/speech-recognition-level-adjustment-2026-12-13.md).
+Both are research tools, not release gates.
 
 ## Public endpoints
 

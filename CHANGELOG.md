@@ -12,6 +12,10 @@
   and progress refer to the original recording. Pauses with room noise stay
   unchanged. A recording that is digital silence throughout completes without
   loading a model.
+- Capture Runtime raises quiet speech before recognition, so that less of a
+  person far from the microphone is missing from the transcript (#529).
+  This improves `tea-asr-1.1`; `tea-asr-1.1-mini` can make more errors than
+  before. Transcribing an earlier recording again can give different text.
 - Before adding Chinese recordings, a person can enter up to 20 terms the
   recordings may contain, one per line. They are stored with each recording
   added afterwards and sent as `expectedTerms`.

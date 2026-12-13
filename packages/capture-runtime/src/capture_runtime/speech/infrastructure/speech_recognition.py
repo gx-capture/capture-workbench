@@ -38,6 +38,11 @@ from capture_runtime.speech.infrastructure.digital_pauses import (
     shorten_digital_pauses,
 )
 from capture_runtime.speech.infrastructure.japanese_kanji import TABLE as JAPANESE_KANJI
+from capture_runtime.speech.infrastructure.speech_level import (
+    LEVEL_FILTER,
+    can_raise_quiet_speech,
+    raise_quiet_speech,
+)
 from capture_runtime.worker_probe import (
     EngineProbe,
     EngineRuntimeUnavailableError,
@@ -336,6 +341,18 @@ def _split_audio(audio: Any) -> list[tuple[int, Any]]:
     return chunks
 
 
+def _raised_chunks(audio: Any) -> tuple[Any, list[tuple[int, Any]]]:
+    """The audio with quiet speech raised, and the chunks of it that both models hear.
+
+    The chunks are cut where the audio was quiet before. Raising speech moves the quietest
+    points, and a moved cut alone can cost a turn.
+    """
+    raised = raise_quiet_speech(audio)
+    return raised, [
+        (start, raised[start : start + len(chunk)]) for start, chunk in _split_audio(audio)
+    ]
+
+
 def _halve(audio: Any) -> list[tuple[int, Any]]:
     cut = _quiet_point(audio, len(audio) // 3, 2 * len(audio) // 3)
     return [(0, audio[:cut]), (cut, audio[cut:])]
@@ -582,6 +599,9 @@ class TeaAsrAdapter:
             if not (self.models_dir / folder / name).is_file()
         ]
         code_detail = None if code_ready else "Missing speech recognition runtime dependencies."
+        if code_ready and not can_raise_quiet_speech():
+            code_ready = False
+            code_detail = f"PyAV's FFmpeg lacks the {LEVEL_FILTER} filter."
         assets_detail = (
             "Missing local speech model assets: " + ", ".join(missing) if missing else None
         )
@@ -691,15 +711,17 @@ class TeaAsrAdapter:
         self._report_stage(speech_stage("device-probe-complete"))
         if recording.silent:
             return self._silent_result(recording.duration_ms, device, should_cancel)
+        raised, chunks = _raised_chunks(recording.samples)
+        recording = recording._replace(samples=raised)
         if device == "cuda":
             try:
                 return self._attempt(
                     recording,
+                    chunks,
                     device,
                     torch,
                     transformers,
                     should_cancel,
-                    warning,
                     **request_options,
                 )
             except Exception as error:
@@ -713,15 +735,16 @@ class TeaAsrAdapter:
                 except BaseException:
                     raise error from None
             self._report_stage(speech_stage("gpu-fallback"))
-        return self._attempt(
+        result = self._attempt(
             recording,
+            chunks,
             "cpu",
             torch,
             transformers,
             should_cancel,
-            warning,
             **request_options,
         )
+        return replace(result, device_warning=warning)
 
     def _silent_result(
         self, duration_ms: int, device: str, should_cancel: Callable[[], bool]
@@ -751,11 +774,11 @@ class TeaAsrAdapter:
     def _attempt(
         self,
         audio: SpeechTimeline,
+        chunks: list[tuple[int, Any]],
         device: str,
         torch: Any,
         transformers: Any,
         should_cancel: Callable[[], bool],
-        warning: str | None,
         **request_options: Unpack[_TranscriptionRequestOptions],
     ) -> SpeechRecognitionResult:
         model = inputs = output = generated = None
@@ -800,7 +823,7 @@ class TeaAsrAdapter:
             stage_ms["modelLoad"] = round((time.perf_counter() - started) * 1000)
             self._report_stage(speech_model_load_stage(device, "complete"))
             started = time.perf_counter()
-            pending, pieces, unfinished = _split_audio(audio.samples)[::-1], [], []
+            pending, pieces, unfinished = chunks[::-1], [], []
             self._report_stage(speech_stage("transcription-call-start"))
             while pending:
                 check_cancel()
@@ -919,7 +942,6 @@ class TeaAsrAdapter:
                 device,
                 identity,
                 digest,
-                device_warning=warning,
                 stage_ms=stage_ms,
                 unfinished_chunks=tuple(unfinished[:MAX_UNFINISHED_CHUNKS]),
             )

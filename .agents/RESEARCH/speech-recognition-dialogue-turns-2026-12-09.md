@@ -436,5 +436,10 @@ Synthesize and mix with `synthesize_speech_benchmark.ps1`, diarize with
 row, every turn's recall and characters, the words of A and D with their
 assigned speakers, each cut's losses, and the aggregates quoted above.
 
+The runtime now also raises quiet speech (issue #529). Every result above is without that
+step: pass `--original-level`, and `--exact-silence` for the silence as it is. For gaps of
+2 s, set every `gapBeforeMs` after the first of a dialogue to 2000 in a copy of the
+manifest. `speech_lost_turns.py` mixes the dialogue of six turns.
+
 The measurement for #557 ran with `speech_unrecognized_stretches.py`; the script
 and its commands are in commit `1c15bd59`.

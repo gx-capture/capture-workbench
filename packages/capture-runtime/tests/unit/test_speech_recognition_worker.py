@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from threading import Event
 
+import av.filter
 import pytest
 
 import capture_runtime.workers.speech_recognition_main as speech_main
@@ -16,7 +17,7 @@ from capture_runtime.speech.infrastructure.speech_recognition import TeaAsrAdapt
 from capture_runtime.speech.infrastructure.speech_worker_result import parse_run_result
 from capture_runtime.worker_contracts import WorkerRequest
 from capture_runtime.worker_probe import EngineRuntimeUnavailableError
-from tests.speech_model_fakes import FakeModels, model_tree
+from tests.speech_model_fakes import AUDIO, FakeModels, model_tree
 
 
 def _request(
@@ -80,6 +81,16 @@ def test_worker_code_probe_accepts_prefer_gpu_install_option(
     assert result["device"] is None
 
 
+def test_worker_code_probe_needs_the_filter_that_raises_quiet_speech(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(speech_main.importlib.util, "find_spec", lambda _name: object())
+    filters = av.filter.filters_available - {"speechnorm"}
+    monkeypatch.setattr(av.filter, "filters_available", filters)
+    result = speech_main._probe(_probe_request(options={"preferGpu": True}))
+    assert (result["ready"], result["codeReady"]) == (False, False)
+
+
 @pytest.mark.parametrize("options", [{"unexpected": True}, {"preferGpu": 1}, None])
 def test_worker_code_probe_rejects_invalid_options(options: object) -> None:
     with pytest.raises(ValueError, match="Speech recognition probe"):
@@ -109,7 +120,7 @@ def _run_with_factory(
                 model_path,
                 torch_module=fake._torch(),
                 transformers_module=fake._transformers(),
-                decoder=lambda *_a, **_k: [0.25] * 16_000,
+                decoder=lambda *_a, **_k: AUDIO,
                 **kwargs,
             )
 
