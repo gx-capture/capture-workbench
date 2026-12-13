@@ -71,6 +71,10 @@ describe('AsrPage', () => {
       speechPack: requirements,
       optionalSpeakerInstall: signal({ installing: false, label: '安裝說話者辨識（約 300 MB）' }),
       spokenLanguage,
+      expectedTermsText: signal(''),
+      termsError: signal(''),
+      canRequireGpu: signal(true),
+      requireSpeechRecognitionGpu: signal(false),
       identifySpeakers,
       importError: signal(options.importError ?? ''),
       rows: signal<readonly AsrQueueView[]>(options.rows ?? []),
@@ -203,6 +207,24 @@ describe('AsrPage', () => {
     ) as HTMLButtonElement;
     installBtn.click();
     expect(features.installRequirement).toHaveBeenCalledWith('speech-recognition');
+  });
+
+  it('links the terms alert, disables adding and hides unavailable options', () => {
+    const { fixture, queue } = setup();
+    const el = fixture.nativeElement as HTMLElement;
+    const box = el.querySelector<HTMLTextAreaElement>('#asr-terms');
+    expect(box?.rows).toBe(3);
+    queue.termsError.set(desktopMessages().asrTermTooLong(2));
+    fixture.detectChanges();
+    expect(box?.getAttribute('aria-invalid')).toBe('true');
+    expect(box?.getAttribute('aria-describedby')).toContain('asr-terms-error');
+    expect(el.querySelector('#asr-terms-error[role="alert"]')?.textContent?.trim()).toBe(queue.termsError());
+    expect(el.querySelector<HTMLButtonElement>('[data-testid="asr-choose-files"]')?.disabled).toBe(true);
+    expect(el.querySelector<HTMLInputElement>('#asr-gpu')?.checked).toBe(false);
+    queue.spokenLanguage.set('ja');
+    queue.canRequireGpu.set(false);
+    fixture.detectChanges();
+    expect(el.querySelector('#asr-terms, #asr-gpu')).toBeNull();
   });
 
   it('renders drop zone, language selector, optional speaker install vs checkbox, and speaker note', () => {

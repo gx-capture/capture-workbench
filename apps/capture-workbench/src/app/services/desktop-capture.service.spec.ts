@@ -426,6 +426,9 @@ describe('DesktopCaptureService', () => {
       expect(test.runtime.startRecordingCapture).toHaveBeenCalledWith(expect.objectContaining({
         documentId: RECORDING_ID, structuringMode: 'runtime', spokenLanguage: 'ja', identifySpeakers: false,
       }));
+      const input = test.runtime.startRecordingCapture.mock.calls[0]?.[0];
+      expect(input).not.toHaveProperty('expectedTerms');
+      expect(input).not.toHaveProperty('requireSpeechRecognitionGpu');
       expect(test.library.writes()).toEqual([
         { documentId: RECORDING_ID, status: 'processing', stage: 'uploading', clearCaptureId: true },
         { documentId: RECORDING_ID, captureId: 'capture-1', status: 'processing', stage: 'extracting' },
@@ -811,6 +814,16 @@ describe('DesktopCaptureService', () => {
       await finish(test.service.startAgain$(PDF_ID, test.host));
 
       expect(test.library.updateCapture).not.toHaveBeenCalled();
+    });
+
+    it('starts a failed GPU recording again with both saved options', async () => {
+      const captureOptions = { spokenLanguage: 'zh', expectedTerms: ['星潮'], requireSpeechRecognitionGpu: true } as const;
+      const test = setup([recording({
+        status: 'failed', errorCode: 'speech_recognition_gpu_unavailable', captureOptions,
+      })]);
+      admit(test);
+      await finish(test.service.startAgain$(RECORDING_ID, test.host));
+      expect(test.runtime.startRecordingCapture).toHaveBeenCalledWith(expect.objectContaining(captureOptions));
     });
 
     it('deletes the capture an old link names without waiting, then the admission captures with the stored options', async () => {

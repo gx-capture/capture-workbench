@@ -344,7 +344,7 @@ function runtimeStub(overrides: { createCapture: () => Subject<CaptureOperation>
     ocrCompute: signal(null),
     pdfPageNumbers: signal<readonly number[] | undefined>(undefined),
     reload: vi.fn(),
-    getComputeStatus: () => of({ cudaAvailable: false, preferGpu: true }),
+    getComputeStatus: () => of({ cudaAvailable: false, speechContentSupportsGpu: false, preferGpu: true }),
     getRaw: () => of(null),
     deleteCapture: () => of(undefined),
   };

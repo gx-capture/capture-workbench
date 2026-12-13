@@ -2960,6 +2960,97 @@ mod tests {
     }
 
     #[test]
+    fn recording_terms_are_validated_without_echoing_them() {
+        let mut options = LibraryCaptureOptions {
+            spoken_language: Some("zh".into()),
+            expected_terms: Some(vec!["𠮷".repeat(64)]),
+            require_speech_recognition_gpu: true,
+            ..Default::default()
+        };
+        validation::validate_capture_options(&options).unwrap();
+        let encoded = serde_json::to_value(&options).unwrap();
+        assert_eq!(encoded["requireSpeechRecognitionGpu"], true);
+        assert_eq!(encoded["expectedTerms"][0], "𠮷".repeat(64));
+        assert_eq!(
+            serde_json::from_value::<LibraryCaptureOptions>(encoded).unwrap(),
+            options
+        );
+        for terms in [
+            vec![],
+            vec![String::new()],
+            vec!["星潮".into(), "星潮".into()],
+            vec![" 星潮".into()],
+            vec!["星潮\u{3000}".into()],
+            vec!["星\n潮".into()],
+            vec!["星\u{0080}潮".into()],
+            vec!["星\u{2028}潮".into()],
+            vec!["星\u{2029}潮".into()],
+            vec!["𠮷".repeat(65)],
+            (0..21).map(|index| index.to_string()).collect(),
+        ] {
+            options.expected_terms = Some(terms);
+            assert_eq!(
+                validation::validate_capture_options(&options).unwrap_err(),
+                "Capture expected terms are invalid."
+            );
+        }
+        options.spoken_language = Some("ja".into());
+        options.expected_terms = Some(vec!["星潮".into()]);
+        assert!(validation::validate_capture_options(&options).is_err());
+    }
+
+    #[test]
+    fn recording_options_survive_reopening_and_an_older_index_has_none() {
+        let directory = tempfile::tempdir().expect("temporary app data");
+        let recording = directory.path().join("meeting.mp3");
+        fs::write(&recording, b"ID3recording").expect("recording");
+        let options = LibraryCaptureOptions {
+            spoken_language: Some("zh".into()),
+            expected_terms: Some(vec!["星潮".into(), "雲帆".into()]),
+            require_speech_recognition_gpu: true,
+            ..Default::default()
+        };
+        LibraryStore::open(directory.path())
+            .expect("library")
+            .import_source(LibraryImportSourceRequest {
+                source_path: recording.to_string_lossy().into_owned(),
+                capture_options: Some(options.clone()),
+                ..Default::default()
+            })
+            .expect("import");
+        let stored = || {
+            LibraryStore::open(directory.path())
+                .expect("reopened library")
+                .list(LibraryListRequest::default())
+                .expect("list")[0]
+                .capture_options
+                .clone()
+                .expect("stored options")
+        };
+        assert_eq!(stored(), options);
+
+        // An earlier version wrote the index without the two fields.
+        let index = directory.path().join("library").join(INDEX_FILE_NAME);
+        let mut older: serde_json::Value =
+            serde_json::from_slice(&fs::read(&index).expect("index")).expect("index json");
+        let older_options = older["documents"][0]["captureOptions"]
+            .as_object_mut()
+            .expect("options");
+        assert!(older_options.remove("expectedTerms").is_some());
+        assert!(older_options
+            .remove("requireSpeechRecognitionGpu")
+            .is_some());
+        fs::write(&index, serde_json::to_vec(&older).expect("encode")).expect("older index");
+        assert_eq!(
+            stored(),
+            LibraryCaptureOptions {
+                spoken_language: Some("zh".into()),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
     fn spoken_language_options_serialize_and_reject_invalid_values() {
         let with_lang = LibraryCaptureOptions {
             spoken_language: Some("ja".into()),
@@ -2970,6 +3061,8 @@ mod tests {
         assert_eq!(encoded["spokenLanguage"], "ja");
         assert_eq!(encoded["identifySpeakers"], true);
         assert!(encoded.get("pdfPageCount").is_none());
+        assert!(encoded.get("expectedTerms").is_none());
+        assert!(encoded.get("requireSpeechRecognitionGpu").is_none());
 
         let without_lang = LibraryCaptureOptions::default();
         let encoded_empty =

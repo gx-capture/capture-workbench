@@ -2,6 +2,7 @@ import type { DesktopLibrarySummary } from '../contracts';
 import { setDesktopLocale } from '../i18n/desktop-messages';
 import { filterHistoryRows, formatHistoryDate, historyRow } from './history-list';
 import { describeAsrDocument } from './asr-queue';
+import { resultRowState } from './result-review';
 import { describeOcrDocument } from './ocr-queue';
 
 const document = (overrides: Partial<DesktopLibrarySummary> = {}): DesktopLibrarySummary => ({
@@ -13,6 +14,16 @@ const owned = { owned: true, claimed: true } as const;
 
 describe('history list', () => {
   beforeEach(() => setDesktopLocale('zh-TW'));
+  it.each(['zh-TW', 'en'] as const)('uses the same GPU guidance on every recording page in %s', (locale) => {
+    setDesktopLocale(locale);
+    const item = document({ mediaType: 'audio/mpeg', status: 'failed',
+      errorCode: 'speech_recognition_gpu_unavailable', errorMessage: 'runtime failure' });
+    const reason = historyRow(item, free).failureReason;
+    expect(reason).toContain(locale === 'zh-TW' ? '取消「只用 GPU 辨識」' : 'turn off');
+    expect(describeAsrDocument({ ...free, document: item, speechReady: true, installPercent: null }).errorMessage)
+      .toBe(reason);
+    expect(resultRowState(item, free).failureReason).toBe(reason);
+  });
   it.each(['application/pdf', 'audio/mpeg'])('maps the five statuses for %s', (mediaType) => {
     for (const [status, expected] of [
       ['queued', 'waiting'], ['processing', 'needs-attention'], ['completed', 'done'],

@@ -393,7 +393,7 @@ describe('OcrQueueStore', () => {
       pdfPageNumbers: signal<readonly number[] | undefined>(undefined),
       ocrCompute: signal(null),
       reload: vi.fn(),
-      getComputeStatus: vi.fn(() => of({ cudaAvailable: false, preferGpu: true })),
+      getComputeStatus: vi.fn(() => of({ cudaAvailable: false, speechContentSupportsGpu: false, preferGpu: true })),
       getRequirements: vi.fn(() => of([...requirements()])),
       getModelOptions: vi.fn(() => of([])),
       createCapture: vi.fn(() => new Subject<DesktopCaptureOperation>()),

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+The Workbench uses the recording functions of Capture Runtime 0.13.0. The
+contract and the runtime do not change.
+
+- Before adding Chinese recordings, a person can enter up to 20 terms the
+  recordings may contain, one per line. They are stored with each recording
+  added afterwards and sent as `expectedTerms`.
+- Where a CUDA GPU is present and the installed speech content can use it, a
+  person can require the GPU for the recordings added next
+  (`requireSpeechRecognitionGpu`, off by default). When the GPU cannot be used,
+  the recording fails and the queue, History and the result page say what to do.
+  Start again keeps the choices stored with the recording.
+- A long failure text wraps inside the queue and History tables instead of
+  pushing the buttons out of view. In a window narrower than 768 px, History
+  leaves out the length and the date.
+
 ### Compatibility policy
 
 Capture Workbench follows an explicit 0.x compatibility policy:

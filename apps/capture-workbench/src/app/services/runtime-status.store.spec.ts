@@ -182,7 +182,7 @@ function runtimeStub(overrides: Record<string, unknown> = {}) {
       noticeCode: null,
     }),
     reload: vi.fn(),
-    getComputeStatus: vi.fn(() => of({ cudaAvailable: false, preferGpu: true })),
+    getComputeStatus: vi.fn(() => of({ cudaAvailable: false, speechContentSupportsGpu: false, preferGpu: true })),
     getRequirements: vi.fn(() => of([])),
     getModelOptions: vi.fn(() => of([])),
     listInstallations: vi.fn(() => of([])),

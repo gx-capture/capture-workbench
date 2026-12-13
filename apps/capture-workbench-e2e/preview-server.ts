@@ -83,7 +83,7 @@ function renderPreviewIndexHtml(): string {
       ([name, scenario]) => `
         <li class="card">
           <div class="card-head">
-            <a class="scenario-link" href="/?scenario=${encodeURIComponent(name)}">${escapeHtml(scenario.label)}</a>
+            <a class="scenario-link" href="${scenario.path ?? '/'}?scenario=${encodeURIComponent(name)}">${escapeHtml(scenario.label)}</a>
             <code>${escapeHtml(name)}</code>
           </div>
           <p>${escapeHtml(scenario.description)}</p>

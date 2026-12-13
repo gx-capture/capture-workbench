@@ -19,6 +19,7 @@ import { DesktopRuntimeClientService } from './desktop-runtime-client.service';
 import { DesktopCaptureService } from './desktop-capture.service';
 import { DesktopFormattingService } from './desktop-formatting.service';
 import { RuntimeStatusStore } from './runtime-status.store';
+import { SpeechGpuSettingsStore } from './speech-gpu-settings.store';
 import { LibraryStore } from './library.store';
 import { RecognitionFeaturesStore } from './recognition-features.store';
 
@@ -169,6 +170,9 @@ describe('AsrQueueStore', () => {
     const runtime = {
       ready,
       ocrCompute: signal(null),
+      getComputeStatus: vi.fn(() => of({
+        cudaAvailable: true, preferGpu: false, speechContentSupportsGpu: true,
+      })),
       startRecordingCapture: vi.fn((): Observable<CaptureOperation> => new Subject<CaptureOperation>()),
       getCaptureEvents: vi.fn((): Observable<readonly CaptureEvent[]> => of([])),
       getPartial: vi.fn((): Observable<PartialCapture | null> => of(null)),
@@ -291,6 +295,70 @@ describe('AsrQueueStore', () => {
     second.complete();
     expect(formatting.downloadText).toHaveBeenCalledWith('host.txt', 'saved text', 'text/plain');
     expect(store.importError()).toBe('');
+  });
+
+  it('snapshots terms and GPU for later recordings and releases blocked drops', () => {
+    const { store, library } = setup();
+    TestBed.tick();
+    const selection = { selectionToken: 'a'.repeat(32), fileName: 'sky.mp3', byteLength: 12, mediaType: 'audio/mpeg' };
+    const batch = { selections: [selection], rejected: [] };
+    store.importSelections(batch);
+    store.expectedTermsText.set(' 星潮 \n星潮');
+    store.requireSpeechRecognitionGpu.set(true);
+    store.importSelections(batch);
+    store.expectedTermsText.set('星潮\t雲帆');
+    store.chooseFiles();
+    store.importSelections(batch);
+    expect(library.selectSources).not.toHaveBeenCalled();
+    expect(library.discardSelections).toHaveBeenCalledWith([selection]);
+    expect(library.importSelection).toHaveBeenCalledTimes(2);
+    expect(store.termsError()).toContain('1');
+    expect(store.termsError()).not.toContain('星潮');
+    store.setSpokenLanguage('en');
+    store.importSelections(batch);
+    expect(library.importSelection.mock.calls.map(([, options]) => options)).toEqual([
+      { spokenLanguage: 'zh', identifySpeakers: false },
+      { spokenLanguage: 'zh', identifySpeakers: false, expectedTerms: ['星潮'], requireSpeechRecognitionGpu: true },
+      { spokenLanguage: 'en', identifySpeakers: false, requireSpeechRecognitionGpu: true },
+    ]);
+  });
+
+  it.each([
+    [true, true, true],
+    [true, false, false],
+    [false, true, false],
+  ])('offers the GPU choice for CUDA %s and compatible content %s: %s', (cudaAvailable, speechContentSupportsGpu, offered) => {
+    const { store, runtime } = setup();
+    runtime.getComputeStatus.mockReturnValue(of({ cudaAvailable, speechContentSupportsGpu, preferGpu: true }));
+    TestBed.tick();
+    expect(runtime.getComputeStatus).toHaveBeenCalled();
+    expect(store.canRequireGpu()).toBe(offered);
+  });
+
+  it('does not send a GPU choice that is no longer possible', () => {
+    const { store, library, runtime } = setup();
+    TestBed.tick();
+    store.requireSpeechRecognitionGpu.set(true);
+    expect(store.canRequireGpu()).toBe(true);
+    runtime.getComputeStatus.mockReturnValue(of({
+      cudaAvailable: true, speechContentSupportsGpu: false, preferGpu: true,
+    }));
+    TestBed.inject(SpeechGpuSettingsStore).reload();
+    TestBed.tick();
+    store.importSelections({
+      selections: [{ selectionToken: 'a'.repeat(32), fileName: 'sky.mp3', byteLength: 12, mediaType: 'audio/mpeg' }],
+      rejected: [],
+    });
+    expect(library.importSelection).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), { spokenLanguage: 'zh', identifySpeakers: false },
+    );
+  });
+
+  it('discards nothing for a blocked drop without a usable file', () => {
+    const { store, library } = setup();
+    store.expectedTermsText.set('星潮\t雲帆');
+    store.importSelections({ selections: [], rejected: [] });
+    expect(library.discardSelections).not.toHaveBeenCalled();
   });
 
   it('uses recordings picker kind and snapshots spokenLanguage & identifySpeakers on import', () => {

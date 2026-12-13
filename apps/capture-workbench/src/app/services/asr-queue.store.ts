@@ -36,7 +36,9 @@ import { errorMessage } from './desktop-errors';
 import { formatApproximateBytes } from './desktop-formatting.service';
 import { isRecordingMediaType } from './capture-media-types';
 import { committedTerminalStatus } from './capture-operation-status';
+import { expectedTermsProblemText, parseExpectedTerms } from './expected-terms';
 import { isFeatureReady } from './recognition-requirements';
+import { SpeechGpuSettingsStore } from './speech-gpu-settings.store';
 import { RuntimeStatusStore } from './runtime-status.store';
 import { LibraryStore } from './library.store';
 import { installationProgress, installationPercent } from './installation-progress';
@@ -56,6 +58,7 @@ export class AsrQueueStore {
   private readonly runtime = inject(DesktopRuntimeClientService);
   private readonly capture = inject(DesktopCaptureService);
   private readonly features = inject(RecognitionFeaturesStore);
+  private readonly speechGpuSettings = inject(SpeechGpuSettingsStore);
   private readonly exports = inject(LibraryExportService);
   readonly exportBusyIds = this.exports.busyIds;
   /** Recordings whose running capture is being cancelled: their Cancel waits for the end. */
@@ -68,6 +71,18 @@ export class AsrQueueStore {
   readonly spokenLanguage = signal<AsrSpokenLanguage>('zh');
   /** Whether newly added recordings request speaker diarization (when requirement is ready). */
   readonly identifySpeakers = signal(false);
+  /** The terms as typed, one per line, for newly added Chinese recordings. */
+  readonly expectedTermsText = signal('');
+  /** Whether newly added recordings must be recognized on the GPU (when it can be used). */
+  readonly requireSpeechRecognitionGpu = signal(false);
+  private readonly expectedTerms = computed(() =>
+    parseExpectedTerms(this.spokenLanguage() === 'zh' ? this.expectedTermsText() : ''),
+  );
+  /** Why the terms cannot be sent; no recording is added while there is a reason. */
+  readonly termsError = computed(() => {
+    const { problem } = this.expectedTerms();
+    return problem ? expectedTermsProblemText(problem, desktopMessages()) : '';
+  });
   readonly importError = signal('');
 
   private readonly details = signal<ReadonlyMap<string, DesktopLibraryDetail>>(new Map());
@@ -81,6 +96,11 @@ export class AsrQueueStore {
 
   readonly speakersReady = computed(() =>
     isFeatureReady(this.features.requirements(), 'asr.speakers'),
+  );
+
+  readonly canRequireGpu = computed(() =>
+    this.speechReady()
+    && this.speechGpuSettings.speechGpu()?.speechContentSupportsGpu === true,
   );
 
   readonly speechPack = this.features.speechPack;
@@ -202,7 +222,7 @@ export class AsrQueueStore {
   }
 
   chooseFiles(): void {
-    if (!this.speechReady()) return;
+    if (!this.speechReady() || this.termsError()) return;
     this.importError.set('');
     this.library
       .selectSources('recordings')
@@ -214,6 +234,17 @@ export class AsrQueueStore {
   }
 
   importSelections(batch: DesktopSourceSelectionBatch): void {
+    if (this.termsError()) {
+      // The message under the terms says why; the dropped files are not kept.
+      if (batch.selections.length === 0) return;
+      this.library
+        .discardSelections(batch.selections)
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({
+          error: (error: unknown) => this.importError.set(errorMessage(error)),
+        });
+      return;
+    }
     const messages = selectionRejectionMessages(batch);
     const recordings: DesktopSourceSelection[] = [];
     const nonRecordings: DesktopSourceSelection[] = [];
@@ -311,9 +342,13 @@ export class AsrQueueStore {
   private snapshotCaptureOptions(): DesktopCaptureOptions {
     const language = this.spokenLanguage();
     const speakers = this.speakersReady() && this.identifySpeakers();
+    const { terms } = this.expectedTerms();
+    const requireGpu = this.canRequireGpu() && this.requireSpeechRecognitionGpu();
     return {
       spokenLanguage: language,
       identifySpeakers: speakers,
+      ...(terms.length > 0 ? { expectedTerms: terms } : {}),
+      ...(requireGpu ? { requireSpeechRecognitionGpu: true } : {}),
     };
   }
 

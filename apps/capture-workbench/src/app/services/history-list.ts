@@ -11,7 +11,7 @@ export interface HistoryRow {
   readonly kind: 'ocr' | 'asr';
   readonly userStatus: CaptureUserStatus;
   readonly statusText: string;
-  /** Why this run could not start or end the document's capture, as its queue row says. */
+  /** The failure reason shared with the queue and result page. */
   readonly failureReason: string | null;
   readonly extent: string;
   readonly updatedAtMs: number;

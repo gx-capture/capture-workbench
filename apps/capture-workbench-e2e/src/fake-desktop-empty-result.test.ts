@@ -34,7 +34,7 @@ test('stored GPU requirement fails permanently unless explicitly disabled', asyn
   const invoke = desktop(context, 'live-transcript', false);
   const batch = await invoke('library_select_sources', { request: { kind: 'recordings' } });
   const [selection] = batch['selections'] as { selectionToken: string }[];
-  const captureOptions = { requireSpeechRecognitionGpu: true };
+  const captureOptions = { requireSpeechRecognitionGpu: true, expectedTerms: ['星潮', '雲帆'] };
   const document = await invoke('library_import_selection', {
     request: { selectionToken: selection.selectionToken, captureOptions },
   });
@@ -55,6 +55,11 @@ test('stored GPU requirement fails permanently unless explicitly disabled', asyn
   });
   const completed = await invoke('runtime_get_capture', { input: { id: allowed['captureId'] } });
   assert.equal(completed['status'], 'completed');
+  const terminal = await invoke('runtime_get_result', { input: { id: allowed['captureId'] } });
+  assert.partialDeepStrictEqual(terminal, {
+    raw: { extractionEngine: { expectedTermCount: 2 } },
+    result: { extractionEngine: { expectedTermCount: 2 } },
+  });
   assert.deepEqual(await invoke('runtime_get_capture', { input }), failed);
 });
 

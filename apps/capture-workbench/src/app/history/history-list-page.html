@@ -84,9 +84,9 @@
           <tr hlmTr class="border-b border-border">
             <th hlmTh scope="col" class="text-muted-foreground py-2 px-3 text-left font-semibold">{{ m().historyType }}</th>
             <th hlmTh scope="col" class="text-muted-foreground py-2 px-3 text-left font-semibold">{{ m().queueColFile }}</th>
-            <th hlmTh scope="col" class="text-muted-foreground py-2 px-3 text-left font-semibold">{{ m().historyExtent }}</th>
+            <th hlmTh scope="col" class="text-muted-foreground py-2 px-3 text-left font-semibold max-md:hidden">{{ m().historyExtent }}</th>
             <th hlmTh scope="col" class="text-muted-foreground py-2 px-3 text-left font-semibold">{{ m().queueColStatus }}</th>
-            <th hlmTh scope="col" class="text-muted-foreground py-2 px-3 text-left font-semibold">{{ m().historyUpdated }}</th>
+            <th hlmTh scope="col" class="text-muted-foreground py-2 px-3 text-left font-semibold max-md:hidden">{{ m().historyUpdated }}</th>
             <th hlmTh scope="col" class="text-muted-foreground py-2 px-3 text-right font-semibold">{{ m().queueColAction }}</th>
           </tr>
         </thead>
@@ -139,11 +139,11 @@
                   </svg>
                 }
               </td>
-              <td hlmTd class="px-3 py-4 font-medium text-foreground">
+              <td hlmTd class="min-w-24 max-sm:min-w-16 md:min-w-36 px-3 py-4 font-medium text-foreground whitespace-normal wrap-anywhere">
                 <a class="underline" [routerLink]="['/history', row.documentId]" [queryParams]="{ from: 'history' }">{{ row.fileName }}</a>
               </td>
-              <td hlmTd class="px-3 py-4 tabular-nums text-foreground whitespace-nowrap">{{ row.extent }}</td>
-              <td hlmTd class="px-3 py-4 align-middle">
+              <td hlmTd class="px-3 py-4 tabular-nums text-foreground whitespace-nowrap max-md:hidden">{{ row.extent }}</td>
+              <td hlmTd class="px-3 py-4 align-middle whitespace-normal">
                 <div class="flex flex-col items-start gap-1">
                   <span
                     class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap self-start"
@@ -152,13 +152,13 @@
                     {{ row.statusText }}
                   </span>
                   @if (row.failureReason) {
-                    <span class="text-xs text-destructive" data-testid="history-row-reason">{{ row.failureReason }}</span>
+                    <span class="max-w-64 text-xs text-destructive" data-testid="history-row-reason">{{ row.failureReason }}</span>
                   }
                 </div>
               </td>
-              <td hlmTd class="px-3 py-4 tabular-nums text-muted-foreground whitespace-nowrap">{{ row.updatedAt }}</td>
+              <td hlmTd class="px-3 py-4 tabular-nums text-muted-foreground whitespace-nowrap max-md:hidden">{{ row.updatedAt }}</td>
               <td hlmTd class="px-3 py-4 text-right whitespace-nowrap">
-                <div class="flex flex-wrap items-center justify-end gap-2">
+                <div class="flex items-center justify-end gap-2 max-md:flex-col max-md:items-end">
                   <button
                     hlmBtn
                     variant="outline"

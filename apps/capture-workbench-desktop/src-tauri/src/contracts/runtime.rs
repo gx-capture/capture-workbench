@@ -35,6 +35,10 @@ pub(crate) struct RuntimeRecordingCaptureInput {
     /// Optional spoken language tag (`zh`, `en`, `ja`, etc.) for speech recognition.
     #[serde(default)]
     pub spoken_language: Option<String>,
+    #[serde(default)]
+    pub expected_terms: Option<Vec<String>>,
+    #[serde(default)]
+    pub require_speech_recognition_gpu: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

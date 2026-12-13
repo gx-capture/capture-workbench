@@ -1,5 +1,9 @@
 export interface FakeDesktopOptions {
   readonly cudaAvailable?: boolean;
+  /** Types these expected terms on the speech page: the app keeps them only for its run. */
+  readonly typedExpectedTerms?: readonly string[];
+  /** Adds a recording that failed because the GPU it required could not be used. */
+  readonly gpuFailedRecording?: boolean;
   readonly editedResults?: boolean;
   readonly completeInstallOnPoll?: number;
   readonly holdRunningUntilCancel?: boolean;
@@ -245,6 +249,32 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     pageCount: 3,
   });
   let documents: StoredDoc[] = [historyDocument()];
+  if (installOptions.gpuFailedRecording) {
+    documents.push({
+      documentId: 'f'.repeat(32),
+      fileName: '星潮會議.mp3',
+      mediaType: 'audio/mpeg',
+      byteLength: 1200,
+      createdAtMs: 2,
+      updatedAtMs: 3,
+      status: 'failed',
+      stage: 'failed',
+      captureOptions: { spokenLanguage: 'zh', requireSpeechRecognitionGpu: true },
+      errorCode: 'speech_recognition_gpu_unavailable',
+      errorMessage: 'Speech recognition requires an available GPU.',
+    });
+  }
+  const { typedExpectedTerms } = installOptions;
+  if (typedExpectedTerms) {
+    const observer = new MutationObserver(() => {
+      const box = document.querySelector<HTMLTextAreaElement>('#asr-terms');
+      if (!box) return;
+      observer.disconnect();
+      box.value = typedExpectedTerms.join('\n');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  }
   const rawByDocument = new Map<string, unknown>();
   // The structured document stored beside the raw result, as the host keeps both.
   const resultByDocument = new Map<string, unknown>();
@@ -507,6 +537,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     { step: 'completed', afterMs: Math.round(recordingStepMs / 2) },
   ];
   interface RecordingCapture {
+    readonly engine: typeof recordingEngine & { readonly expectedTermCount?: number };
     readonly captureId: string;
     readonly ingestionId: string;
     readonly source: Record<string, unknown>;
@@ -657,12 +688,19 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     coveredUntilMs: capture.revision * recordingLineMs,
     segments: recordingSegments(capture.revision),
     sourceText: recordingSourceText(capture.revision),
-    extractionEngine: recordingEngine,
+    extractionEngine: capture.engine,
     updatedAt: new Date(capture.updatedAtMs).toISOString(),
   });
-  const startRecording = (current: StoredDoc, requireGpu: boolean): Record<string, unknown> => {
+  const startRecording = (
+    current: StoredDoc,
+    requireGpu: boolean,
+    terms: unknown,
+  ): Record<string, unknown> => {
     const nowMs = Date.now();
     const capture: RecordingCapture = {
+      engine: Array.isArray(terms) && terms.length > 0
+        ? { ...recordingEngine, expectedTermCount: terms.length }
+        : recordingEngine,
       captureId: `${recordingCaptureIdPrefix}${crypto.randomUUID()}`,
       ingestionId: `ingestion-recording-${crypto.randomUUID()}`,
       source: {
@@ -781,7 +819,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         source: capture.source,
         segments,
         sourceText,
-        extractionEngine: recordingEngine,
+        extractionEngine: capture.engine,
         recognitionIssues: [],
         createdAt,
       },
@@ -800,7 +838,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         })),
         sourceText,
         targetText: sourceText,
-        extractionEngine: recordingEngine,
+        extractionEngine: capture.engine,
         recognitionIssues: [],
         structuringEngine: segments.length === 0 ? null : {
           engine: 'structuring-runtime',
@@ -883,6 +921,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
           readonly optionId?: string;
           readonly documentId?: string;
           readonly requireSpeechRecognitionGpu?: boolean;
+          readonly expectedTerms?: readonly string[];
           readonly lastEventId?: number | null;
         };
         readonly request?: Record<string, unknown>;
@@ -898,6 +937,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       if (command === 'desktop_speech_gpu_status') {
         return Promise.resolve({
           cudaAvailable: Boolean(installOptions.cudaAvailable),
+          speechContentSupportsGpu: Boolean(installOptions.cudaAvailable),
           preferGpu,
         });
       }
@@ -906,6 +946,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         preferGpu = Boolean(payload?.preferGpu);
         return Promise.resolve({
           cudaAvailable: Boolean(installOptions.cudaAvailable),
+          speechContentSupportsGpu: Boolean(installOptions.cudaAvailable),
           preferGpu,
         });
       }
@@ -1194,7 +1235,13 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         if (installOptions.recordingJourney && typeof spokenLanguage === 'string') {
           captureOptions['spokenLanguage'] = spokenLanguage;
         }
-        if (installOptions.recordingJourney && typeof requireGpu === 'boolean') {
+        const terms = options !== null && typeof options === 'object'
+          ? (options as { readonly expectedTerms?: unknown }).expectedTerms
+          : undefined;
+        if (installOptions.recordingJourney && Array.isArray(terms) && terms.length > 0) {
+          captureOptions['expectedTerms'] = [...terms];
+        }
+        if (installOptions.recordingJourney && requireGpu === true) {
           captureOptions['requireSpeechRecognitionGpu'] = requireGpu;
         }
         if (installOptions.recordingJourney && typeof identifySpeakers === 'boolean') {
@@ -1406,7 +1453,8 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         }
         const requireGpu = args.input?.requireSpeechRecognitionGpu
           ?? current.captureOptions?.['requireSpeechRecognitionGpu'];
-        return Promise.resolve(startRecording(current, requireGpu === true));
+        const terms = args.input?.expectedTerms ?? current.captureOptions?.['expectedTerms'];
+        return Promise.resolve(startRecording(current, requireGpu === true, terms));
       }
       const runtimeCaptureId = String(args.input?.id ?? '');
       if (

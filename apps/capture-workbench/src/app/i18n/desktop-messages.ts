@@ -1,4 +1,5 @@
 import { computed, signal } from '@angular/core';
+import { RECORDING_OPTION_MESSAGES, type RecordingOptionMessages } from './recording-option-messages';
 
 /** Languages the desktop app ships text for. */
 export type DesktopLocale = 'zh-TW' | 'en';
@@ -11,7 +12,7 @@ const DEFAULT_DESKTOP_LOCALE: DesktopLocale = 'zh-TW';
 export type ShellRoute = 'ocr' | 'asr' | 'history' | 'settings';
 
 /** Every piece of text the desktop app shows. */
-export interface DesktopMessages {
+export interface DesktopMessages extends RecordingOptionMessages {
   readonly historyType: string;
   readonly historyKindOcr: string;
   readonly historyRecording: string;
@@ -166,10 +167,6 @@ export interface DesktopMessages {
   readonly asrDropSectionLabel: string;
   readonly asrDropHint: string;
   readonly asrDropFormats: string;
-  readonly asrLanguageLabel: string;
-  readonly asrSpokenLanguage: Readonly<Record<'zh' | 'en' | 'ja', string>>;
-  readonly asrSpeakersLabel: string;
-  readonly asrSpeakersNoPartialHint: string;
   readonly asrInstallSpeakers: (size: string | null) => string;
   readonly asrInstallingSpeakers: (percent: number) => string;
   readonly asrPreparingSpeakers: string;
@@ -280,6 +277,7 @@ export interface DesktopMessages {
 }
 
 const ZH_TW: DesktopMessages = {
+  ...RECORDING_OPTION_MESSAGES['zh-TW'],
   sourceRejections: {
     unsupported: (count) => `不支援的檔案格式 (${count})`,
     empty: (count) => `檔案是空的 (${count})`,
@@ -487,10 +485,6 @@ const ZH_TW: DesktopMessages = {
   asrDropSectionLabel: '加入錄音',
   asrDropHint: '拖曳錄音或影片到這裡',
   asrDropFormats: 'MP3、M4A、WAV、MP4 等，每個檔案最長 90 分鐘、最大 2 GiB',
-  asrLanguageLabel: '語言',
-  asrSpokenLanguage: { zh: '中文', en: '英文', ja: '日文' },
-  asrSpeakersLabel: '分辨說話者',
-  asrSpeakersNoPartialHint: '分辨說話者時，要整段完成才看得到逐字稿。',
   asrInstallSpeakers: (size) => `安裝說話者辨識${size ? `（${size}）` : ''}`,
   asrInstallingSpeakers: (percent) => `正在安裝說話者辨識 ${percent}%`,
   asrPreparingSpeakers: '正在準備安裝說話者辨識…',
@@ -601,6 +595,7 @@ const ZH_TW: DesktopMessages = {
 };
 
 const EN: DesktopMessages = {
+  ...RECORDING_OPTION_MESSAGES.en,
   sourceRejections: {
     unsupported: (count) => `Unsupported source format (${count})`,
     empty: (count) => `Empty source (${count})`,
@@ -811,10 +806,6 @@ const EN: DesktopMessages = {
   asrDropSectionLabel: 'Add recordings',
   asrDropHint: 'Drag recordings or videos here',
   asrDropFormats: 'MP3, M4A, WAV, MP4 and more — up to 90 minutes and 2 GiB per file',
-  asrLanguageLabel: 'Language',
-  asrSpokenLanguage: { zh: 'Chinese', en: 'English', ja: 'Japanese' },
-  asrSpeakersLabel: 'Identify speakers',
-  asrSpeakersNoPartialHint: 'When identifying speakers, the transcript appears once the full recording finishes.',
   asrInstallSpeakers: (size) => `Install speaker identification${size ? ` (${size})` : ''}`,
   asrInstallingSpeakers: (percent) => `Installing speaker identification ${percent}%`,
   asrPreparingSpeakers: 'Preparing speaker identification…',

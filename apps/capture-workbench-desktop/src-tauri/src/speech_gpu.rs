@@ -56,6 +56,7 @@ impl SpeechGpuSettings {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DesktopSpeechGpuStatus {
     pub cuda_available: bool,
+    pub speech_content_supports_gpu: bool,
     pub prefer_gpu: bool,
 }
 
@@ -63,8 +64,25 @@ impl DesktopSpeechGpuStatus {
     pub(crate) fn read(data_dir: &Path) -> Self {
         Self {
             cuda_available: cuda_driver_present(),
+            speech_content_supports_gpu: speech_content_supports_gpu(data_dir),
             prefer_gpu: SpeechGpuSettings::load(data_dir).prefer_gpu,
         }
+    }
+}
+
+fn speech_content_supports_gpu(data_dir: &Path) -> bool {
+    // The requirements list reports readiness but omits the installed content ID.
+    let path = data_dir.join("runtime/engines/speech-recognition/active.json");
+    let Some(state) = fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+    else {
+        return false;
+    };
+    match state["stateVersion"].as_str() {
+        Some("1") => state.get("contentId").is_none(),
+        Some("2") => state["contentId"] == "cuda",
+        _ => false,
     }
 }
 
@@ -85,6 +103,23 @@ fn cuda_driver_present_in(system_root: Option<PathBuf>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_support_follows_installed_speech_content() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("runtime/engines/speech-recognition");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!speech_content_supports_gpu(root.path()));
+        for (state, supported) in [
+            (r#"{"stateVersion":"1"}"#, true),
+            (r#"{"stateVersion":"2","contentId":"cuda"}"#, true),
+            (r#"{"stateVersion":"2","contentId":"cpu"}"#, false),
+            (r#"{"stateVersion":"2"}"#, false),
+        ] {
+            fs::write(dir.join("active.json"), state).unwrap();
+            assert_eq!(speech_content_supports_gpu(root.path()), supported);
+        }
+    }
 
     #[test]
     fn the_gpu_is_preferred_until_the_user_turns_it_off() {

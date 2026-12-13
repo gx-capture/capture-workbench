@@ -221,7 +221,10 @@ fn validate_recording_capture_input(input: &RuntimeRecordingCaptureInput) -> Res
     if let Some(language) = input.spoken_language.as_deref() {
         validate_spoken_language(language)?;
     }
-    Ok(())
+    crate::library::validation::validate_expected_terms(
+        input.expected_terms.as_deref(),
+        input.spoken_language.as_deref(),
+    )
 }
 
 pub(crate) fn start_recording_capture(
@@ -249,6 +252,12 @@ fn recording_capture_body(input: &RuntimeRecordingCaptureInput, ingestion_id: &s
     body.insert("identifySpeakers".into(), json!(input.identify_speakers));
     if let Some(language) = input.spoken_language.as_deref() {
         body.insert("spokenLanguage".into(), json!(language));
+    }
+    if let Some(terms) = &input.expected_terms {
+        body.insert("expectedTerms".into(), json!(terms));
+    }
+    if input.require_speech_recognition_gpu {
+        body.insert("requireSpeechRecognitionGpu".into(), json!(true));
     }
     Value::Object(body)
 }
@@ -1236,6 +1245,8 @@ mod tests {
                 client_request_id: "cancel-boundary".into(),
                 structuring_mode: "host".into(),
                 identify_speakers: false,
+                expected_terms: None,
+                require_speech_recognition_gpu: false,
                 spoken_language: None,
             };
             let registry = std::sync::Arc::new(UploadCancellations::default());
@@ -1323,6 +1334,8 @@ mod tests {
             client_request_id: "cancel-retry".into(),
             structuring_mode: "host".into(),
             identify_speakers: false,
+            expected_terms: None,
+            require_speech_recognition_gpu: false,
             spoken_language: None,
         };
         let registry = std::sync::Arc::new(UploadCancellations::default());
@@ -1383,6 +1396,8 @@ mod tests {
             client_request_id: "test-client-req".into(),
             structuring_mode: "host".into(),
             identify_speakers: false,
+            expected_terms: None,
+            require_speech_recognition_gpu: false,
             spoken_language: None,
         };
 
@@ -1457,6 +1472,8 @@ mod tests {
             client_request_id: "test-client-req".into(),
             structuring_mode: "host".into(),
             identify_speakers: false,
+            expected_terms: None,
+            require_speech_recognition_gpu: false,
             spoken_language: None,
         };
 
@@ -1492,6 +1509,8 @@ mod tests {
             client_request_id: "test-client-req".into(),
             structuring_mode: "host".into(),
             identify_speakers: false,
+            expected_terms: None,
+            require_speech_recognition_gpu: false,
             spoken_language: None,
         };
 
@@ -1592,6 +1611,8 @@ mod tests {
             client_request_id: "replay-request".into(),
             structuring_mode: "host".into(),
             identify_speakers: false,
+            expected_terms: None,
+            require_speech_recognition_gpu: false,
             spoken_language: None,
         };
         let server = thread::spawn(move || {
@@ -1749,6 +1770,24 @@ mod tests {
         let encoded_without = recording_capture_body(&without_language, "ing-2");
         assert!(encoded_without.get("spokenLanguage").is_none());
         assert_eq!(encoded_without["identifySpeakers"], false);
+        assert!(encoded_without.get("expectedTerms").is_none());
+        assert!(encoded_without.get("requireSpeechRecognitionGpu").is_none());
+
+        let mut input = without_language;
+        input.expected_terms = Some(vec!["星潮".into()]);
+        input.require_speech_recognition_gpu = true;
+        validate_recording_capture_input(&input).unwrap();
+        let body = recording_capture_body(&input, "ing-3");
+        assert_eq!(body["expectedTerms"], json!(["星潮"]));
+        assert_eq!(body["requireSpeechRecognitionGpu"], true);
+        input.spoken_language = Some("en".into());
+        assert_eq!(
+            validate_recording_capture_input(&input).unwrap_err(),
+            "Capture expected terms are invalid."
+        );
+        input.spoken_language = Some("zh".into());
+        input.expected_terms = Some(vec![]);
+        assert!(validate_recording_capture_input(&input).is_err());
     }
 
     #[test]
@@ -1759,6 +1798,8 @@ mod tests {
                 client_request_id: "bad-lang".into(),
                 structuring_mode: "runtime".into(),
                 identify_speakers: false,
+                expected_terms: None,
+                require_speech_recognition_gpu: false,
                 spoken_language: Some(bad.into()),
             };
             let error = validate_recording_capture_input(&input).expect_err("invalid rejected");
