@@ -4,8 +4,6 @@ import type { DesktopLibraryDetail } from '../contracts';
 import { setDesktopLocale } from '../i18n/desktop-messages';
 import type { TranscriptLine } from '../services/recording-transcript';
 import type { OcrPageText } from '../services/ocr-queue';
-import { RecognitionIssuesStore } from '../services/recognition-issues.store';
-import type { RecognitionIssueRow } from '../services/recognition-issues';
 import type { ResultSeekRequest } from '../services/result-review';
 import {
   type PdfPreviewState,
@@ -17,23 +15,14 @@ describe('ResultContentPage', () => {
   beforeEach(() => setDesktopLocale('zh-TW'));
 
   it('shows the store empty-result message without a blank content panel', () => {
-    const { fixture, store } = setup(
-      { emptyResultMessage: signal('沒有辨識到文字。') }, '沒有辨識到文字。',
-    );
+    const { fixture, store } = setup({ emptyResultMessage: signal('沒有辨識到文字。') });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="result-empty-content"]').textContent).toContain('沒有辨識到文字。');
     expect(fixture.nativeElement.querySelector('[data-testid="result-ocr-content"]')).toBeNull();
     expect(store.loadSource).not.toHaveBeenCalled();
   });
 
-  function setup(overrides: Record<string, unknown> = {}, emptyPageMessage: string | null = null) {
-    const issues = {
-      emptyPageMessage: signal(emptyPageMessage),
-      total: signal(0),
-      rows: signal<readonly RecognitionIssueRow[]>([]),
-      lineReasons: signal<ReadonlyMap<string, string>>(new Map()),
-      showAll: vi.fn(),
-    };
+  function setup(overrides: Record<string, unknown> = {}) {
     const store = {
       detail: signal<DesktopLibraryDetail | null>({
         documentId: 'a'.repeat(32),
@@ -82,15 +71,12 @@ describe('ResultContentPage', () => {
 
     TestBed.configureTestingModule({
       imports: [ResultContentPage],
-      providers: [
-        { provide: ResultReviewStore, useValue: store },
-        { provide: RecognitionIssuesStore, useValue: issues },
-      ],
+      providers: [{ provide: ResultReviewStore, useValue: store }],
     });
 
     const fixture = TestBed.createComponent(ResultContentPage);
     fixture.detectChanges();
-    return { fixture, store, issues, el: fixture.nativeElement as HTMLElement };
+    return { fixture, store, el: fixture.nativeElement as HTMLElement };
   }
 
   it('binds page typing and only offers restore for an edited page', () => {
@@ -108,95 +94,6 @@ describe('ResultContentPage', () => {
     expect(store.restorePage).toHaveBeenCalledWith(1);
   });
 
-  it('lists the clips to review, plays one from its start and offers the rest', () => {
-    const { el, fixture, issues, store } = setup({ kind: signal('asr'), isPdf: signal(false) });
-    const clips: RecognitionIssueRow[] = [
-      { startMs: 1234, timeLabel: '0:01–0:02', reason: '結尾可能缺字' },
-      { startMs: null, timeLabel: '位置不明', reason: '有重複的文字，已收合' },
-    ];
-    issues.total.set(7);
-    issues.rows.set(clips);
-    fixture.detectChanges();
-
-    const section = el.querySelector('[data-testid="result-review-clips"]') as HTMLElement;
-    expect(section.querySelector('h2')?.textContent).toContain('建議核對的片段 (7)');
-    const [placed, unplaced] = section.querySelectorAll('li');
-    const play = placed.querySelector('button') as HTMLButtonElement;
-    expect(play.getAttribute('aria-label')).toBe('從 0:01–0:02 播放');
-    play.click();
-    expect(store.requestSeek).toHaveBeenCalledExactlyOnceWith(1234);
-    expect(unplaced.textContent).toContain('位置不明');
-    expect(unplaced.textContent).toContain('有重複的文字，已收合');
-    expect(unplaced.querySelector('button')).toBeNull();
-
-    const all = section.querySelector('[data-testid="result-review-clips-all"]') as HTMLButtonElement;
-    expect(all.textContent).toContain('顯示全部 7 段');
-    issues.showAll.mockImplementation(() => {
-      issues.total.set(3);
-      issues.rows.set([...clips, { startMs: 9000, timeLabel: '0:09–0:10', reason: '結尾可能缺字' }]);
-    });
-    all.click();
-    fixture.detectChanges();
-    TestBed.tick();
-    expect(section.querySelector('[data-testid="result-review-clips-all"]')).toBeNull();
-    expect(section.querySelectorAll('li')).toHaveLength(3);
-    // Keyboard focus moves to the first clip that was not listed before.
-    expect(document.activeElement).toBe(section.querySelectorAll('li')[2]);
-  });
-
-  it.each([
-    ['playback is not offered', 'playbackUnavailable', true],
-    ['the source cannot be read', 'sourceError', '無法讀取來源檔案。'],
-  ])('keeps the clips without playing them when %s', (_case, key, value) => {
-    const { el, fixture, issues } = setup({
-      kind: signal('asr'), isPdf: signal(false), [key]: signal(value),
-    });
-    issues.total.set(1);
-    issues.rows.set([{ startMs: 0, timeLabel: '0:00–0:01', reason: '結尾可能缺字' }]);
-    fixture.detectChanges();
-    expect(el.querySelector<HTMLButtonElement>('[data-testid="result-review-clip-play"]')?.disabled).toBe(true);
-    expect(el.querySelector('[data-testid="result-review-clips"]')?.textContent).toContain('結尾可能缺字');
-  });
-
-  it('marks the lines of a clip with the reason, also beside the mark of an edited line', () => {
-    const { el, fixture, issues } = setup({
-      kind: signal('asr'),
-      isPdf: signal(false),
-      lines: signal([
-        { segmentId: 's1', startMs: 0, timeLabel: '0:00', text: 'first' },
-        { segmentId: 's2', startMs: 1000, timeLabel: '0:01', text: 'second', edited: true },
-      ]),
-    });
-    issues.lineReasons.set(new Map([['s2', '結尾可能缺字']]));
-    fixture.detectChanges();
-    const [first, second] = el.querySelectorAll('[data-testid="result-transcript-row"]');
-    expect(first.querySelector('[data-testid="result-line-review"]')).toBeNull();
-    expect(second.querySelector('[data-testid="result-line-edited"]')).not.toBeNull();
-    const mark = second.querySelector('[data-testid="result-line-review"]');
-    expect(mark?.textContent).toBe('建議核對');
-    expect(mark?.getAttribute('title')).toBe('結尾可能缺字');
-    // A screen reader gets the reason as text beside the mark.
-    expect(second.querySelector('.sr-only')?.textContent).toBe('結尾可能缺字');
-    expect(first.querySelector('.sr-only')).toBeNull();
-  });
-
-  it('shows the empty-speech message in place of the transcript, under the player and the clips', () => {
-    const { el, fixture, issues, store } = setup({
-      kind: signal('asr'),
-      isPdf: signal(false),
-      recordingUrl: signal('blob:recording'),
-      emptyResultMessage: signal('沒有辨識到語音。'),
-    });
-    issues.total.set(1);
-    issues.rows.set([{ startMs: 0, timeLabel: '0:00–0:30', reason: '有重複的文字，已收合' }]);
-    fixture.detectChanges();
-    expect(el.querySelector('[data-testid="result-player"]')).not.toBeNull();
-    expect(el.querySelectorAll('[data-testid="result-review-clip-play"]')).toHaveLength(1);
-    expect(el.querySelector('[data-testid="result-no-lines"]')?.textContent).toContain('沒有辨識到語音。');
-    expect(el.querySelector('[data-testid="result-transcript-table"]')).toBeNull();
-    expect(store.loadSource).toHaveBeenCalled();
-  });
-
   it('renders no result-line-input across multiple transcript lines until one is edited', () => {
     const { fixture, el } = setup({
       kind: signal('asr'),
@@ -208,7 +105,6 @@ describe('ResultContentPage', () => {
       ]),
     });
     expect(el.querySelectorAll('[data-testid="result-line-input"]')).toHaveLength(0);
-    expect(el.querySelector('[data-testid="result-review-clips"]')).toBeNull();
     const rows = el.querySelectorAll('[data-testid="result-transcript-row"]');
     (rows[1].querySelector('[data-testid="result-line-edit"]') as HTMLButtonElement).click();
     fixture.detectChanges();

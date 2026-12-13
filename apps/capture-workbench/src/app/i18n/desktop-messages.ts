@@ -1,6 +1,5 @@
 import { computed, signal } from '@angular/core';
 import { RECORDING_OPTION_MESSAGES, type RecordingOptionMessages } from './recording-option-messages';
-import { RECOGNITION_ISSUE_MESSAGES, type RecognitionIssueMessages } from './recognition-issue-messages';
 
 /** Languages the desktop app ships text for. */
 export type DesktopLocale = 'zh-TW' | 'en';
@@ -13,7 +12,7 @@ const DEFAULT_DESKTOP_LOCALE: DesktopLocale = 'zh-TW';
 export type ShellRoute = 'ocr' | 'asr' | 'history' | 'settings';
 
 /** Every piece of text the desktop app shows. */
-export interface DesktopMessages extends RecordingOptionMessages, RecognitionIssueMessages {
+export interface DesktopMessages extends RecordingOptionMessages {
   readonly historyType: string;
   readonly historyKindOcr: string;
   readonly historyRecording: string;
@@ -279,7 +278,6 @@ export interface DesktopMessages extends RecordingOptionMessages, RecognitionIss
 
 const ZH_TW: DesktopMessages = {
   ...RECORDING_OPTION_MESSAGES['zh-TW'],
-  ...RECOGNITION_ISSUE_MESSAGES['zh-TW'],
   sourceRejections: {
     unsupported: (count) => `不支援的檔案格式 (${count})`,
     empty: (count) => `檔案是空的 (${count})`,
@@ -598,7 +596,6 @@ const ZH_TW: DesktopMessages = {
 
 const EN: DesktopMessages = {
   ...RECORDING_OPTION_MESSAGES.en,
-  ...RECOGNITION_ISSUE_MESSAGES.en,
   sourceRejections: {
     unsupported: (count) => `Unsupported source format (${count})`,
     empty: (count) => `Empty source (${count})`,

@@ -13,9 +13,6 @@ contract and the runtime do not change.
   (`requireSpeechRecognitionGpu`, off by default). When the GPU cannot be used,
   the recording fails and the queue, History and the result page say what to do.
   Start again keeps the choices stored with the recording.
-- The result page of a recording lists the clips where recognition may have
-  missed words or collapsed repeated text, plays a clip from its start, and
-  marks the transcript lines it overlaps. Copied and exported text is unchanged.
 - When the answer to the start of a capture is lost, the Workbench deletes the
   capture the runtime may have started by its request ID, then its ingestion.
 - A long failure text wraps inside the queue and History tables instead of
