@@ -315,11 +315,28 @@ Known turns would help. Cutting at the gap between reference turns nearest the
 30 s mark leaves 15 of 38 cuts inside a turn with today's 5 s search, and none
 of 51 when the search reaches 15 s back. This is an upper bound. It makes
 "diarize first and cut at turn boundaries" the remaining candidate for choosing
-the cut, for captures that identify speakers only. Neither the positions from
-real diarization turns nor the effect on lost characters has been measured.
+the cut, for captures that identify speakers only; see below.
 
 The dialogues are clean synthetic speech with planned gaps. Real meetings may
 hold longer silences between speakers, where a pause rule could do better.
+
+That candidate was measured the same day: diarization first, then cuts between
+its turns, from 15 s before to 5 s after the 30 s mark. Condition A, both models
+on `cuda`:
+
+| Model | Cuts | Inside a turn | Characters lost of 5,362 | Drops after a cut | Short turns missing of 65 | Long turns missing of 79 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `tea-asr-1.1` | today | 34 of 46 | 182 | 1 | 7 | 0 |
+| `tea-asr-1.1` | between turns | 7 of 52 | 261 | 3 | 8 | 2 |
+| `tea-asr-1.1-mini` | today | 34 of 46 | 402 | 7 | 12 | 1 |
+| `tea-asr-1.1-mini` | between turns | 7 of 52 | 235 | 1 | 18 | 0 |
+
+Fewer cuts fall inside turns, but the loss does not fall with them. The default
+model loses more. Mini loses fewer long stretches but more short replies, which
+now often stand at the start or the end of a chunk. Reference turns give the same
+picture (265 and 239 characters), so better diarization would not change it. The
+order stays as it is: recognition, then speaker separation, then labels. The
+owner closed #556 on 2026-12-13; the prototype was not kept.
 
 ## Can a skipped stretch be found afterwards?
 
