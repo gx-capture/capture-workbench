@@ -15,7 +15,7 @@
         <p class="text-sm text-muted-foreground">{{ reason }}</p>
       }
     </div>
-  } @else if (issues.emptyPageMessage(); as message) {
+  } @else if (store.emptyResultMessage(); as message) {
     <div hlmCard class="p-6" data-testid="result-empty-content" role="status">
       <p class="text-sm text-muted-foreground">{{ message }}</p>
     </div>
@@ -262,149 +262,110 @@
         }
       </div>
 
-      @if (issues.total() > 0) {
-        <section
-          class="rounded-xl border border-border bg-card px-3 py-1 text-sm"
-          data-testid="result-review-clips"
-          aria-labelledby="review-clips-title"
-        >
-          <h2 id="review-clips-title" class="px-3 py-2 font-semibold">
-            {{ m().resultReviewClips }} ({{ issues.total() }})
-          </h2>
-          <ul>
-            @for (issue of issues.rows(); track $index) {
-              <li
-                #clip
-                tabindex="-1"
-                class="flex items-baseline gap-3 border-t border-border px-3 py-1.5"
+      <div class="overflow-x-auto rounded-xl border border-border bg-card px-3 py-1">
+        <table hlmTable data-testid="result-transcript-table" class="w-full text-sm">
+          <thead hlmTHead>
+            <tr hlmTr class="border-b border-border">
+              <th hlmTh class="text-muted-foreground w-24 py-2 px-3 text-left font-semibold">{{ m().resultColTime }}</th>
+              <th hlmTh class="text-muted-foreground w-36 py-2 px-3 text-left font-semibold">{{ m().resultColSpeaker }}</th>
+              <th hlmTh class="text-muted-foreground py-2 px-3 text-left font-semibold">{{ m().resultColText }}</th>
+            </tr>
+          </thead>
+          <tbody hlmTBody>
+            @for (line of store.lines(); track line.segmentId) {
+              <tr
+                hlmTr
+                class="group border-b border-border last:border-b-0"
+                data-testid="result-transcript-row"
+                [attr.data-segment-id]="line.segmentId"
               >
-                @if (issue.startMs !== null) {
+                <td hlmTd class="px-3 py-4 align-baseline whitespace-nowrap">
                   <button
                     hlmBtn
                     variant="ghost"
                     size="sm"
                     type="button"
-                    class="h-auto min-w-34 justify-start px-1.5 py-0.5 font-normal text-muted-foreground hover:text-foreground tabular-nums"
-                    data-testid="result-review-clip-play"
-                    [disabled]="store.playbackUnavailable() || !!store.sourceError()"
-                    [attr.aria-label]="m().playFrom(issue.timeLabel)"
-                    (click)="store.requestSeek(issue.startMs)"
+                    class="h-auto px-1.5 py-0.5 font-normal text-muted-foreground hover:text-foreground tabular-nums"
+                    data-testid="result-line-time"
+                    [disabled]="store.playbackUnavailable()"
+                    [attr.aria-label]="m().playFrom(line.timeLabel)"
+                    (click)="store.requestSeek(line.startMs)"
                   >
-                    {{ issue.timeLabel }}
+                    {{ line.timeLabel }}
                   </button>
-                } @else {
-                  <span class="min-w-34 shrink-0 border border-transparent px-1.5 py-0.5 text-muted-foreground">{{ issue.timeLabel }}</span>
-                }
-                <span>{{ issue.reason }}</span>
-              </li>
-            }
-          </ul>
-          @if (issues.rows().length < issues.total()) {
-            <button
-              hlmBtn
-              variant="outline"
-              size="sm"
-              type="button"
-              class="mx-3 my-2"
-              data-testid="result-review-clips-all"
-              (click)="showAllClips()"
-            >
-              {{ m().resultShowAllClips(issues.total()) }}
-            </button>
-          }
-        </section>
-      }
-
-      @if (store.emptyResultMessage(); as message) {
-        <div hlmCard class="p-6" data-testid="result-no-lines" role="status">
-          <p class="text-sm text-muted-foreground">{{ message }}</p>
-        </div>
-      } @else {
-        <div class="overflow-x-auto rounded-xl border border-border bg-card px-3 py-1">
-          <table hlmTable data-testid="result-transcript-table" class="w-full text-sm">
-            <thead hlmTHead>
-              <tr hlmTr class="border-b border-border">
-                <th hlmTh class="text-muted-foreground w-24 py-2 px-3 text-left font-semibold">{{ m().resultColTime }}</th>
-                <th hlmTh class="text-muted-foreground w-36 py-2 px-3 text-left font-semibold">{{ m().resultColSpeaker }}</th>
-                <th hlmTh class="text-muted-foreground py-2 px-3 text-left font-semibold">{{ m().resultColText }}</th>
-              </tr>
-            </thead>
-            <tbody hlmTBody>
-              @for (line of store.lines(); track line.segmentId) {
-                <tr
-                  hlmTr
-                  class="group border-b border-border last:border-b-0"
-                  data-testid="result-transcript-row"
-                  [attr.data-segment-id]="line.segmentId"
+                </td>
+                <td
+                  hlmTd
+                  class="px-3 py-4 align-baseline text-muted-foreground"
+                  data-testid="result-line-speaker"
                 >
-                  <td hlmTd class="px-3 py-4 align-baseline whitespace-nowrap">
-                    <button
-                      hlmBtn
-                      variant="ghost"
-                      size="sm"
-                      type="button"
-                      class="h-auto px-1.5 py-0.5 font-normal text-muted-foreground hover:text-foreground tabular-nums"
-                      data-testid="result-line-time"
-                      [disabled]="store.playbackUnavailable()"
-                      [attr.aria-label]="m().playFrom(line.timeLabel)"
-                      (click)="store.requestSeek(line.startMs)"
-                    >
-                      {{ line.timeLabel }}
-                    </button>
-                  </td>
-                  <td
-                    hlmTd
-                    class="px-3 py-4 align-baseline text-muted-foreground"
-                    data-testid="result-line-speaker"
-                  >
-                    {{ line.speaker ?? '—' }}
-                  </td>
-                  <td
-                    hlmTd
-                    class="px-3 py-4 whitespace-pre-wrap select-text align-baseline"
-                  >
-                    @if (editingLine() === line.segmentId) {
-                      <textarea
-                        #lineInput
-                        class="w-full rounded-md border border-border bg-card p-2 text-sm"
-                        data-testid="result-line-input"
-                        [attr.aria-label]="m().resultEditText"
-                        [value]="lineDraft()"
-                        (input)="lineDraft.set($any($event.target).value)"
-                        (keydown.enter)="commitLineOnEnter($event, line.segmentId)"
-                        (keydown.escape)="editingLine.set(null)"
-                        (blur)="commitLine(line.segmentId)"
-                      ></textarea>
-                    } @else {
-                      <div class="inline-flex flex-wrap items-baseline gap-1.5">
+                  {{ line.speaker ?? '—' }}
+                </td>
+                <td
+                  hlmTd
+                  class="px-3 py-4 whitespace-pre-wrap select-text align-baseline"
+                >
+                  @if (editingLine() === line.segmentId) {
+                    <textarea
+                      #lineInput
+                      class="w-full rounded-md border border-border bg-card p-2 text-sm"
+                      data-testid="result-line-input"
+                      [attr.aria-label]="m().resultEditText"
+                      [value]="lineDraft()"
+                      (input)="lineDraft.set($any($event.target).value)"
+                      (keydown.enter)="commitLineOnEnter($event, line.segmentId)"
+                      (keydown.escape)="editingLine.set(null)"
+                      (blur)="commitLine(line.segmentId)"
+                    ></textarea>
+                  } @else {
+                    <div class="inline-flex flex-wrap items-baseline gap-1.5">
+                      <span
+                        data-testid="result-line-text"
+                        (dblclick)="beginLine(line.segmentId, line.text)"
+                      >{{ line.text }}</span>
+                      @if (line.edited) {
                         <span
-                          data-testid="result-line-text"
-                          (dblclick)="beginLine(line.segmentId, line.text)"
-                        >{{ line.text }}</span>
-                        @if (line.edited) {
-                          <span
-                            class="inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground"
-                            data-testid="result-line-edited"
-                          >{{ m().resultEdited }}</span>
-                        }
-                        @if (issues.lineReasons().get(line.segmentId); as reason) {
-                          <mark
-                            class="bg-transparent text-xs text-muted-foreground select-none"
-                            data-testid="result-line-review"
-                            [title]="reason"
-                          >{{ m().resultReviewMark }}</mark>
-                          <span class="sr-only select-none" data-testid="result-line-review-reason">{{ reason }}</span>
-                        }
+                          class="inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground"
+                          data-testid="result-line-edited"
+                        >{{ m().resultEdited }}</span>
+                      }
+                      <button
+                        hlmBtn
+                        variant="ghost"
+                        size="icon-sm"
+                        type="button"
+                        class="text-muted-foreground hover:text-foreground transition-opacity motion-reduce:transition-none [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100"
+                        data-testid="result-line-edit"
+                        [attr.aria-label]="m().resultEditText"
+                        [title]="m().resultEditText"
+                        (click)="beginLine(line.segmentId, line.text)"
+                      >
+                        <svg
+                          aria-hidden="true"
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          class="size-3.5"
+                        >
+                          <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
+                        </svg>
+                      </button>
+                      @if (line.edited) {
                         <button
                           hlmBtn
                           variant="ghost"
                           size="icon-sm"
                           type="button"
                           class="text-muted-foreground hover:text-foreground transition-opacity motion-reduce:transition-none [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100"
-                          data-testid="result-line-edit"
-                          [attr.aria-label]="m().resultEditText"
-                          [title]="m().resultEditText"
-                          (click)="beginLine(line.segmentId, line.text)"
+                          data-testid="result-line-restore"
+                          [attr.aria-label]="m().resultRestore"
+                          [title]="m().resultRestore"
+                          (click)="store.restoreLine(line.segmentId)"
                         >
                           <svg
                             aria-hidden="true"
@@ -418,47 +379,19 @@
                             stroke-linejoin="round"
                             class="size-3.5"
                           >
-                            <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
+                            <path d="M3 7v6h6"></path>
+                            <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
                           </svg>
                         </button>
-                        @if (line.edited) {
-                          <button
-                            hlmBtn
-                            variant="ghost"
-                            size="icon-sm"
-                            type="button"
-                            class="text-muted-foreground hover:text-foreground transition-opacity motion-reduce:transition-none [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100"
-                            data-testid="result-line-restore"
-                            [attr.aria-label]="m().resultRestore"
-                            [title]="m().resultRestore"
-                            (click)="store.restoreLine(line.segmentId)"
-                          >
-                            <svg
-                              aria-hidden="true"
-                              width="14"
-                              height="14"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              stroke-width="1.8"
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                              class="size-3.5"
-                            >
-                              <path d="M3 7v6h6"></path>
-                              <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
-                            </svg>
-                          </button>
-                        }
-                      </div>
-                    }
-                  </td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      }
+                      }
+                    </div>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
     </div>
   }
 }

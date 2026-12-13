@@ -244,7 +244,7 @@ whether the neighbouring sentences are also joined.
 
 ## Candidates for a runtime change
 
-Not decided; each needs its own issue and measurement.
+Not decided unless noted; each needs its own issue and measurement.
 
 - **Chunk cuts.** Prefer a cut in a pause between turns over a pause inside
   a turn, for instance by requiring a minimum silence and widening the
@@ -253,12 +253,9 @@ Not decided; each needs its own issue and measurement.
   after cuts measures the effect. Measured for #556 below: a minimum silence
   does not help.
 - **Detect a skipped stretch.** After alignment, a stretch of several seconds
-  with speech energy and no aligned word (as after the drops above) could be
-  reported as a timed recognition problem, which the next contract adds for
-  generation limits and repetition loops, so that a host can send the user to
-  listen. Recognizing such a stretch again would change the runtime's rule of
-  not retrying inside a capture and needs its own decision. Measured for #557
-  below: usable with diarization turns, not with energy alone.
+  with speech and no aligned word (as after the drops above) could be reported,
+  so that a host can send the user to listen. Measured for #557 below; it will
+  not be built.
 - **Zero-length words.** Give a word whose start equals its end the speaker of
   the turn at that moment, or of its neighbours, instead of none; this alone
   would remove 122 to 140 of A's 541 to 552 rows and the speaker errors they
@@ -318,132 +315,47 @@ Known turns would help. Cutting at the gap between reference turns nearest the
 30 s mark leaves 15 of 38 cuts inside a turn with today's 5 s search, and none
 of 51 when the search reaches 15 s back. This is an upper bound. It makes
 "diarize first and cut at turn boundaries" the remaining candidate for choosing
-the cut, for captures that identify speakers only. Neither the positions from
-real diarization turns nor the effect on lost characters has been measured.
+the cut, for captures that identify speakers only; see below.
 
 The dialogues are clean synthetic speech with planned gaps. Real meetings may
 hold longer silences between speakers, where a pause rule could do better.
 
+That candidate was measured the same day: diarization first, then cuts between
+its turns, from 15 s before to 5 s after the 30 s mark. Condition A, both models
+on `cuda`:
+
+| Model | Cuts | Inside a turn | Characters lost of 5,362 | Drops after a cut | Short turns missing of 65 | Long turns missing of 79 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `tea-asr-1.1` | today | 34 of 46 | 182 | 1 | 7 | 0 |
+| `tea-asr-1.1` | between turns | 7 of 52 | 261 | 3 | 8 | 2 |
+| `tea-asr-1.1-mini` | today | 34 of 46 | 402 | 7 | 12 | 1 |
+| `tea-asr-1.1-mini` | between turns | 7 of 52 | 235 | 1 | 18 | 0 |
+
+Fewer cuts fall inside turns, but the loss does not fall with them. The default
+model loses more. Mini loses fewer long stretches but more short replies, which
+now often stand at the start or the end of a chunk. Reference turns give the same
+picture (265 and 239 characters), so better diarization would not change it. The
+order stays as it is: recognition, then speaker separation, then labels. The
+owner closed #556 on 2026-12-13; the prototype was not kept.
+
 ## Can a skipped stretch be found afterwards?
 
 2026-12-13. Measurement for issue #557, on the same 13 dialogues and the saved
-reports of both models. `speech_unrecognized_stretches.py` compares two ways to
-find a stretch of at least N seconds that holds speech but no recognized word
-(100 ms margin around each word):
+reports of both models. Two detectors looked for a stretch of at least 2 s
+without a recognized word: one for sound energy in it, the other for speech in
+any speaker's diarization turns, which exist only with `identifySpeakers: true`.
 
-- **Energy**: at least half of its 20 ms frames are loud relative to the
-  recording's own levels. Works without speakers.
-- **Turns**: it lies in the union of all speakers' diarization turns. No level
-  is involved. Exists only with `identifySpeakers: true`.
+In A, energy found 4 of mini's 9 losses of at least 1 s and the turns found 3;
+both found the only loss of `tea-asr-1.1`. Neither raised a false alarm on the
+clean dialogues. On inserted sounds that are not speech, energy fired on all 46
+samples of a hum, a tone and noise bursts. The turns fired on none of the 184
+sounds without a voice, but on 38 of 46 synthetic laughs and on all 46 samples
+of babble.
 
-### What counts as a true alarm
-
-The obvious rule, that lost speech must cover at least half of the alarm, is
-misleading. With mini and N of 2 s it calls every alarm in A false, of either
-detector, although each lies beside a real loss. The aligner must place the
-recognized words somewhere, and it spreads the words around a loss into the
-hole. The silence in the words then appears next to the lost text, not on it.
-The place of the lost text is itself an estimate, since a turn's characters are
-spread evenly over its time. So an alarm is true here when it lies within 2 s of
-a lost part of at least 1 s, which is close enough to send a person there to
-listen. By chance an alarm of 2 s at a random place would be true in 1.3%
-(`tea-asr-1.1`) and 6.6% (mini) of the recording in A, and 4.1% and 11.0% in B.
-Both readings are in the reports. The 2 s therefore cover two errors that this
-measurement cannot separate: the aligner's and that of the estimated place.
-
-### Clean audio
-
-Alarms, all of them true, and losses of at least 1 s found:
-
-| Model | Condition | Detector | Losses | N 1 s | N 1.5 s | N 2 s | N 3 s |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `tea-asr-1.1` | A | energy | 1 | 2, found 1 | 1, found 1 | 1, found 1 | 1, found 1 |
-| `tea-asr-1.1` | A | turns | 1 | 3, found 1 | 2, found 1 | 2, found 1 | 2, found 1 |
-| `tea-asr-1.1` | B | energy | 5 | 4, found 5 | 4, found 5 | 4, found 5 | 4, found 5 |
-| `tea-asr-1.1-mini` | A | energy | 9 | 7, found 5 | 6, found 4 | 4, found 4 | 2, found 2 |
-| `tea-asr-1.1-mini` | A | turns | 9 | 7, found 6 | 4, found 3 | 3, found 3 | 2, found 2 |
-| `tea-asr-1.1-mini` | B | energy | 14 | 4, found 5 | 4, found 5 | 4, found 5 | 4, found 5 |
-
-B has no word times. Its stretches are gaps between stitched rows, so a gap inside
-a sentence stays hidden, which is why its counts do not depend on N.
-
-With 20 dB less gain, or noise at 20 and 10 dB SNR, every alarm stays true and
-the losses found do not change, for both detectors. This tests the detectors, not
-recognition: the turns come from a diarization run on the changed audio, but the
-words and losses are those of the clean run. The missing short replies (7 and 12 in A)
-are shorter than N and cannot be found this way.
-
-Most missed losses are hidden by the aligner: words of the next turn fill the
-hole, and sometimes one word covers it. In `d02` with mini a single character
-lasts 13 s. Of the words in A, 5 (mini) and 1 (`tea-asr-1.1`) last over 1 s, and
-all 6 lie within 2 s of a loss. Letting a word block at most 1 s, tried outside
-the script, gives the turn detector 5 alarms at 2 s with mini instead of 3, all
-true, and 4 losses instead of 3.
-
-### Sounds that are not speech
-
-This decides between the two. Pauses of 5 s were inserted after every third
-utterance, each with 4 s of one sound at the level of the mix, 46 sounds of each
-kind. The words are those of the clean run. Sounds that raised an alarm at N of
-2 s, in A, mini and `tea-asr-1.1`:
-
-| Sound | Energy | Turns | Sounds on which the diarizer put a turn |
-| --- | ---: | ---: | ---: |
-| Hum, 60 Hz | 46 and 46 | 0 and 0 | 0 |
-| Clicks | 22 and 21 | 0 and 0 | 0 |
-| Tone, 880 Hz | 46 and 46 | 0 and 0 | 0 |
-| Breathing-like noise bursts | 46 and 46 | 0 and 0 | 0 |
-| Laughter-like voiced bursts | 46 and 46 | 38 and 38 | 43 |
-| Babble (eight excerpts of the recording) | 46 and 46 | 46 and 46 | 46 |
-
-The energy detector fires on every steady sound, 22 to 49 alarms in 28
-minutes for one or a few real losses. A threshold on level cannot repair that,
-since the sounds are as loud as the speech. The turn detector ignores all 184
-sounds without a voice and fires on voices. Over the four sounds without a
-voice, its only other false alarms with mini, 1 at 2 s and 2 at 1 s for each
-kind, are alarms of the clean run whose loss lies on the other side of an
-inserted pause.
-
-The laughter is synthetic (bursts of falling pitch with vowel resonances) and
-the babble is made of real words, so an alarm there is not absurd: somebody is
-heard and nothing is written. But a host must not present it as lost text.
-
-### What recognition writes over such sounds
-
-`tea-asr-1.1-mini` on `cuda`, two dialogues with each of the six sounds, so 12
-mixes and 36 sounds. Over the 30 sounds other than babble it wrote no new text.
-Over babble it wrote words in 3 of 6 sounds, twice a sentence that no utterance
-contains (for example 請把槍架在桌子上，不要放在桌子上). In two mixes, hum and laughter, the
-aligner stretched one word of about 10 s over the sound.
-
-The inserted pauses also move the chunk cuts, and with them the losses: the
-large loss in `d02` is gone in four of its six mixes. With the words of these
-runs and their own turns, the 8 mixes without a voice in the sound hold 10
-losses of at least 1 s, many of them the same one. At N of 2 s the turn detector
-raises 6 alarms, all true, and finds 8 losses; at 1.5 s 8 of 9 alarms are true,
-at 1 s 10 of 12. In one of these mixes the recognizer replaced a lost turn with
-an invented sentence (請在公佈名單後的10天內提交), most of its words at one point in time.
-
-### Conclusion
-
-- The energy detector is not usable. A recording without speakers therefore has
-  no detector.
-- The turn detector with N of 2 s is usable as a hint where to listen, for
-  captures that identify speakers. It finds a third of mini's losses here and
-  the only one of `tea-asr-1.1`. 1 s finds twice as many with mini, but raised
-  the first false alarms when recognition ran on changed audio.
-- It says "a voice is heard here and no text was recognized", not "text is
-  missing here". The place can be off by about 2 s, and no alarm does not mean
-  that nothing was lost.
-
-Limits: two synthetic voices, 24 minutes, 1 and 9 losses in A. The counts show
-which detector can work, not its rates. Not measured: real meetings, sounds
-quieter than the speech, real laughter, people talking in the background, music,
-similar voices, and diarization that misses a speaker, where a loss would raise
-no alarm. The union of turns also cannot show a speaker who is lost while another
-is recognized at the same time, and with the 100 ms margins the turn detector
-needs 2.2 s between two words for an alarm of 2 s. Before the runtime reports such stretches, the alarms per hour in a
-real meeting should be counted and listened to.
+The owner decided on 2026-12-13 not to build a detector: how often such a
+warning is right in a real recording cannot be measured, so it would confuse
+more than it helps. The script was removed; commit `1c15bd59` has it and the
+full results.
 
 ## Reproducing
 
@@ -454,8 +366,5 @@ Synthesize and mix with `synthesize_speech_benchmark.ps1`, diarize with
 row, every turn's recall and characters, the words of A and D with their
 assigned speakers, each cut's losses, and the aggregates quoted above.
 
-`speech_unrecognized_stretches.py` measures the stretches without a word from
-the saved reports; its commands are in the same file. The recognition of mixes
-with inserted sounds and the 1 s limit per word were one-off checks with that
-script's functions, made before the clicks were brought to the level of the other
-sounds.
+The measurement for #557 ran with `speech_unrecognized_stretches.py`; the script
+and its commands are in commit `1c15bd59`.
