@@ -16,6 +16,7 @@ const expectedPackageManager = expectedPolicy.packageManager;
 const bootstrapWorkflows = [
   '.github/workflows/architecture-diff.yml',
   '.github/workflows/ci.yml',
+  '.github/workflows/document-checks.yml',
   '.github/workflows/package-candidate.yml',
   '.github/workflows/runtime-candidate.yml',
   '.github/workflows/release-candidate.yml',
