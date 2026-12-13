@@ -433,9 +433,8 @@ export function reservePort(): Promise<number> {
  * Polls `check` until it returns a value. Each probe gets at most
  * `probeBudgetMs` (5 s unless a wait needs more), so a wedged WebView or host
  * fails the wait instead of hanging it. A probe slower than its budget fails
- * the whole wait (#501 explains the one slow probe seen so far; the speech
- * install wait gives its probes a minute). Both deadlines reject with a
- * `StageDeadlineError`, so a caller can add diagnostics to them.
+ * the whole wait. Both deadlines reject with a `StageDeadlineError`, so a
+ * caller can add diagnostics to them.
  */
 export async function waitUntil<T>(
   check: () => Promise<T | undefined>,

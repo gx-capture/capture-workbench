@@ -159,8 +159,8 @@ test('a wait fails on a probe slower than its budget and passes when the wait al
 
   // A probe never gets more than the time left in the wait.
   const started = Date.now();
-  await assert.rejects(waitUntil(unansweredProbe, 50, 'The install did not finish.', 60_000), probeTimedOut);
-  assert.ok(Date.now() - started < 10_000, 'the probe budget exceeded the wait');
+  await assert.rejects(waitUntil(unansweredProbe, 50, 'The install did not finish.'), probeTimedOut);
+  assert.ok(Date.now() - started < 2_000, 'the probe budget exceeded the wait');
 });
 
 test('a Tauri command, viewport read, or privacy style that never returns fails within its deadline', async () => {
