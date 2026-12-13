@@ -49,7 +49,7 @@ def _speech_run(
                 model_path,
                 torch_module=fake._torch(),
                 transformers_module=fake._transformers(),
-                decoder=lambda *_a, **_k: [0.0] * 16_000,
+                decoder=lambda *_a, **_k: [0.25] * 16_000,
                 **kwargs,
             )
 

@@ -129,6 +129,7 @@ class SpeechRecognitionResult:
     elapsed_ms: int | None = None
     stage_ms: dict[str, int] | None = None
     unfinished_chunks: tuple[UnfinishedChunk, ...] = ()
+    silent: bool = False
 
     @property
     def warning(self) -> str | None:

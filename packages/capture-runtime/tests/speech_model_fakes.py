@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 from capture_runtime.speech.infrastructure import speech_recognition as backends
 
-AUDIO = [0.0] * 16_000
+AUDIO = [0.25] * 16_000
 
 
 class OutOfMemoryError(RuntimeError):
@@ -71,6 +71,8 @@ class FakeModels:
         self.hit_limit = lambda samples: False
         self.requested = 0
         self.transcription_options = []
+        self.recognition_audio = []
+        self.alignment_audio = []
         self.probabilities = [[0.9, 0.1]]
         # One frame per second of 16 kHz audio keeps the expected turns readable.
         self.hop_length = 16_000
@@ -184,6 +186,7 @@ class FakeModels:
             tokenizer = None
 
             def apply_transcription_request(self, *, audio, language, **options):
+                fake.recognition_audio.append(audio)
                 fake.events.append(("request", language, len(audio)))
                 fake.transcription_options.append(options)
                 fake.requested = len(audio)
@@ -195,6 +198,7 @@ class FakeModels:
 
         class AlignerProcessor:
             def prepare_forced_aligner_inputs(self, *, audio, transcript, language):
+                fake.alignment_audio.append(audio)
                 fake.events.append(("align_request", language, transcript))
                 return _Inputs(input_ids="ids"), [_alignment_words(transcript)]
 

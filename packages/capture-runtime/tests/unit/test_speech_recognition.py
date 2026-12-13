@@ -5,12 +5,233 @@ import wave
 from array import array
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.speech.domain.transcript.models import UnfinishedChunk
 from capture_runtime.speech.infrastructure import speech_recognition as speech
+from capture_runtime.speech.infrastructure.progressive_audio import DecodedAudioWindow
+from capture_runtime.speech.infrastructure.progressive_speech import (
+    SpeechRecognitionWindowTranscriber,
+)
 from tests.speech_model_fakes import FakeModels, OutOfMemoryError, _Ids, adapter
+
+
+def test_adapter_restores_two_pauses_for_words_segments_chunks_and_progress(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+    fake.hit_limit = lambda _samples: True
+    fake.transcript = "甲。乙。丙。"
+    fake.alignment = [
+        {"text": char, "start_time": start, "end_time": start + 0.2}
+        for char, start in zip("甲乙丙", [0.1, 1.6, 3.1], strict=True)
+    ]
+    sound = np.ones(16000, dtype=np.float32)
+    audio = np.r_[sound, np.zeros(32000), sound, np.zeros(48000), sound]
+    progress = []
+    recognizer = adapter(
+        tmp_path,
+        fake,
+        audio=audio,
+        word_timestamps=True,
+        progress_reporter=lambda done, total: progress.append((done, total)),
+    )
+    result = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+    assert len(fake.recognition_audio[0]) == 64000
+    assert fake.alignment_audio[0] is fake.recognition_audio[0]
+    assert result.duration_ms == 8000
+    expected = [(100, 300), (3100, 3300), (7100, 7300)]
+    assert [(s.start_ms, s.end_ms) for s in result.segments] == expected
+    assert [(w.start_ms, w.end_ms) for s in result.segments for w in s.words] == expected
+    assert result.unfinished_chunks == (UnfinishedChunk(False, 0, 8000),)
+    assert progress == [(4000, 8000), (8000, 8000)]
+
+
+def test_cut_and_progress_after_a_long_pause_use_original_time(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+    fake.hit_limit = lambda samples: samples < 10 * speech.SAMPLE_RATE
+    monkeypatch.setattr(speech, "_quiet_point", lambda *_: 30 * speech.SAMPLE_RATE)
+    audio = np.r_[np.ones(16000), np.zeros(20 * 16000), np.ones(33 * 16000)]
+    progress = []
+    recognizer = adapter(
+        tmp_path,
+        fake,
+        audio=audio,
+        progress_reporter=lambda done, total: progress.append((done, total)),
+    )
+    result = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+    assert result.segments[1].start_ms == 49500
+    assert result.unfinished_chunks == (UnfinishedChunk(False, 49500, 54000),)
+    assert progress == [(24750, 54000), (27000, 54000), (51750, 54000), (54000, 54000)]
+
+
+def test_room_noise_reaches_both_models_unchanged(tmp_path, monkeypatch):
+    audio = np.linspace(0.001, 0.2, 16000, dtype=np.float32)
+    before = audio.tobytes()
+    fake = FakeModels(monkeypatch)
+    result = adapter(tmp_path, fake, audio=audio).transcribe(
+        tmp_path / "source.wav", should_cancel=lambda: False
+    )
+    assert fake.recognition_audio[0] is fake.alignment_audio[0] is audio
+    assert audio.tobytes() == before
+    assert (result.segments[0].start_ms, result.segments[0].end_ms) == (0, 200)
+
+
+def test_retry_at_splice_maps_the_two_chunk_edges_to_opposite_sides(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+    fake.hit_limit = lambda _samples: True
+    monkeypatch.setattr(speech, "_quiet_point", lambda samples, *_: len(samples) // 2)
+    sound = np.ones(76000, dtype=np.float32)
+    audio = np.r_[sound, np.zeros(40000), sound]
+    fake.transcript = "甲乙"
+    fake.alignment = [
+        {"text": "甲", "start_time": 0, "end_time": 0.2},
+        {"text": "乙", "start_time": 5.1, "end_time": 5.2},
+    ]
+    result = adapter(tmp_path, fake, audio=audio, word_timestamps=True).transcribe(
+        tmp_path / "source.wav", should_cancel=lambda: False
+    )
+    assert [len(chunk) for chunk in fake.recognition_audio] == [160000, 80000, 80000]
+    assert result.warning == "Speech recognition generation limit reached in 2 chunk(s)."
+    assert result.unfinished_chunks == (
+        UnfinishedChunk(False, 0, 5000),
+        UnfinishedChunk(False, 7000, 12000),
+    )
+    last = result.segments[0].words[-1]
+    assert (last.start_ms, last.end_ms) == (5000, 5000)
+    assert result.segments[1].start_ms == 7000
+
+
+def test_duration_limit_precedes_shortening(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+    audio = np.zeros(121 * speech.SAMPLE_RATE, dtype=np.float32)
+    audio[0] = 0.25
+    with pytest.raises(ValueError, match="duration exceeds"):
+        adapter(tmp_path, fake, audio=audio).transcribe(
+            tmp_path / "source.wav", should_cancel=lambda: False
+        )
+    assert not fake.loads("asr")
+
+
+def test_silent_recording_keeps_duration_without_inference(tmp_path, monkeypatch):
+    audio = np.zeros(60 * speech.SAMPLE_RATE, dtype=np.float32)
+    fake = FakeModels(monkeypatch)
+    stages = []
+    recognizer = adapter(tmp_path, fake, audio=audio, stage_reporter=stages.append)
+    result = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+    assert result.segments == () and result.duration_ms == 60000
+    assert (result.device, result.model) == ("cuda", "tea-asr-1.1")
+    assert result.digest == recognizer._model_digest("primary")
+    assert "speech-output-empty" in stages
+    assert not fake.loads("asr") and not fake.loads("aligner")
+
+
+def test_a_silent_recording_can_be_cancelled_and_refuses_a_missing_required_gpu(
+    tmp_path, monkeypatch
+):
+    fake = FakeModels(monkeypatch)
+    audio = np.zeros(speech.SAMPLE_RATE, dtype=np.float32)
+    calls = iter([False, True])
+    recognizer = adapter(tmp_path, fake, audio=audio)
+    with pytest.raises(InterruptedError):
+        recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: next(calls))
+    assert not recognizer._digests
+    fake.cuda = False
+    with pytest.raises(SpeechGpuUnavailable):
+        adapter(tmp_path, fake, audio=audio, require_gpu=True).transcribe(
+            tmp_path / "source.wav", should_cancel=lambda: False
+        )
+
+
+def test_a_silent_window_names_the_device_that_recognized_the_windows_before_it(
+    tmp_path, monkeypatch
+):
+    fake = FakeModels(monkeypatch)
+    recognizer = adapter(tmp_path, fake)
+    silence = np.zeros(16000, dtype=np.float32)
+    windows = iter([np.ones(16000, dtype=np.float32), silence, silence])
+    monkeypatch.setattr(recognizer, "_decoder", lambda *_a, **_kw: next(windows))
+    fake.failures[("asr", "inference")] = OutOfMemoryError("CUDA out of memory")
+    transcriber = SpeechRecognitionWindowTranscriber(recognizer, temp_dir=tmp_path)
+    heard = transcriber.transcribe(DecodedAudioWindow(0, 1000, b"first"))
+    silent = transcriber.transcribe(DecodedAudioWindow(1000, 2000, b"second"))
+    assert heard.extraction_engine.device == silent.extraction_engine.device == "cpu"
+
+    next_capture = recognizer.transcribe(tmp_path / "silent.wav", should_cancel=lambda: False)
+    assert next_capture.device == "cuda"
+
+
+def test_a_sentence_across_long_removed_silence_ends_at_the_silence(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+    fake.transcript = "甲，乙丙丁。"
+    fake.alignment = [
+        {"text": char, "start_time": start, "end_time": start + 0.1}
+        for char, start in zip("甲乙丙丁", [0.1, 0.8, 1.6, 1.8], strict=True)
+    ]
+    sound = np.ones(16000, dtype=np.float32)
+
+    def segments(seconds, level=0):
+        audio = np.r_[sound, np.full(round(seconds * 16000), level), sound]
+        result = adapter(tmp_path, fake, audio=audio, word_timestamps=True).transcribe(
+            tmp_path / "source.wav", should_cancel=lambda: False
+        )
+        assert [w.text for s in result.segments for w in s.words] == ["甲，", "乙", "丙", "丁。"]
+        return [(s.start_ms, s.end_ms, s.text) for s in result.segments]
+
+    # From the end of 乙 to the start of 丙 the pause is 200 ms longer than the silence.
+    assert speech.MAX_PAUSE_IN_SENTENCE_MS == 5000
+    assert segments(4.8) == [(100, 6200, "甲，乙丙丁。")]
+    assert segments(4.801) == [(100, 900, "甲，乙"), (5901, 6201, "丙丁。")]
+    # Nothing was removed from room noise, so its sentence stays whole.
+    fake.alignment[2].update(start_time=7.6, end_time=7.7)
+    fake.alignment[3].update(start_time=7.8, end_time=7.9)
+    assert segments(6, 2 / 32768) == [(100, 7900, "甲，乙丙丁。")]
+
+    # A word that the split leaves alone and that has no length still gets a row of 1 ms.
+    fake.transcript = "甲，乙。"
+    fake.alignment = [
+        {"text": "甲", "start_time": 0.1, "end_time": 0.3},
+        {"text": "乙", "start_time": 1.6, "end_time": 1.6},
+    ]
+
+    def rows(after=sound):
+        audio = np.r_[sound, np.zeros(60 * 16000), after]
+        result = adapter(tmp_path, fake, audio=audio, word_timestamps=True).transcribe(
+            tmp_path / "source.wav", should_cancel=lambda: False
+        )
+        last = result.segments[-1].words[0]
+        return [(s.start_ms, s.end_ms) for s in result.segments], (last.start_ms, last.end_ms)
+
+    assert rows() == ([(100, 300), (61100, 61101)], (61100, 61100))
+    fake.alignment[1].update(start_time=2.5, end_time=2.5)
+    assert rows() == ([(100, 300), (61999, 62000)], (62000, 62000))
+
+    # So does a sentence of one word that starts in the pause before the last sample.
+    fake.transcript = "乙。"
+    fake.alignment = [{"text": "乙", "start_time": 1.1, "end_time": 2}]
+    assert rows(sound[:1]) == ([(60999, 61000)], (61000, 61000))
+
+
+@pytest.mark.parametrize(
+    ("last_end", "rows"), [(10.6, ["甲乙丙丁戊己庚辛"]), (10.601, ["甲乙丙丁戊", "己庚辛"])]
+)
+def test_a_sentence_longer_than_a_chunk_ends_at_its_widest_pause(
+    tmp_path, monkeypatch, last_end, rows
+):
+    fake = FakeModels(monkeypatch)
+    fake.transcript = "甲乙丙丁戊己庚辛"
+    fake.alignment = [
+        {"text": char, "start_time": index * 1.5 + 0.1, "end_time": index * 1.5 + 0.9}
+        for index, char in enumerate(fake.transcript)
+    ]
+    fake.alignment[-1]["end_time"] = last_end
+    pauses = [3.9, 4, 4, 4, 4.1, 4, 4, 4]
+    audio = np.concatenate([np.r_[np.ones(16000), np.zeros(round(p * 16000))] for p in pauses])
+    result = adapter(tmp_path, fake, audio=audio).transcribe(
+        tmp_path / "source.wav", should_cancel=lambda: False
+    )
+    assert speech.MAX_CHUNK_MS == 35_000
+    assert [segment.text for segment in result.segments] == rows
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
@@ -62,7 +283,7 @@ def test_transcription_time_includes_all_chunks_and_split_retries(tmp_path, monk
         return samples > speech.SAMPLE_RATE * 5
 
     fake.runaway = generation_time
-    result = adapter(tmp_path, fake, audio=[0.0] * (speech.SAMPLE_RATE * 40)).transcribe(
+    result = adapter(tmp_path, fake, audio=[0.25] * (speech.SAMPLE_RATE * 40)).transcribe(
         tmp_path / "source.wav",
         should_cancel=lambda: False,
         expected_terms=terms,
@@ -323,7 +544,7 @@ def test_chunk_splitting_covers_audio_and_loop_retry_is_bounded(tmp_path, monkey
     ] == [(0, 30), (30, 30), (60, 5)]
     assert sum(len(chunk) for _, chunk in chunks) == len(audio)
     fake.runaway = lambda samples: True
-    result = adapter(tmp_path, fake, audio=[0.0] * (speech.SAMPLE_RATE * 20)).transcribe(
+    result = adapter(tmp_path, fake, audio=[0.25] * (speech.SAMPLE_RATE * 20)).transcribe(
         tmp_path / "source.wav", should_cancel=lambda: False
     )
     assert [e[2] for e in fake.events if e[0] == "request"] == [
@@ -348,7 +569,7 @@ def test_a_repeating_generation_stops_early_and_halves_its_chunk(tmp_path, monke
     fake = FakeModels(monkeypatch)
     monkeypatch.setattr(speech, "_quiet_point", lambda _a, left, right: (left + right) // 2)
     fake.runaway = lambda samples: samples > speech.SAMPLE_RATE * 15
-    result = adapter(tmp_path, fake, audio=[0.0] * (speech.SAMPLE_RATE * 20)).transcribe(
+    result = adapter(tmp_path, fake, audio=[0.25] * (speech.SAMPLE_RATE * 20)).transcribe(
         tmp_path / "source.wav", should_cancel=lambda: False
     )
 
@@ -375,13 +596,11 @@ def test_a_pattern_must_repeat_many_times_to_stop_a_generation():
 
 
 def test_quiet_point_and_short_tail_padding(tmp_path, monkeypatch):
-    import numpy as np
-
     audio = np.ones(speech.SAMPLE_RATE * 3, dtype=np.float32)
     audio[16000:17600] = 0
     assert speech._quiet_point(audio, 0, len(audio)) == 16000
     fake = FakeModels(monkeypatch)
-    result = adapter(tmp_path, fake, audio=np.zeros(1600, dtype=np.float32)).transcribe(
+    result = adapter(tmp_path, fake, audio=np.ones(1600, dtype=np.float32)).transcribe(
         tmp_path / "source.wav", should_cancel=lambda: False
     )
     assert next(e for e in fake.events if e[0] == "request")[2] == 8000

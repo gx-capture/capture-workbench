@@ -137,7 +137,7 @@ def test_progressive_completion_carries_the_chunk_count_to_raw_capture(
     fake.hit_limit = lambda _samples: True
     fake.transcript = transcript
     transcriber = SpeechRecognitionWindowTranscriber(
-        adapter(tmp_path, fake, audio=[0.0] * 16_000), temp_dir=tmp_path
+        adapter(tmp_path, fake, audio=[0.25] * 16_000), temp_dir=tmp_path
     )
     backend = ProgressiveSpeechWorkerBackend(
         lambda _metadata: ProgressiveAudioSession(transcriber=transcriber)
@@ -257,7 +257,7 @@ def test_progressive_session_prompts_every_window_and_clears_terms_on_reuse(
                 model_path,
                 torch_module=fake._torch(),
                 transformers_module=fake._transformers(),
-                decoder=lambda *_args, **_kwargs: [0.0] * 16_000,
+                decoder=lambda *_args, **_kwargs: [0.25] * 16_000,
                 **kwargs,
             )
 

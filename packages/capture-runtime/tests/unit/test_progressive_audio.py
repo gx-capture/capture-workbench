@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureEventType,
+    TimeLocator,
 )
 from capture_runtime.speech.domain.transcript.models import UnfinishedChunk
 from capture_runtime.speech.domain.window.models import (
@@ -16,6 +18,69 @@ from capture_runtime.speech.infrastructure.progressive_audio import (
     ProgressiveAudioSession,
     ProgressiveSessionEvent,
 )
+from capture_runtime.speech.infrastructure.progressive_speech import (
+    SpeechRecognitionWindowTranscriber,
+)
+from tests.speech_model_fakes import FakeModels, adapter
+
+
+def test_mostly_silent_windows_keep_the_original_overlap_midpoint(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+    fake.alignment = [{"text": "complete", "start_time": 0.5, "end_time": 0.7}]
+    audio = np.zeros(210 * 16000, dtype=np.float32)
+    audio[110 * 16000 : 111 * 16000] = 0.25
+    windows = iter([audio[: 120 * 16000], audio[90 * 16000 :]])
+    recognizer = adapter(tmp_path, fake)
+    monkeypatch.setattr(recognizer, "_decoder", lambda *_a, **_kw: next(windows))
+    session = ProgressiveAudioSession(
+        transcriber=SpeechRecognitionWindowTranscriber(recognizer, temp_dir=tmp_path)
+    )
+    # The first window holds the word past 105 s. The second owns it at local 20 s.
+    first = session.consume_window(DecodedAudioWindow(0, 120000, b"first"))
+    assert not [row for event in first for row in event.segments]
+    events = session.consume_window(DecodedAudioWindow(90000, 210000, b"second"))
+    events.extend(session.finish())
+    (row,) = [row for event in events for row in event.segments]
+    assert row.locator == TimeLocator(start_ms=110000, end_ms=110200)
+    assert events[-2].covered_until_ms == 210000
+    assert events[-1].event_type is CaptureEventType.COMPLETED
+
+
+def test_a_sentence_across_removed_silence_is_published_by_one_window_only(tmp_path, monkeypatch):
+    # One sentence at 88 s and 111 s has its middle in the first window's half of the
+    # overlap, and the second window hears only its end.
+    fake = FakeModels(monkeypatch)
+    audio = np.zeros(210 * 16000, dtype=np.float32)
+    for second in (88, 111):
+        audio[second * 16000 : (second + 1) * 16000] = 0.25
+    heard = iter(
+        [
+            (audio[: 120 * 16000], "前一句，後一句。", [0.6, 2.1]),
+            (audio[90 * 16000 :], "那後一句。", [0.6]),
+        ]
+    )
+
+    def decode(*_args, **_kwargs):
+        samples, fake.transcript, starts = next(heard)
+        fake.alignment = [
+            {"text": text, "start_time": start, "end_time": start + 0.5}
+            for text, start in zip(fake.transcript.strip("。").split("，"), starts, strict=True)
+        ]
+        return samples
+
+    recognizer = adapter(tmp_path, fake)
+    monkeypatch.setattr(recognizer, "_decoder", decode)
+    session = ProgressiveAudioSession(
+        transcriber=SpeechRecognitionWindowTranscriber(recognizer, temp_dir=tmp_path)
+    )
+    events = session.consume_window(DecodedAudioWindow(0, 120000, b"first"))
+    events.extend(session.consume_window(DecodedAudioWindow(90000, 210000, b"second")))
+    events.extend(session.finish())
+    rows = [row for event in events for row in event.segments]
+    assert [(row.locator.start_ms, row.text) for row in rows] == [
+        (88100, "前一句，"),
+        (111100, "那後一句。"),
+    ]
 
 
 class FakeTranscriber:

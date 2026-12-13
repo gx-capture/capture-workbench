@@ -45,6 +45,7 @@ class SpeechRecognitionWindowTranscriber:
         # Provenance times the whole recording, so add up every window.
         self._elapsed_ms = 0
         self._stage_ms: dict[str, int] = {}
+        self._recognition_device: str | None = None
 
     def transcribe(self, window: DecodedAudioWindow) -> WindowTranscript:
         self.temp_dir.mkdir(parents=True, exist_ok=True)
@@ -68,6 +69,8 @@ class SpeechRecognitionWindowTranscriber:
                 expected_terms=self._expected_terms,
             )
             self._elapsed_ms += result.elapsed_ms or 0
+            if not result.silent:
+                self._recognition_device = result.device
             for stage, milliseconds in (result.stage_ms or {}).items():
                 self._stage_ms[stage] = self._stage_ms.get(stage, 0) + milliseconds
             return WindowTranscript(
@@ -79,7 +82,7 @@ class SpeechRecognitionWindowTranscriber:
                     engine="speech-recognition",
                     model=result.model,
                     digest=result.digest,
-                    device=result.device,
+                    device=self._recognition_device or result.device,
                     elapsed_ms=self._elapsed_ms if result.elapsed_ms is not None else None,
                     stage_ms=dict(self._stage_ms) or None,
                     expected_term_count=len(self._expected_terms or ()) or None,

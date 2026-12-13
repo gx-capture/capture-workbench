@@ -22,6 +22,7 @@ from collections.abc import Callable, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from speech_dialogue_score import (
     assign_row_words,
@@ -48,16 +49,18 @@ from capture_runtime.diarization.domain.turn.models import (
 from capture_runtime.diarization.infrastructure.speaker_worker_result import (
     parse_diarization_result,
 )
+from capture_runtime.speech.infrastructure import speech_recognition
 from capture_runtime.speech.infrastructure.progressive_audio import ProgressiveAudioSession
 from capture_runtime.speech.infrastructure.progressive_decoder import PyAVFileDecoder
 from capture_runtime.speech.infrastructure.progressive_speech import (
     SpeechRecognitionWindowTranscriber,
 )
 from capture_runtime.speech.infrastructure.speech_recognition import (
-    SAMPLE_RATE,
+    SpeechTimeline,
     TeaAsrAdapter,
     _split_audio,
     decode_audio,
+    shorten_digital_pauses,
 )
 
 CONDITIONS = ("A", "B", "C", "D")
@@ -74,19 +77,25 @@ CONDITION_NOTES = {
 class BoundaryDecoder:
     """Decode like production and record the quiet-point chunk cuts."""
 
-    def __init__(self) -> None:
+    def __init__(self, exact_silence: bool = False) -> None:
+        self.exact_silence = exact_silence
         self.capture = False
         self.boundaries_ms: list[int] = []
 
     def __call__(
         self, source: Path, *, max_duration_ms: int, should_cancel: Callable[[], bool]
     ) -> Any:
-        audio = decode_audio(source, max_duration_ms=max_duration_ms, should_cancel=should_cancel)
+        return decode_audio(source, max_duration_ms=max_duration_ms, should_cancel=should_cancel)
+
+    def timeline(self, audio: Any) -> SpeechTimeline:
+        timeline = SpeechTimeline(audio) if self.exact_silence else shorten_digital_pauses(audio)
         if self.capture:
             self.boundaries_ms = [
-                round(start / SAMPLE_RATE * 1000) for start, _chunk in _split_audio(audio) if start
+                timeline.milliseconds(start)
+                for start, _chunk in _split_audio(timeline.samples)
+                if start
             ]
-        return audio
+        return timeline
 
 
 def parse_conditions(value: str) -> tuple[str, ...]:
@@ -540,10 +549,11 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
         if missing:
             raise ValueError("Diarization is missing for dialogue " + ", ".join(missing) + ".")
     diarized = [diarization[item["id"]] for item in dialogues] if diarization else []
-    decoder = BoundaryDecoder()
+    decoder = BoundaryDecoder(args.exact_silence)
     adapter = build_adapter(args, decoder)
     collected: dict[str, list[dict[str, Any]]] = {condition: [] for condition in conditions}
-    with tempfile.TemporaryDirectory(prefix="speech-dialogue-") as temp:
+    control = patch.object(speech_recognition, "shorten_digital_pauses", decoder.timeline)
+    with control, tempfile.TemporaryDirectory(prefix="speech-dialogue-") as temp:
         temp_dir = Path(temp)
         for dialogue in dialogues:
             outcomes = run_dialogue(
@@ -553,6 +563,7 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
                 collected[condition].append(outcome)
     return {
         "manifestSha256": digest,
+        "exactSilence": args.exact_silence,
         "dialogueCount": len(dialogues),
         "manifestDialogueCount": len(manifest["dialogues"]),
         "model": args.model,
@@ -590,6 +601,7 @@ def markdown(report: dict[str, Any]) -> str:
         "",
         f"{report['model']} on {report['device']}, diarization {diarization} on {device}, "
         f"{report['dialogueCount']} of {report['manifestDialogueCount']} dialogues.",
+        f"Digital pause shortening {'off' if report['exactSilence'] else 'on'}.",
         "",
         "A missing turn has character recall below 0.2 in one alignment of the whole "
         "dialogue. A short or mid turn is absorbed when its text is present and the rows that "
@@ -729,6 +741,7 @@ def main() -> int:
     parser.add_argument("--conditions", default="A,B,C,D", type=parse_conditions)
     parser.add_argument("--dialogue", default="", type=parse_ids)
     parser.add_argument("--allow-subset", action="store_true")
+    parser.add_argument("--exact-silence", action="store_true", help="Keep digital pauses intact.")
     args = parser.parse_args()
     if "A" in args.conditions and args.diarization is None:
         parser.error("Condition A needs --diarization.")
