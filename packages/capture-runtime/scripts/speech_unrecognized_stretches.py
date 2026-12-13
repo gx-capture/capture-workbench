@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from collections.abc import Iterator, Sequence
 from itertools import groupby, product
 from pathlib import Path
@@ -151,12 +151,27 @@ def _shared(span: Span, others: list[Span]) -> int:
     return sum(max(0, min(span[1], b) - max(span[0], a)) for a, b in others)
 
 
+def _chance_starts(windows: list[Span], sounds: Sequence[Span], minimum: int, total: int) -> int:
+    # Each sound lasts longer than half of N. A midpoint in a gap of at most
+    # half of N also puts at least half the alarm on the two surrounding sounds.
+    half = minimum // 2
+    blocked: list[Span] = []
+    for a, b in sounds:
+        if blocked and a - half - blocked[-1][1] <= half:
+            blocked[-1] = (blocked[-1][0], b - half)
+        else:
+            blocked.append((a - half, b - half))
+    allowed = list(gaps([(a * SAMPLES_PER_MS, b * SAMPLES_PER_MS) for a, b in blocked], total))
+    hits = union([((a - minimum) * SAMPLES_PER_MS, b * SAMPLES_PER_MS) for a, b in windows])
+    return sum(_shared(span, allowed) for span in hits)
+
+
 def matching(
-    alarms: list[Span], lost: list[Span], samples: int, sounds: Sequence[Span] = ()
+    alarms: list[Span], lost: list[Span], samples: int, minimum: int, sounds: Sequence[Span] = ()
 ) -> Record:
     """Judge each alarm; one that lies mostly on an inserted sound never counts as true."""
     coverage = union(lost)
-    eligible = [(a, b) for a, b in lost if b - a >= 1000]
+    eligible = [(a, b) for a, b in coverage if b - a >= 1000]
     strict_hits = set()
     listening = []
     pointing = []
@@ -180,9 +195,10 @@ def matching(
     result: Record = {
         "alarms": listening,
         "samples": samples,
+        "starts": max(0, samples - minimum * SAMPLES_PER_MS),
         "eligible": len(eligible),
         "missesStrict": len(eligible) - len(strict_hits),
-        "shortParts": len(lost) - len(eligible),
+        "shortParts": len(coverage) - len(eligible),
         "sounds": len(sounds),
         "soundsWithAlarm": sounds_with_alarm(alarms, sounds),
     }
@@ -195,9 +211,7 @@ def matching(
         result["misses" + suffix] = sum(
             not any(a <= end and b >= start for start, end in pointing) for a, b in windows
         )
-        result["coveredSamples" + suffix] = sum(
-            min(samples, b * SAMPLES_PER_MS) - max(0, a * SAMPLES_PER_MS) for a, b in union(windows)
-        )
+        result["trueStarts" + suffix] = _chance_starts(windows, sounds, minimum, result["starts"])
     return result
 
 
@@ -248,9 +262,9 @@ def _gap_sound(kind: str, size: int, rng: np.random.Generator) -> np.ndarray:
     offset = 0
     while offset < size:
         click = sound[offset : offset + SAMPLE_RATE // 25]
-        click[:] = 4 * rng.standard_normal(len(click)) * np.exp(-time[: len(click)] / 0.012)
+        click[:] = rng.standard_normal(len(click)) * np.exp(-time[: len(click)] / 0.012)
         offset += int(rng.uniform(0.06, 0.16) * SAMPLE_RATE)
-    return sound
+    return _unit(sound)
 
 
 def variants(samples: np.ndarray, turns: list[Record]) -> Iterator[tuple[str, np.ndarray]]:
@@ -271,34 +285,50 @@ def variants(samples: np.ndarray, turns: list[Record]) -> Iterator[tuple[str, np
         yield kind, mixed
 
 
-def _shift(item: Record, cuts: list[int], *, stretch: bool) -> Record:
-    start, end = item["startMs"], item["endMs"]
-    if stretch:
-        left, right = bisect_right(cuts, start), bisect_left(cuts, end)
-    else:
-        # Aligned words can cross the end of their utterance by some milliseconds.
-        # Stretching one over the pause would hide the sound from every detector.
-        left = right = bisect_right(cuts, (start + end) / 2)
-    return {**item, "startMs": start + left * INSERT_MS, "endMs": end + right * INSERT_MS}
+def _shift(start: int, end: int, cuts: list[int]) -> Iterator[Span]:
+    offset = bisect_right(cuts, start) * INSERT_MS
+    for cut in cuts:
+        if start < cut < end:
+            yield start + offset, cut + offset
+            start = cut
+            offset += INSERT_MS
+    yield start + offset, end + offset
 
 
-def inserted_sounds(samples: np.ndarray, dialogue: Record, kind: str) -> tuple[np.ndarray, Record]:
-    turns = dialogue["utterances"]
+def _shift_item(item: Record, cuts: list[int]) -> Iterator[Record]:
+    parts = list(_shift(item["startMs"], item["endMs"], cuts))
+    longest = max(parts, key=lambda span: span[1] - span[0])
+    for part in parts:
+        shifted = {**item, "startMs": part[0], "endMs": part[1]}
+        if part != longest and "text" in item:
+            shifted["text"] = ""
+        yield shifted
+
+
+def _cuts(turns: list[Record]) -> list[int]:
     # Wait for overlapping speech to finish before inserting silence.
     cuts = []
     end = 0
     for index, turn in enumerate(turns, 1):
         end = max(end, turn["endMs"])
-        if index % 3 == 0:
-            for following in turns[index:]:
-                if following["startMs"] >= end:
-                    break
-                end = max(end, following["endMs"])
+        if index % 3:
+            continue
+        for following in turns[index:]:
+            if following["startMs"] >= end:
+                break
+            end = max(end, following["endMs"])
+        if not cuts or cuts[-1] != end:
             cuts.append(end)
+    return cuts
+
+
+def inserted_sounds(samples: np.ndarray, dialogue: Record, kind: str) -> tuple[np.ndarray, Record]:
+    cuts = _cuts(dialogue["utterances"])
     shifted = dict(dialogue)
+    shifted["lost"] = [part for a, b in dialogue.get("lost", []) for part in _shift(a, b, cuts)]
     for key in ("utterances", "words", "rows"):
         if dialogue.get(key):
-            shifted[key] = [_shift(item, cuts, stretch=key == "rows") for item in dialogue[key]]
+            shifted[key] = [part for item in dialogue[key] for part in _shift_item(item, cuts)]
     starts = [cut + index * INSERT_MS + 500 for index, cut in enumerate(cuts)]
     shifted["sounds"] = [(start, start + INSERT_MS - 1000) for start in starts]
     rng = np.random.default_rng(SEED)
@@ -368,14 +398,13 @@ def _measure_dialogue(
     dialogue: Record, samples: np.ndarray, timing: str, variant_turns: Record
 ) -> Iterator[Record]:
     turns = dialogue["utterances"]
-    original = lost_parts(dialogue)
+    dialogue = {**dialogue, "lost": lost_parts(dialogue)}
     for variant, audio, trial in _trials(samples, dialogue):
-        lost = original if trial is dialogue else lost_parts(trial)
         speakers = variant_turns.get(variant_id(dialogue["id"], variant))
         if variant == "clean":
             speakers = dialogue.get("turns")
         for detector, minimum, share, alarms in _detections(audio, trial[timing], speakers):
-            result = matching(alarms, lost, len(audio), trial.get("sounds", ()))
+            result = matching(alarms, trial["lost"], len(audio), minimum, trial.get("sounds", ()))
             for alarm in result["alarms"]:
                 alarm["dialogue"] = dialogue["id"]
             yield {
@@ -410,8 +439,9 @@ def summarize(results: list[Record]) -> Record:
         summary["precision" + suffix] = true / total if total else None
         summary["recall" + suffix] = (eligible - misses) / eligible if eligible else None
         if flag != "strict":
-            covered = sum(r["coveredSamples" + suffix] for r in results)
-            summary["chance" + suffix] = covered / samples
+            starts = sum(r["starts"] for r in results)
+            hits = sum(r["trueStarts" + suffix] for r in results)
+            summary["chance" + suffix] = hits / starts if starts else None
     return summary
 
 
@@ -480,11 +510,11 @@ def _clean_table(rows: list[Record]) -> list[str]:
         "",
         f"## {first['condition']} ({first['timing']})",
         "",
-        f"{first['eligible']} losses. Chance within 2 s is {_rate(first['chance'])}, "
-        f"within 5 s {_rate(first['chance5s'])}.",
+        f"{first['eligible']} losses.",
         "",
-        "| Detector | N (s) | Alarms | P 2 s | R 2 s | P strict | R strict | P 5 s | R 5 s |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Detector | N (s) | Alarms | P 2 s | R 2 s | P strict | R strict | P 5 s | R 5 s "
+        "| Chance 2 s | Chance 5 s |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in sorted(rows, key=lambda r: (_detector(r), r["minimumMs"])):
         rates = " | ".join(
@@ -493,7 +523,8 @@ def _clean_table(rows: list[Record]) -> list[str]:
             for key in ("precision", "recall")
         )
         lines.append(
-            f"| {_detector(row)} | {row['minimumMs'] / 1000:g} | {len(row['alarms'])} | {rates} |"
+            f"| {_detector(row)} | {row['minimumMs'] / 1000:g} | {len(row['alarms'])} | {rates} "
+            f"| {_rate(row['chance'])} | {_rate(row['chance5s'])} |"
         )
     return lines
 
@@ -504,15 +535,16 @@ def _variant_table(rows: list[Record]) -> list[str]:
         f"## {rows[0]['condition']}, changed audio",
         "",
         "| Audio | Detector | N (s) | Alarms | Alarms per hour | P 2 s | R 2 s "
-        "| Sounds with an alarm |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Chance 2 s | Chance 5 s | Sounds with an alarm |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in rows:
         sounds = f"{row['soundsWithAlarm']} of {row['sounds']}" if row["sounds"] else "—"
         lines.append(
             f"| {row['variant']} | {_detector(row)} | {row['minimumMs'] / 1000:g} | "
             f"{len(row['alarms'])} | {row['alarmsPerHour']:.1f} | {_rate(row['precision'])} | "
-            f"{_rate(row['recall'])} | {sounds} |"
+            f"{_rate(row['recall'])} | {_rate(row['chance'])} | {_rate(row['chance5s'])} | "
+            f"{sounds} |"
         )
     return lines
 
@@ -526,8 +558,7 @@ def markdown(report: Record) -> str:
         "P and R are precision and recall for losses of at least 1 s. "
         "Strict alarms need half their duration covered by lost time.",
     ]
-    shown = [r for r in report["settings"] if r["minimumMs"] in (1000, 1500, 2000, 3000)]
-    for _, group in groupby(shown, key=lambda r: r["condition"]):
+    for _, group in groupby(report["settings"], key=lambda r: r["condition"]):
         rows = list(group)
         lines.extend(_clean_table([r for r in rows if r["variant"] == "clean"]))
         changed = [r for r in rows if r["variant"] != "clean" and r["activePercent"] != 70]

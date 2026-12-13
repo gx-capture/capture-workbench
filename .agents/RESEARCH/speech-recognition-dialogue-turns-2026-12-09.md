@@ -279,7 +279,8 @@ to search further back when the normal window has none. A prototype told speech
 and pause apart by the energy of 20 ms frames relative to the recording's own
 noise floor and speech level, cut in the middle of the longest pause of at
 least 200, 300, 400 or 600 ms within 5 s of the 30 s mark, searched up to 15 s
-back when there was none, and otherwise used today's quietest 100 ms.
+back when there was none, and otherwise used today's quietest 100 ms. The
+prototype was not kept.
 
 Cuts inside a turn, of all cuts:
 
@@ -288,6 +289,11 @@ Cuts inside a turn, of all cuts:
 | Clean | 34 of 46 | 34 of 40 | 36 of 40 | 33 of 48 | 31 of 46 |
 | Noise, 20 dB SNR | 33 of 39 | 34 of 40 | 36 of 40 | 32 of 45 | 31 of 41 |
 | Noise, 10 dB SNR | 33 of 40 | 31 of 39 | 33 of 39 | 34 of 46 | 31 of 42 |
+
+The rules make different numbers of cuts, so compare shares, not counts. Today's
+rule makes 46 cuts on clean audio and 39 or 40 with noise: the gaps between these
+synthetic turns are exact silence, the first of several equally quiet points wins,
+and the chunks become shorter.
 
 No minimum clearly lowers the cuts inside turns. Other energy thresholds and a
 normal window of 15 s did not either: the best of 40 combinations gave 30 of 46
@@ -340,9 +346,10 @@ hole. The silence in the words then appears next to the lost text, not on it.
 The place of the lost text is itself an estimate, since a turn's characters are
 spread evenly over its time. So an alarm is true here when it lies within 2 s of
 a lost part of at least 1 s, which is close enough to send a person there to
-listen. By chance a random moment would be true in 1.2% (`tea-asr-1.1`) and 5.4%
-(mini) of the recording in A, and 3.4% and 9.1% in B. Both readings are in the
-reports.
+listen. By chance an alarm of 2 s at a random place would be true in 1.3%
+(`tea-asr-1.1`) and 6.6% (mini) of the recording in A, and 4.1% and 11.0% in B.
+Both readings are in the reports. The 2 s therefore cover two errors that this
+measurement cannot separate: the aligner's and that of the estimated place.
 
 ### Clean audio
 
@@ -357,9 +364,13 @@ Alarms, all of them true, and losses of at least 1 s found:
 | `tea-asr-1.1-mini` | A | turns | 9 | 7, found 6 | 4, found 3 | 3, found 3 | 2, found 2 |
 | `tea-asr-1.1-mini` | B | energy | 14 | 4, found 5 | 4, found 5 | 4, found 5 | 4, found 5 |
 
+B has no word times. Its stretches are gaps between stitched rows, so a gap inside
+a sentence stays hidden, which is why its counts do not depend on N.
+
 With 20 dB less gain, or noise at 20 and 10 dB SNR, every alarm stays true and
-the losses found do not change, for both detectors; the turns come from a
-diarization run on the changed audio. The missing short replies (7 and 12 in A)
+the losses found do not change, for both detectors. This tests the detectors, not
+recognition: the turns come from a diarization run on the changed audio, but the
+words and losses are those of the clean run. The missing short replies (7 and 12 in A)
 are shorter than N and cannot be found this way.
 
 Most missed losses are hidden by the aligner: words of the next turn fill the
@@ -378,14 +389,14 @@ kind. The words are those of the clean run. Sounds that raised an alarm at N of
 
 | Sound | Energy | Turns | Sounds on which the diarizer put a turn |
 | --- | ---: | ---: | ---: |
-| Hum, 60 Hz | 45 and 46 | 0 and 0 | 0 |
-| Clicks | 17 and 16 | 0 and 0 | 0 |
-| Tone, 880 Hz | 45 and 46 | 0 and 0 | 0 |
-| Breathing-like noise bursts | 45 and 46 | 0 and 0 | 0 |
-| Laughter-like voiced bursts | 45 and 46 | 37 and 38 | 43 |
-| Babble (eight excerpts of the recording) | 45 and 46 | 45 and 46 | 46 |
+| Hum, 60 Hz | 46 and 46 | 0 and 0 | 0 |
+| Clicks | 22 and 21 | 0 and 0 | 0 |
+| Tone, 880 Hz | 46 and 46 | 0 and 0 | 0 |
+| Breathing-like noise bursts | 46 and 46 | 0 and 0 | 0 |
+| Laughter-like voiced bursts | 46 and 46 | 38 and 38 | 43 |
+| Babble (eight excerpts of the recording) | 46 and 46 | 46 and 46 | 46 |
 
-The energy detector fires on nearly every steady sound, 17 to 49 alarms in 28
+The energy detector fires on every steady sound, 22 to 49 alarms in 28
 minutes for one or a few real losses. A threshold on level cannot repair that,
 since the sounds are as loud as the speech. The turn detector ignores all 184
 sounds without a voice and fires on voices. Over the four sounds without a
@@ -429,7 +440,9 @@ Limits: two synthetic voices, 24 minutes, 1 and 9 losses in A. The counts show
 which detector can work, not its rates. Not measured: real meetings, sounds
 quieter than the speech, real laughter, people talking in the background, music,
 similar voices, and diarization that misses a speaker, where a loss would raise
-no alarm. Before the runtime reports such stretches, the alarms per hour in a
+no alarm. The union of turns also cannot show a speaker who is lost while another
+is recognized at the same time, and with the 100 ms margins the turn detector
+needs 2.2 s between two words for an alarm of 2 s. Before the runtime reports such stretches, the alarms per hour in a
 real meeting should be counted and listened to.
 
 ## Reproducing
@@ -444,4 +457,5 @@ assigned speakers, each cut's losses, and the aggregates quoted above.
 `speech_unrecognized_stretches.py` measures the stretches without a word from
 the saved reports; its commands are in the same file. The recognition of mixes
 with inserted sounds and the 1 s limit per word were one-off checks with that
-script's functions.
+script's functions, made before the clicks were brought to the level of the other
+sounds.

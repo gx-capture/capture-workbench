@@ -57,6 +57,12 @@ def test_stretches_find_local_energy_and_preserve_share_when_combining_windows()
     assert stretches.stretches(active, [], 1500, 50) == []
 
 
+def test_overlapping_and_adjacent_windows_combine_when_the_share_holds() -> None:
+    for frames in ([1, 1, 1, 1, 1], [1, 1, 0, 0, 0, 0, 1, 1]):
+        active = np.array(frames, dtype=bool)
+        assert stretches.stretches(active, [], 80, 50) == [(0, len(frames) * 20)]
+
+
 def test_turn_stretches_use_the_union_of_speakers_and_ignore_silence() -> None:
     turns = [
         {"startMs": 1000, "endMs": 3000, "speaker": "A"},
@@ -79,8 +85,9 @@ def test_alarm_on_an_inserted_sound_is_false_even_beside_a_loss() -> None:
     lost = [(1000, 3000)]
     alarms = [(3500, 7000)]
     length = 20 * mix.SAMPLE_RATE
-    assert stretches.matching(alarms, lost, length)["misses"] == 0
-    result = stretches.matching(alarms, lost, length, [(3500, 7500)])
+    assert stretches.matching(alarms, lost, length, 2000)["misses"] == 0
+    result = stretches.matching(alarms, lost, length, 2000, [(3500, 7500)])
+    assert result["trueStarts"] == 2500 * stretches.SAMPLES_PER_MS
     assert result["misses"] == result["sounds"] == result["soundsWithAlarm"] == 1
     assert not result["alarms"][0]["true"] and not result["alarms"][0]["true5s"]
 
@@ -102,10 +109,10 @@ def test_lost_parts_follow_normalized_row_order_and_stay_within_turns() -> None:
 def test_matching_counts_shared_time_once_and_recall_once_per_loss() -> None:
     lost = [(0, 2000), (3200, 3600), (3300, 3600), (5000, 6000)]
     alarms = [(0, 1000), (1500, 2500), (3000, 4000)]
-    result = stretches.matching(alarms, lost, 16000 * 60)
+    result = stretches.matching(alarms, lost, 16000 * 60, 1000)
     assert [a["strict"] for a in result["alarms"]] == [True, True, False]
     assert result["alarms"][2]["lostMs"] == 400
-    assert result["shortParts"] == 2
+    assert result["shortParts"] == 1
     summary = stretches.summarize([{**result, "shortReplies": 1}])
     assert summary["missesStrict"] == 1
     assert summary["recallStrict"] == 0.5
@@ -114,20 +121,37 @@ def test_matching_counts_shared_time_once_and_recall_once_per_loss() -> None:
     assert summary["alarmsPerHour"] == 180
 
 
-def test_distance_includes_boundaries_and_chance_weights_recording_time() -> None:
+def test_touching_and_overlapping_short_losses_count_as_one_loss() -> None:
+    lost = [(0, 400), (400, 800), (700, 1000)]
+    result = stretches.matching([], lost, 2 * mix.SAMPLE_RATE, 1000)
+    assert result["eligible"] == 1 and result["shortParts"] == 0
+
+
+@pytest.mark.parametrize("minimum, starts", [(1000, 23), (2000, 21)])
+def test_distance_includes_boundaries_and_chance_weights_valid_starts(
+    minimum: int, starts: int
+) -> None:
     lost = [(0, 1000), (4000, 5000), (19000, 20000), (10000, 10999)]
     alarms = [(7000, 10000), (10001, 14000), (11000, 13999)]
-    result = stretches.matching(alarms, lost, 20 * mix.SAMPLE_RATE)
+    result = stretches.matching(alarms, lost, 20 * mix.SAMPLE_RATE, minimum)
     assert [a["true"] for a in result["alarms"]] == [True, False, False]
     assert [a["true5s"] for a in result["alarms"]] == [True, True, False]
-    empty = stretches.matching([], [], 5 * mix.SAMPLE_RATE)
+    empty = stretches.matching([], [], 5 * mix.SAMPLE_RATE, minimum)
     rows = [{**r, "shortReplies": 0} for r in (result, empty)]
     summary = stretches.summarize(rows)
     assert summary["eligible"] == 3
     assert summary["recall"] == summary["precision"] == 1 / 3
     assert summary["recall5s"] == summary["precision5s"] == 2 / 3
-    assert summary["chance"] == 10 / 25
-    assert summary["chance5s"] == 16 / 25
+    # At 2 s, starts in [0, 7] and [17-N, 20-N] hit. At 5 s they cover 10 + 6 s.
+    assert summary["chance"] == 10 / starts
+    assert summary["chance5s"] == 16 / starts
+
+
+def test_chance_includes_starts_before_the_tolerance_window() -> None:
+    for minimum, chance in ((1000, 6 / 9), (2000, 7 / 8)):
+        # A loss at 4–5 s lets an alarm start anywhere from 2-N to 7 s.
+        result = stretches.matching([], [(4000, 5000)], 10 * mix.SAMPLE_RATE, minimum)
+        assert stretches.summarize([{**result, "shortReplies": 0}])["chance"] == chance
 
 
 @pytest.mark.parametrize("kind", stretches.INSERTED_KINDS)
@@ -156,9 +180,9 @@ def test_inserted_sounds_preserve_speech_and_shift_all_clocks(kind: str) -> None
     assert shifted["utterances"][3]["startMs"] == 8000
     assert [r["endMs"] for r in shifted["rows"]] == [3000, 9000, 17000]
     assert shifted["words"][0] == {"startMs": 8000, "endMs": 8000}
-    # The second word crosses the end of its utterance and stays whole beside the pause.
-    assert shifted["words"][1] == {"startMs": 10900, "endMs": 11020}
-    assert shifted["words"][2]["startMs"] == 16000
+    assert shifted["words"][1] == {"startMs": 10900, "endMs": 11000}
+    assert shifted["words"][2] == {"startMs": 16000, "endMs": 16020}
+    assert shifted["words"][3]["startMs"] == 16000
     assert dialogue["words"][0]["startMs"] == 3000
     assert turns[6]["endMs"] == 7000
     if kind == "hum":
@@ -171,6 +195,26 @@ def test_inserted_sounds_preserve_speech_and_shift_all_clocks(kind: str) -> None
         levels = stretches.frame_energy(sound)
         modulation = abs(np.fft.rfft(levels - levels.mean()))
         assert 2 <= modulation.argmax() / 4 <= 6
+
+
+def test_repeated_cut_splits_rows_and_clean_losses_once_and_preserves_points() -> None:
+    turns = [{"startMs": i * 500, "endMs": i * 500 + 1000} for i in range(6)]
+    rows = [_row(None, 3200, 4000, "ab"), _row(None, 3500, 3500, "c")]
+    dialogue = {"utterances": turns, "rows": rows, "lost": [(3000, 4000)]}
+    audio, shifted = stretches.inserted_sounds(np.ones(4 * mix.SAMPLE_RATE), dialogue, "tone")
+    assert len(audio) == 9 * mix.SAMPLE_RATE
+    assert shifted["sounds"] == [(4000, 8000)]
+    assert shifted["lost"] == [(3000, 3500), (8500, 9000)]
+    assert shifted["rows"] == [
+        _row(None, 3200, 3500, ""),
+        _row(None, 8500, 9000, "ab"),
+        _row(None, 8500, 8500, "c"),
+    ]
+    active = np.zeros(450, dtype=bool)
+    active[200:400] = True
+    assert stretches.stretches(active, shifted["rows"], 4000, 100) == shifted["sounds"]
+    speakers = [{"startMs": 4000, "endMs": 8000}]
+    assert stretches.turn_stretches(speakers, shifted["rows"], 9000, 4000) == shifted["sounds"]
 
 
 def test_inserted_pause_waits_for_overlapping_turn_and_keeps_loss_duration() -> None:
@@ -197,6 +241,7 @@ def test_variants_use_target_snr_and_keep_gap_sounds_out_of_speech() -> None:
         changed = mixes[name] != samples
         assert not changed[:8000].any() and not changed[24000:].any()
         assert changed[8000:24000].any()
+        assert np.mean((mixes[name][8000:24000] - 1) ** 2) == pytest.approx(1)
 
 
 def test_stretch_report_keeps_row_proxy_separate_and_excludes_isolated_clips(
@@ -229,9 +274,9 @@ def test_stretch_report_keeps_row_proxy_separate_and_excludes_isolated_clips(
     assert len(energy) == 3 * 13 * 5 * 2
     assert {(s["condition"], s["variant"]) for s in turns} == {("A", "clean"), ("D", "clean")}
     table = stretches.markdown(measured)
-    assert table.count("Chance within 2 s") == 3
+    assert table.count("Chance 2 s | Chance 5 s") == 5
     assert table.count("changed audio") == 2
-    assert "| energy 50% | 5 |" not in table
+    assert "| energy 50% | 5 |" in table
     clean = [s for s in energy if s["variant"] == "clean" and s["minimumMs"] == 1000]
     assert {s["condition"] for s in clean if s["falseAlarms"]} == {"A", "D"}
     assert all(s["recall"] is None for s in clean)
