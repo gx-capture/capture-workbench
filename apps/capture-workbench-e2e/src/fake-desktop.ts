@@ -4,6 +4,8 @@ export interface FakeDesktopOptions {
   readonly typedExpectedTerms?: readonly string[];
   /** Adds a recording that failed because the GPU it required could not be used. */
   readonly gpuFailedRecording?: boolean;
+  /** Adds a finished recording with clips to review. */
+  readonly recordingWithIssues?: boolean;
   readonly editedResults?: boolean;
   readonly completeInstallOnPoll?: number;
   readonly holdRunningUntilCancel?: boolean;
@@ -300,6 +302,70 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       segments: [{ segmentId: 'page-1', order: 0, locator: { kind: 'page', page: 1 }, text: '先前版本保留的文字' }],
     });
   }
+  if (installOptions.recordingWithIssues) {
+    const documentId = 'b'.repeat(32);
+    const lineMs = 20_000;
+    const at = (line: number) => ({ kind: 'time', startMs: line * lineMs, endMs: (line + 1) * lineMs });
+    const segments = [
+      '清晨抵達海邊，先記錄潮位。',
+      '岸邊有一群白鷺，大約二十隻。',
+      '風從東北方來，浪不高。',
+      '第二個測點在燈塔下方。',
+      '這裡的水溫比昨天低。',
+      '礁石上看到寄居蟹和海葵。',
+      '我們在第三個測點停了半小時。',
+      '下午回程，把樣本放進冰箱。',
+      '晚上整理筆記和照片。',
+      '明天再量一次潮位。',
+    ].map((text, order) => ({ segmentId: `line-${order}`, order, text, locator: at(order) }));
+    // Not in time order, to show that the page sorts them. The clip at line 3 has both problems.
+    const recognitionIssues = [
+      { code: 'repetition_stopped', locator: null },
+      { code: 'generation_limit_reached', locator: at(6) },
+      { code: 'generation_limit_reached', locator: at(0) },
+      { code: 'repetition_stopped', locator: at(2) },
+      { code: 'generation_limit_reached', locator: at(3) },
+      { code: 'repetition_stopped', locator: at(3) },
+      { code: 'repetition_stopped', locator: at(5) },
+      { code: 'generation_limit_reached', locator: at(7) },
+    ];
+    const sourceText = segments.map(({ text }) => text).join('\n');
+    documents.push({
+      ...historyDocument(),
+      documentId,
+      fileName: '海岸觀察.wav',
+      mediaType: 'audio/wav',
+      pageCount: undefined,
+      durationMs: segments.length * lineMs,
+    });
+    rawByDocument.set(documentId, { segments, sourceText, recognitionIssues });
+    resultByDocument.set(documentId, {
+      rawSegments: segments, sourceText, blocks: segments, recognitionIssues,
+    });
+  }
+  /** Silence the player can seek in: 8-bit mono WAV at 8 kHz. */
+  const silentWav = (durationMs: number): ArrayBuffer => {
+    const headerBytes = 44;
+    const rate = 8_000;
+    const samples = Math.round((durationMs / 1000) * rate);
+    const bytes = new Uint8Array(headerBytes + samples).fill(128);
+    const view = new DataView(bytes.buffer);
+    const tag = (offset: number, text: string): void =>
+      bytes.set(new TextEncoder().encode(text), offset);
+    tag(0, 'RIFF');
+    view.setUint32(4, headerBytes - 8 + samples, true);
+    tag(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate, true);
+    view.setUint16(32, 1, true);
+    view.setUint16(34, 8, true);
+    tag(36, 'data');
+    view.setUint32(40, samples, true);
+    return bytes.buffer;
+  };
   if (installOptions.editedResults) {
     rawByDocument.set(historyId, {
       sourceText: 'recognized page',
@@ -1366,6 +1432,9 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
             bytes[i] = binary.charCodeAt(i);
           }
           return Promise.resolve(bytes.buffer);
+        }
+        if (current.mediaType === 'audio/wav') {
+          return Promise.resolve(silentWav(current.durationMs ?? 1_000));
         }
         return Promise.resolve(
           new Uint8Array([

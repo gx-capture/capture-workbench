@@ -51,6 +51,13 @@ export const PREVIEW_SCENARIOS: Readonly<Record<string, PreviewScenario>> = {
     requirements: scenarioRequirements('ready'),
     options: { cudaAvailable: false, recordingJourney: true, gpuFailedRecording: true },
   },
+  'recording-issues': {
+    label: '建議核對的片段',
+    description: '開啟「海岸觀察.wav」的結果，先列出五段，可展開全部七段；逐字稿有對應的標記，一段位置不明。',
+    path: `/history/${'b'.repeat(32)}`,
+    requirements: scenarioRequirements('ready'),
+    options: { cudaAvailable: true, recordingWithIssues: true },
+  },
   'silent-recording': {
     label: '錄音沒有辨識到語音',
     description: '匯入錄音後，沒有辨識到語音，擷取直接完成，結果顯示「沒有辨識到語音。」。',
