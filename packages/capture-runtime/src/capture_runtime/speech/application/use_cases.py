@@ -92,7 +92,6 @@ class TranscribeAudio:
             warning=result.warning,
             elapsed_ms=result.elapsed_ms,
             stage_ms=result.stage_ms,
-            recognition_issues=result.recognition_issues,
         )
         _ = transcript.text
         return transcript

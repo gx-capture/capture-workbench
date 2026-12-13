@@ -7,7 +7,7 @@ export const API_VERSION = "2.0" as const;
 export const CAPTURE_API_VERSION = API_VERSION;
 export const CAPTURE_DOCUMENT_SCHEMA_VERSION = "2" as const;
 export const CAPTURE_DOCUMENT_SCHEMA_ID = "https://github.com/gx-capture/capture-workbench/schema/capture-document-v2.schema.json" as const;
-export const CAPTURE_DOCUMENT_SCHEMA_SHA256 = "86ce56148ed6d1461595c8fbea7b5d131d1a2037f75579e4d874ee5bad3279b2" as const;
+export const CAPTURE_DOCUMENT_SCHEMA_SHA256 = "2af7b836b8f55415188e58618454492919ffb9c54bef4c263210b05dde49cb55" as const;
 
 /** Wire enum. */
 export type CaptureEventType = "accepted" | "input_checkpoint" | "heartbeat" | "segment" | "checkpoint" | "resync_required" | "completed" | "failed" | "cancelled";
@@ -49,9 +49,6 @@ export type OcrProvenanceStatus = "resolved" | "unavailable";
 export type OcrProvenanceUnavailableReason = "model_unavailable" | "worker_crashed" | "worker_timeout" | "protocol_failure";
 
 /** Wire enum. */
-export type RecognitionIssueCode = "generation_limit_reached" | "repetition_stopped";
-
-/** Wire enum. */
 export type RuntimeInstallationStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "manual_action_required";
 
 /** Wire enum. */
@@ -90,8 +87,6 @@ export interface CaptureDocument {
   readonly diarizationEngine?: CaptureEngine | null;
   readonly extractionEngine: CaptureEngine;
   readonly rawSegments: readonly (RawCaptureSegment)[];
-  /** Known speech recognition issues copied from the raw capture. */
-  readonly recognitionIssues?: readonly (RecognitionIssue)[];
   readonly schemaVersion: "2";
   readonly source: CaptureSource;
   readonly sourceText: string;
@@ -345,8 +340,6 @@ export interface RawCapture {
   readonly speakers?: readonly (CaptureSpeaker)[];
   readonly suggestedRequirementIds?: readonly ("text-recognition" | "speech-recognition" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model")[];
   readonly warnings?: readonly (string)[];
-  /** Known speech recognition issues with their affected chunk ranges. */
-  readonly recognitionIssues?: readonly (RecognitionIssue)[];
   readonly ocrPageScope?: OcrPageScope | null;
   readonly createdAt: string;
 }
@@ -358,13 +351,6 @@ export interface RawCaptureSegment {
   readonly text: string;
   readonly speaker?: string | null;
   readonly speakerOverlap?: boolean;
-}
-
-export interface RecognitionIssue {
-  /** generation_limit_reached means the chunk may be missing text at its end. repetition_stopped means a repetition loop was stopped and collapsed. */
-  readonly code: RecognitionIssueCode;
-  /** The affected chunk's range in the recording, or null if unknown. */
-  readonly locator: TimeLocator | null;
 }
 
 export interface ReportStructuringFailure {
@@ -553,7 +539,7 @@ export interface TimeLocator {
   readonly endMs: number;
 }
 
-export type CaptureContractName = "CaptureBlock" | "CaptureDocument" | "CaptureEngine" | "CaptureEvent" | "CaptureOcrProjection" | "CaptureOperation" | "CaptureResult" | "CaptureSource" | "CaptureSpeaker" | "ErrorBody" | "ErrorEnvelope" | "FinalizeIngestion" | "Ingestion" | "OcrBox" | "OcrComputePreflight" | "OcrPageProjection" | "OcrPageScope" | "OcrPoint" | "OcrProvenance" | "OcrProvenanceResolved" | "OcrProvenanceUnavailable" | "OcrRaster" | "OpenIngestion" | "OpenStructuringSession" | "OperationFailure" | "PageLocator" | "PartialCapture" | "RawCapture" | "RawCaptureSegment" | "RecognitionIssue" | "ReportStructuringFailure" | "RuntimeArtifactDescriptor" | "RuntimeCapabilities" | "RuntimeInstallation" | "RuntimeInstallations" | "RuntimeReady" | "RuntimeRequirement" | "RuntimeRequirements" | "StartCapture" | "StartRuntimeInstallation" | "StartStructuringModelInstallation" | "StructuringBatch" | "StructuringModelInstallation" | "StructuringModelInstallations" | "StructuringModelOption" | "StructuringModelOptions" | "StructuringProviderCapability" | "StructuringSemanticBlock" | "StructuringSession" | "SubmitStructuringBatch" | "TimeLocator";
+export type CaptureContractName = "CaptureBlock" | "CaptureDocument" | "CaptureEngine" | "CaptureEvent" | "CaptureOcrProjection" | "CaptureOperation" | "CaptureResult" | "CaptureSource" | "CaptureSpeaker" | "ErrorBody" | "ErrorEnvelope" | "FinalizeIngestion" | "Ingestion" | "OcrBox" | "OcrComputePreflight" | "OcrPageProjection" | "OcrPageScope" | "OcrPoint" | "OcrProvenance" | "OcrProvenanceResolved" | "OcrProvenanceUnavailable" | "OcrRaster" | "OpenIngestion" | "OpenStructuringSession" | "OperationFailure" | "PageLocator" | "PartialCapture" | "RawCapture" | "RawCaptureSegment" | "ReportStructuringFailure" | "RuntimeArtifactDescriptor" | "RuntimeCapabilities" | "RuntimeInstallation" | "RuntimeInstallations" | "RuntimeReady" | "RuntimeRequirement" | "RuntimeRequirements" | "StartCapture" | "StartRuntimeInstallation" | "StartStructuringModelInstallation" | "StructuringBatch" | "StructuringModelInstallation" | "StructuringModelInstallations" | "StructuringModelOption" | "StructuringModelOptions" | "StructuringProviderCapability" | "StructuringSemanticBlock" | "StructuringSession" | "SubmitStructuringBatch" | "TimeLocator";
 
 export type CaptureContractInvariant = {
   readonly id: string;
@@ -691,7 +677,6 @@ export const CAPTURE_CONTRACT_EXTRA_POLICIES = {
   "PartialCapture": "forbid",
   "RawCapture": "forbid",
   "RawCaptureSegment": "forbid",
-  "RecognitionIssue": "forbid",
   "ReportStructuringFailure": "forbid",
   "RuntimeArtifactDescriptor": "forbid",
   "RuntimeCapabilities": "forbid",

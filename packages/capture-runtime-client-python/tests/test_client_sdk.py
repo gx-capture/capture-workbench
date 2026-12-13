@@ -1830,11 +1830,8 @@ def test_decodes_what_the_runtime_sends_for_speakers() -> None:
     from capture_runtime_client import (
         CaptureDocument,
         RawCapture,
-        RecognitionIssue,
-        RecognitionIssueCode,
         RuntimeInstallation,
         RuntimeRequirements,
-        TimeLocator,
     )
 
     samples = json.loads(
@@ -1857,19 +1854,12 @@ def test_decodes_what_the_runtime_sends_for_speakers() -> None:
     document = CaptureDocument.model_validate(samples["captureDocument"])
     assert document.speakers == raw.speakers
     assert document.extraction_engine.expected_term_count == 2
-    assert raw.recognition_issues == [
-        RecognitionIssue(
-            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-            locator=TimeLocator(start_ms=0, end_ms=2_000),
-        ),
-        RecognitionIssue(code=RecognitionIssueCode.REPETITION_STOPPED, locator=None),
-    ]
-    assert document.recognition_issues == raw.recognition_issues
+    assert raw.warnings == ["Speech recognition generation limit reached in 2 chunk(s)."]
+    assert document.warnings == raw.warnings
     plain = RawCapture.model_validate(samples["rawCaptureWithoutSpeakers"])
     assert plain.speakers == []
     assert plain.diarization_engine is None
     assert plain.extraction_engine.expected_term_count is None
-    assert plain.recognition_issues == []
     requirements = RuntimeRequirements.model_validate(samples["runtimeRequirements"])
     assert requirements.items[0].optional is True
     assert requirements.items[1].download_bytes == 10_480_000_000

@@ -128,7 +128,6 @@ interface RawCaptureView {
   readonly sourceText: string;
   readonly createdAt: string;
   readonly speakers?: unknown[];
-  readonly recognitionIssues?: unknown[];
   readonly suggestedRequirementIds?: string[];
   readonly diarizationEngine?: { readonly engine?: string; readonly device?: string | null } | null;
   readonly warnings?: readonly string[];
@@ -516,7 +515,7 @@ async function finishSpeechCapture(runtime: StartedRuntime, id: string, raw: Raw
       schemaVersion: '2', source: raw.source, rawSegments: raw.segments, blocks,
       sourceText: raw.sourceText, targetText: blocks.map((block) => block.targetText).join('\n'),
       extractionEngine: raw.extractionEngine, diarizationEngine: raw.diarizationEngine,
-      speakers: raw.speakers, recognitionIssues: raw.recognitionIssues,
+      speakers: raw.speakers,
       suggestedRequirementIds: raw.suggestedRequirementIds, warnings: raw.warnings,
       structuringEngine: { engine: 'host', model: 'identity-host', digest: 'sha256:' + '1'.repeat(64) },
       createdAt: raw.createdAt, completedAt: new Date().toISOString(),

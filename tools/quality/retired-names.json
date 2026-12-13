@@ -1,5 +1,71 @@
 [
   {
+    "name": "recognitionIssues",
+    "match": "word",
+    "replacement": "warnings",
+    "allowed": [
+      {
+        "glob": "packages/capture-runtime/src/capture_runtime/storage/common.py",
+        "reason": "Drops the retired field when reading stored captures."
+      },
+      {
+        "glob": "packages/capture-runtime/tests/integration/test_streaming_api.py",
+        "reason": "Fixtures of raw and structured captures stored by older runtimes."
+      },
+      {
+        "glob": "apps/capture-workbench-desktop/src-tauri/src/library/store.rs",
+        "reason": "The library must read historical recordings with this field and code."
+      }
+    ]
+  },
+  {
+    "name": "recognition_issues",
+    "match": "substring",
+    "replacement": "warnings",
+    "allowed": []
+  },
+  {
+    "name": "RecognitionIssue",
+    "match": "word",
+    "replacement": "warnings",
+    "allowed": []
+  },
+  {
+    "name": "RecognitionIssueCode",
+    "match": "word",
+    "replacement": "warnings",
+    "allowed": []
+  },
+  {
+    "name": "MAX_RECOGNITION_ISSUES",
+    "match": "word",
+    "replacement": "warnings",
+    "allowed": []
+  },
+  {
+    "name": "recognition-issue",
+    "match": "word",
+    "replacement": "warnings",
+    "allowed": []
+  },
+  {
+    "name": "generation_limit_reached",
+    "match": "word",
+    "replacement": "warnings",
+    "allowed": [
+      {
+        "glob": "apps/capture-workbench-desktop/src-tauri/src/library/store.rs",
+        "reason": "The library must read historical recordings with this field and code."
+      }
+    ]
+  },
+  {
+    "name": "repetition_stopped",
+    "match": "word",
+    "replacement": "warnings",
+    "allowed": []
+  },
+  {
     "name": "CAPTURE_REAL_ENGINES_REUSE_INSTALLED",
     "match": "word",
     "replacement": "smoke-real-engines-installation and smoke-real-engines-execution",

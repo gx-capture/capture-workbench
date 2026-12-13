@@ -33,7 +33,7 @@ from capture_runtime._worker_payloads import (
 from capture_runtime._worker_payloads import (
     permille_handler as _permille_handler,
 )
-from capture_runtime.contracts import MAX_RECOGNITION_ISSUES, OcrProvenance, RecognitionIssue
+from capture_runtime.contracts import OcrProvenance
 from capture_runtime.worker_client import InstalledEngine
 from capture_runtime.worker_process import DEFAULT_RUN_TIMEOUT_SECONDS, WorkerProcess
 
@@ -69,15 +69,6 @@ def _parse_ocr_provenance(value: object) -> OcrProvenance:
         raise WorkerResultError("worker OCR provenance is invalid") from error
 
 
-def parse_recognition_issues(value: object) -> tuple[RecognitionIssue, ...]:
-    if not isinstance(value, list) or len(value) > MAX_RECOGNITION_ISSUES:
-        raise WorkerResultError("worker recognition issues must be a bounded list")
-    try:
-        return tuple(RecognitionIssue.model_validate(item) for item in value)
-    except ValueError as error:
-        raise WorkerResultError("worker recognition issue is invalid") from error
-
-
 def parse_speech_warnings(value: object, *, maximum: int = 100) -> tuple[str, ...]:
     if not isinstance(value, list) or len(value) > maximum:
         raise WorkerResultError("worker warnings must be a bounded list")
@@ -94,7 +85,6 @@ def parse_run_result(payload: dict[str, Any]) -> WorkerRunResult:
             "pages",
             "executionProof",
             "suggestedRequirementIds",
-            "recognitionIssues",
         }
     ):
         raise WorkerResultError("worker run result has unexpected fields")
@@ -186,7 +176,6 @@ def parse_run_result(payload: dict[str, Any]) -> WorkerRunResult:
         ),
         elapsed_ms=elapsed_ms,
         stage_ms=stage_ms,
-        recognition_issues=parse_recognition_issues(payload.get("recognitionIssues", [])),
     )
 
 

@@ -4,10 +4,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from capture_runtime.contracts import RecognitionIssue
-
 LOOP_REPEATS = 32
 LOOP_MAX_PERIOD = 16
+MAX_UNFINISHED_CHUNKS = 1_000
+
+
+@dataclass(frozen=True, slots=True)
+class UnfinishedChunk:
+    """A chunk that still reached the generation limit or looped after it was halved.
+
+    It is only counted. The cause and the range in the recording tell the windows of one
+    recording whether two of them met the same chunk.
+    """
+
+    loop_detected: bool
+    start_ms: int
+    end_ms: int
 
 
 def unfinished_chunk_warning(count: int) -> str:
@@ -63,7 +75,6 @@ class SpeechTranscript:
     warning: str | None = None
     elapsed_ms: int | None = None
     stage_ms: dict[str, int] | None = None
-    recognition_issues: tuple[RecognitionIssue, ...] = ()
 
     def __post_init__(self) -> None:
         if self.duration_ms < 0:
@@ -117,11 +128,11 @@ class SpeechRecognitionResult:
     device_warning: str | None = None
     elapsed_ms: int | None = None
     stage_ms: dict[str, int] | None = None
-    recognition_issues: tuple[RecognitionIssue, ...] = ()
+    unfinished_chunks: tuple[UnfinishedChunk, ...] = ()
 
     @property
     def warning(self) -> str | None:
-        if not self.recognition_issues:
+        if not self.unfinished_chunks:
             return self.device_warning
-        detail = unfinished_chunk_warning(len(self.recognition_issues))
+        detail = unfinished_chunk_warning(len(self.unfinished_chunks))
         return f"{self.device_warning}; {detail}" if self.device_warning else detail

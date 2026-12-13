@@ -363,42 +363,6 @@ export const GENERATED_CAPTURE_DOCUMENT_JSON_SCHEMA = {
       "title": "RawCaptureSegment",
       "type": "object"
     },
-    "RecognitionIssue": {
-      "additionalProperties": false,
-      "description": "A known issue in a speech recognition chunk.",
-      "properties": {
-        "code": {
-          "$ref": "#/$defs/RecognitionIssueCode",
-          "description": "generation_limit_reached means the chunk may be missing text at its end. repetition_stopped means a repetition loop was stopped and collapsed."
-        },
-        "locator": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TimeLocator"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The affected chunk's range in the recording, or null if unknown."
-        }
-      },
-      "required": [
-        "code",
-        "locator"
-      ],
-      "title": "RecognitionIssue",
-      "type": "object"
-    },
-    "RecognitionIssueCode": {
-      "description": "Reason a speech recognition chunk may need review.",
-      "enum": [
-        "generation_limit_reached",
-        "repetition_stopped"
-      ],
-      "title": "RecognitionIssueCode",
-      "type": "string"
-    },
     "TimeLocator": {
       "additionalProperties": false,
       "properties": {
@@ -471,15 +435,6 @@ export const GENERATED_CAPTURE_DOCUMENT_JSON_SCHEMA = {
       "maxItems": 10000,
       "minItems": 0,
       "title": "Rawsegments",
-      "type": "array"
-    },
-    "recognitionIssues": {
-      "description": "Known speech recognition issues copied from the raw capture.",
-      "items": {
-        "$ref": "#/$defs/RecognitionIssue"
-      },
-      "maxItems": 1000,
-      "title": "Recognitionissues",
       "type": "array"
     },
     "schemaVersion": {

@@ -74,20 +74,6 @@
     "warnings": [
       "Speech recognition generation limit reached in 2 chunk(s)."
     ],
-    "recognitionIssues": [
-      {
-        "code": "generation_limit_reached",
-        "locator": {
-          "kind": "time",
-          "startMs": 0,
-          "endMs": 2000
-        }
-      },
-      {
-        "code": "repetition_stopped",
-        "locator": null
-      }
-    ],
     "ocrPageScope": null,
     "createdAt": "2026-10-13T08:00:00Z"
   },
@@ -142,7 +128,6 @@
       "vertical-japanese-reader"
     ],
     "warnings": [],
-    "recognitionIssues": [],
     "ocrPageScope": null,
     "createdAt": "2026-10-13T08:00:00Z"
   },
@@ -257,20 +242,6 @@
     },
     "warnings": [
       "Speech recognition generation limit reached in 2 chunk(s)."
-    ],
-    "recognitionIssues": [
-      {
-        "code": "generation_limit_reached",
-        "locator": {
-          "kind": "time",
-          "startMs": 0,
-          "endMs": 2000
-        }
-      },
-      {
-        "code": "repetition_stopped",
-        "locator": null
-      }
     ],
     "createdAt": "2026-10-13T08:00:00Z",
     "completedAt": "2026-10-13T08:00:00Z"

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import pytest
+
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureEventType,
-    RecognitionIssue,
-    RecognitionIssueCode,
-    TimeLocator,
 )
+from capture_runtime.speech.domain.transcript.models import UnfinishedChunk
 from capture_runtime.speech.domain.window.models import (
     WindowTranscript,
     WindowTranscriptSegment,
@@ -88,27 +88,26 @@ def test_progressive_session_merges_overlap_and_emits_checkpoint() -> None:
     assert events[-1].covered_until_ms == 600_000
     finished = session.finish()
     assert finished[-2].covered_until_ms == 630_000
-    assert finished[-1].recognition_issues == ()
+    assert finished[-1].warnings == ()
 
 
-def test_progressive_session_counts_distinct_issue_ranges_and_deduplicates_overlap() -> None:
-    first = RecognitionIssue(
-        code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-        locator=TimeLocator(start_ms=95_000, end_ms=100_000),
-    )
-    duplicate = RecognitionIssue(
-        code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-        locator=TimeLocator(start_ms=5_000, end_ms=10_000),
-    )
-    later = RecognitionIssue(
-        code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-        locator=TimeLocator(start_ms=30_000, end_ms=35_000),
-    )
+@pytest.mark.parametrize(
+    "distinct",
+    [
+        UnfinishedChunk(False, 30_000, 35_000),
+        UnfinishedChunk(True, 5_000, 10_000),
+    ],
+)
+def test_progressive_session_counts_distinct_chunks_and_deduplicates_overlap(
+    distinct: UnfinishedChunk,
+) -> None:
+    first = UnfinishedChunk(False, 95_000, 100_000)
+    duplicate = UnfinishedChunk(False, 5_000, 10_000)
     session = ProgressiveAudioSession(
         transcriber=FakeTranscriber(
             {
-                0: WindowTranscript((), _engine(), recognition_issues=(first,)),
-                90_000: WindowTranscript((), _engine(), recognition_issues=(duplicate, later)),
+                0: WindowTranscript((), _engine(), unfinished_chunks=(first,)),
+                90_000: WindowTranscript((), _engine(), unfinished_chunks=(duplicate, distinct)),
             }
         ),
     )
@@ -116,13 +115,6 @@ def test_progressive_session_counts_distinct_issue_ranges_and_deduplicates_overl
     session.consume_window(DecodedAudioWindow(90_000, 210_000, b"second"))
     completion = session.finish()[-1]
 
-    assert completion.recognition_issues == (
-        first,
-        RecognitionIssue(
-            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-            locator=TimeLocator(start_ms=120_000, end_ms=125_000),
-        ),
-    )
     assert completion.warnings == ("Speech recognition generation limit reached in 2 chunk(s).",)
 
 

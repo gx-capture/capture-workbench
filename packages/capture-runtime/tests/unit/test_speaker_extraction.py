@@ -21,8 +21,6 @@ from capture_runtime.contracts import (
     CaptureSource,
     CaptureSpeaker,
     RawCapture,
-    RecognitionIssue,
-    RecognitionIssueCode,
     TimeLocator,
 )
 from capture_runtime.diarization.infrastructure.speaker_turns import SpeakerTurn
@@ -89,14 +87,6 @@ class _WorkerClient:
             else (),
             elapsed_ms=1500,
             stage_ms={"modelLoad": 200, "transcription": 800, "alignerLoad": 100, "alignment": 300},
-            recognition_issues=(
-                RecognitionIssue(
-                    code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-                    locator=TimeLocator(start_ms=0, end_ms=2_000),
-                ),
-            )
-            if self.hit_limit
-            else (),
         )
 
     async def diarize(self, engine: InstalledEngine, **kwargs: Any) -> WorkerDiarizationResult:
@@ -274,7 +264,7 @@ def test_diarized_capture_records_only_the_speech_expected_term_count(tmp_path: 
     assert all(term not in raw.model_dump_json(by_alias=True) for term in terms)
 
 
-def test_diarized_raw_capture_and_document_preserve_the_recognition_chunk(tmp_path: Path) -> None:
+def test_diarized_raw_capture_and_document_preserve_the_warning(tmp_path: Path) -> None:
     raw, _ = _extract(
         tmp_path,
         installed={"speech-recognition", "speaker-diarization"},
@@ -287,13 +277,7 @@ def test_diarized_raw_capture_and_document_preserve_the_recognition_chunk(tmp_pa
         )
     )
 
-    assert raw.recognition_issues == [
-        RecognitionIssue(
-            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-            locator=TimeLocator(start_ms=0, end_ms=2_000),
-        ),
-    ]
-    assert CaptureDocument.model_validate(payload).recognition_issues == raw.recognition_issues
+    assert CaptureDocument.model_validate(payload).warnings == raw.warnings
     assert raw.warnings == [
         "Speech recognition generation limit reached in 1 chunk(s).",
         "Diarization GPU fallback: cuda_out_of_memory",
@@ -311,7 +295,6 @@ def test_a_recording_without_speech_has_no_segments_and_no_speakers(tmp_path: Pa
     assert raw.segments == []
     assert raw.source_text == ""
     assert raw.speakers == []
-    assert raw.recognition_issues == []
     assert raw.diarization_engine is not None
     assert raw.diarization_engine.engine == "speaker-diarization"
     assert [name for name, _ in worker_client.calls] == [

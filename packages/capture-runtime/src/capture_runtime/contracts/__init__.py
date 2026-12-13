@@ -210,30 +210,6 @@ class TimeLocator(StrictModel):
         return self
 
 
-class RecognitionIssueCode(StrEnum):
-    """Reason a speech recognition chunk may need review."""
-
-    GENERATION_LIMIT_REACHED = "generation_limit_reached"
-    REPETITION_STOPPED = "repetition_stopped"
-
-
-class RecognitionIssue(StrictModel):
-    """A known issue in a speech recognition chunk."""
-
-    code: RecognitionIssueCode = Field(
-        description=(
-            "generation_limit_reached means the chunk may be missing text at its end. "
-            "repetition_stopped means a repetition loop was stopped and collapsed."
-        )
-    )
-    locator: TimeLocator | None = Field(
-        description="The affected chunk's range in the recording, or null if unknown."
-    )
-
-
-MAX_RECOGNITION_ISSUES = 1_000
-
-
 CaptureLocator = Annotated[PageLocator | TimeLocator, Field(discriminator="kind")]
 
 
@@ -461,11 +437,6 @@ class RawCapture(StrictModel):
         default_factory=list, max_length=8
     )
     warnings: list[WarningText] = Field(default_factory=list, max_length=1_000)
-    recognition_issues: list[RecognitionIssue] = Field(
-        default_factory=list,
-        max_length=MAX_RECOGNITION_ISSUES,
-        description="Known speech recognition issues with their affected chunk ranges.",
-    )
     ocr_page_scope: OcrPageScope | None = None
     created_at: datetime
 
@@ -519,11 +490,6 @@ class CaptureDocument(StrictModel):
     )
     structuring_engine: CaptureEngine | None
     warnings: list[WarningText] = Field(default_factory=list, max_length=1_000)
-    recognition_issues: list[RecognitionIssue] = Field(
-        default_factory=list,
-        max_length=MAX_RECOGNITION_ISSUES,
-        description="Known speech recognition issues copied from the raw capture.",
-    )
     created_at: datetime
     completed_at: datetime
 

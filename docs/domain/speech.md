@@ -70,14 +70,9 @@ sequenceDiagram
 
 預期詞彙隨該次擷取的請求保存，擷取刪除或到期時一併移除。語音擷取出處僅記錄 `expectedTermCount`，逐字稿仍呈現模型辨識的內容。
 
-## 辨識問題
+## 未完成的片段
 
-`RawCapture` 與 `CaptureDocument` 提供相同的 `recognitionIssues` 清單，預設為空，最多保留 1,000 項。每項的 `locator` 是片段在錄音中的毫秒起訖位置，只有無法得知範圍時才是 `null`。主機可以在這個位置提供試聽，讓使用者核對原音。
-
-- `generation_limit_reached` 表示片段達到生成上限，末尾可能缺字。
-- `repetition_stopped` 表示偵測到重複迴圈，生成已停止，重複文字已收合。
-
-兩條轉寫路徑都記錄切分重試後仍有問題的片段。分窗路徑以問題代碼和錄音位置去除重複項目。`warnings` 仍提供可直接閱讀的摘要。既有的 `Speech recognition generation limit reached in N chunk(s).` 摘要統計保留的兩類未完成片段。
+片段達到生成上限或陷入重複迴圈時，會對半切分再試。仍未完成的片段會保留已辨識的文字，並收合重複文字。兩條轉寫路徑都在 `warnings` 提供 `Speech recognition generation limit reached in N chunk(s).`，N 是兩類未完成片段的總數，最多 1,000。分窗轉寫依停止原因與原始錄音中的起訖位置去除重疊視窗重複計入的片段。
 
 Runtime 不提供語音辨識的信心值。量測中有許多讀起來通順的誤聽，其 token 機率仍達 0.9 以上，因此低機率無法可靠地指出值得核對的錯誤。只有取得有逐字稿的自然語音資料後才會重新評估。見[信心值量測紀錄](../../.agents/RESEARCH/speech-recognition-token-confidence-2026-12-09.md)。
 

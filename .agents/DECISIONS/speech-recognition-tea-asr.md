@@ -26,8 +26,9 @@ the reference clip):
   tokenizer.json decoder step that deletes private-use marker characters.
 - TEA loops on long input (stable at 60 s, loops at 90 s): audio is cut into ~30 s chunks at
   the quietest 100 ms, and a chunk that reaches the generation limit is retried as halves while
-  they last at least 5 s. Retained pieces that reach the limit or still loop appear in
-  `recognitionIssues` with their recording ranges and count toward the existing warning.
+  they last at least 5 s. Retained pieces that reach the limit or still loop are counted in a
+  warning, once per cause and recording range when two windows overlap. Their positions stay
+  inside the speech worker (#568).
 - Chinese (`language="zh"`) is the default, as the model card recommends for Taiwan speech;
   it also keeps dense Chinese-English code-switching from being translated. A host may name
   the spoken language of a recording (`spokenLanguage`, 0.8.0); Japanese transcripts are then

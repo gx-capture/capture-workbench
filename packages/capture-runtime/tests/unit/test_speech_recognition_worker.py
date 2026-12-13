@@ -7,7 +7,6 @@ import pytest
 
 import capture_runtime.workers.speech_recognition_main as speech_main
 from capture_runtime.constants import RUNTIME_VERSION
-from capture_runtime.contracts import RecognitionIssue, RecognitionIssueCode, TimeLocator
 from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_content_allows_model,
@@ -211,7 +210,7 @@ def test_one_pass_worker_rejects_invalid_options_without_echoing_terms(
     assert "霧禾環" not in str(error.value)
 
 
-def test_one_pass_worker_reports_the_full_chunk_range_with_word_timestamps(
+def test_one_pass_worker_reports_the_chunk_count_with_word_timestamps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     model_root = tmp_path / "models"
@@ -227,12 +226,6 @@ def test_one_pass_worker_reports_the_full_chunk_range_with_word_timestamps(
 
     result = parse_run_result(payload)
     assert result.segments[0].words
-    assert result.recognition_issues == (
-        RecognitionIssue(
-            code=RecognitionIssueCode.GENERATION_LIMIT_REACHED,
-            locator=TimeLocator(start_ms=0, end_ms=1_000),
-        ),
-    )
     assert result.warnings == ("Speech recognition generation limit reached in 1 chunk(s).",)
 
 
@@ -379,7 +372,6 @@ def test_worker_cpu_content_loads_mini_on_cpu_even_when_fallback_is_disallowed(
     assert result["provenance"]["model"] == "tea-asr-1.1-mini"
     assert result["provenance"]["device"] == "cpu"
     assert result["warnings"] == []
-    assert result["recognitionIssues"] == []
 
 
 def test_worker_cpu_content_does_not_substitute_mini_for_the_primary_model(

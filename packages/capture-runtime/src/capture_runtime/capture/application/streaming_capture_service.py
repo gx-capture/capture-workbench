@@ -956,7 +956,6 @@ class StreamingCaptureService:
             suggested_requirement_ids=raw.suggested_requirement_ids,
             structuring_engine=None,
             warnings=raw.warnings,
-            recognition_issues=raw.recognition_issues,
             created_at=raw.created_at,
             completed_at=self._clock.now(),
         )

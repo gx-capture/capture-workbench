@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-The Workbench uses the recording functions of Capture Runtime 0.13.0. The
-contract and the runtime do not change.
-
+- **Breaking contract change (#568).** Removed `recognitionIssues` from
+  `RawCapture` and `CaptureDocument` and removed `RecognitionIssue` and
+  `RecognitionIssueCode` from both SDKs. The text and the number of the
+  `warnings` summary stay as they were. The Workbench still opens recordings
+  saved with the field.
 - Before adding Chinese recordings, a person can enter up to 20 terms the
   recordings may contain, one per line. They are stored with each recording
   added afterwards and sent as `expectedTerms`.

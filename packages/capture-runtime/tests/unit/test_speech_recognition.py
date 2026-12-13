@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from capture_runtime.contracts import RecognitionIssue, RecognitionIssueCode, TimeLocator
 from capture_runtime.processing_error import SpeechGpuUnavailable
+from capture_runtime.speech.domain.transcript.models import UnfinishedChunk
 from capture_runtime.speech.infrastructure import speech_recognition as speech
 from tests.speech_model_fakes import FakeModels, OutOfMemoryError, _Ids, adapter
 
@@ -336,12 +336,8 @@ def test_chunk_splitting_covers_audio_and_loop_retry_is_bounded(tmp_path, monkey
         80000,
     ]
     assert result.warning == "Speech recognition generation limit reached in 4 chunk(s)."
-    assert result.recognition_issues == tuple(
-        RecognitionIssue(
-            code=RecognitionIssueCode.REPETITION_STOPPED,
-            locator=TimeLocator(start_ms=start_ms, end_ms=start_ms + 5_000),
-        )
-        for start_ms in range(0, 20_000, 5_000)
+    assert result.unfinished_chunks == tuple(
+        UnfinishedChunk(True, start_ms, start_ms + 5_000) for start_ms in range(0, 20_000, 5_000)
     )
     assert len(result.segments) == 4
     assert [s.start_ms for s in result.segments] == [0, 5000, 10000, 15000]
@@ -360,7 +356,7 @@ def test_a_repeating_generation_stops_early_and_halves_its_chunk(tmp_path, monke
     assert requests[0] == 320000 and len(requests) == 3 and sum(requests[1:]) == 320000
     assert fake.generated == [speech.LOOP_REPEATS, 3, 3]
     assert result.warning is None
-    assert result.recognition_issues == ()
+    assert result.unfinished_chunks == ()
     assert len(result.segments) == 2
 
 

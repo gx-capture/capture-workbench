@@ -18,12 +18,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, Unpack, cast
 
-from capture_runtime.contracts import (
-    MAX_RECOGNITION_ISSUES,
-    RecognitionIssue,
-    RecognitionIssueCode,
-    TimeLocator,
-)
 from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.speech.application.use_cases import DetectRepetitionLoop, expected_terms_prompt
 from capture_runtime.speech.domain import (
@@ -33,7 +27,11 @@ from capture_runtime.speech.domain import (
     SpeechTranscriptSegment,
     SpeechWord,
 )
-from capture_runtime.speech.domain.transcript.models import SpeechRecognitionResult
+from capture_runtime.speech.domain.transcript.models import (
+    MAX_UNFINISHED_CHUNKS,
+    SpeechRecognitionResult,
+    UnfinishedChunk,
+)
 from capture_runtime.speech.infrastructure.japanese_kanji import TABLE as JAPANESE_KANJI
 from capture_runtime.worker_probe import (
     EngineProbe,
@@ -197,21 +195,6 @@ class _LoopStop:
             self.stopped = True
             return True
         return False
-
-
-def _recognition_issue(
-    start_sample: int, sample_count: int, *, repetition_stopped: bool
-) -> RecognitionIssue:
-    start_ms = round(start_sample * 1000 / SAMPLE_RATE)
-    end_ms = round((start_sample + sample_count) * 1000 / SAMPLE_RATE)
-    return RecognitionIssue(
-        code=(
-            RecognitionIssueCode.REPETITION_STOPPED
-            if repetition_stopped
-            else RecognitionIssueCode.GENERATION_LIMIT_REACHED
-        ),
-        locator=TimeLocator(start_ms=start_ms, end_ms=max(start_ms + 1, end_ms)),
-    )
 
 
 class _Background:
@@ -746,7 +729,7 @@ class TeaAsrAdapter:
             stage_ms["modelLoad"] = round((time.perf_counter() - started) * 1000)
             self._report_stage(speech_model_load_stage(device, "complete"))
             started = time.perf_counter()
-            pending, pieces, issues = _split_audio(audio)[::-1], [], []
+            pending, pieces, unfinished = _split_audio(audio)[::-1], [], []
             self._report_stage(speech_stage("transcription-call-start"))
             while pending:
                 check_cancel()
@@ -776,8 +759,12 @@ class TeaAsrAdapter:
                             [(start + offset, half) for offset, half in _halve(chunk)][::-1]
                         )
                         continue
-                    issues.append(
-                        _recognition_issue(start, len(chunk), repetition_stopped=loop.stopped)
+                    unfinished.append(
+                        UnfinishedChunk(
+                            loop.stopped,
+                            round(start * 1000 / SAMPLE_RATE),
+                            round((start + len(chunk)) * 1000 / SAMPLE_RATE),
+                        )
                     )
                 pieces.append(
                     (start, chunk, processor.decode(generated, return_format="parsed")[0])
@@ -874,5 +861,5 @@ class TeaAsrAdapter:
                 digest,
                 device_warning=warning,
                 stage_ms=stage_ms,
-                recognition_issues=tuple(issues[:MAX_RECOGNITION_ISSUES]),
+                unfinished_chunks=tuple(unfinished[:MAX_UNFINISHED_CHUNKS]),
             )

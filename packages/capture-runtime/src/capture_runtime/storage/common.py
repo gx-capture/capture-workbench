@@ -103,6 +103,7 @@ def project_stored_capture(payload: Any) -> Any:
     if not isinstance(payload, dict):
         return payload
     projected = payload.copy()
+    projected.pop("recognitionIssues", None)
     # A 0.10.x OCR projection wrote both old keys; a record with only one of
     # them, or with an old and a current key, is left as is and fails validation.
     if (

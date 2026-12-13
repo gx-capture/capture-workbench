@@ -85,7 +85,7 @@ class SpeechRecognitionWindowTranscriber:
                     expected_term_count=len(self._expected_terms or ()) or None,
                 ),
                 warnings=(result.device_warning,) if result.device_warning else (),
-                recognition_issues=result.recognition_issues,
+                unfinished_chunks=result.unfinished_chunks,
             )
         finally:
             path.unlink(missing_ok=True)
