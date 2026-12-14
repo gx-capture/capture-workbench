@@ -20,7 +20,7 @@
       "kind": "derived",
       "mediaType": "application/json",
       "path": "model/pipeline.json",
-      "sha256": "285eeb8bab4e012840b29c7fbd069144510983bd1adabb95a481b93f059fe0be"
+      "sha256": "a27ff01a56aa9a5b49209f802ebd9c093d22dfc933a2ca167f555196d517ac38"
     },
     {
       "bytes": 2157,
@@ -56,7 +56,7 @@
   "generator": "packages/capture-runtime/scripts/generate_text_recognition_sources.py",
   "licensePath": "licenses/LICENSE.txt",
   "noticePath": "licenses/NOTICE.txt",
-  "releaseVersion": "0.13.0",
+  "releaseVersion": "0.14.0",
   "sourceRepositories": {
     "ndlocrLite": "ndl-lab/ndlocr-lite",
     "paddleocrDetection": "PaddlePaddle/PP-OCRv6_medium_det_onnx",

@@ -1,11 +1,21 @@
 # Capture Workbench release runbook
 
-Current as of 2026-12-13. This is the operational procedure for publishing a
+Current as of 2026-12-14. This is the operational procedure for publishing a
 Capture Workbench release and moving its consumers. Workflow files remain the
 source of truth for inputs.
 
 ## Current state
 
+- **0.14.0** (minor, changes the contract) is being prepared: the located
+  recognition issues leave the contract (#568), long digital silence is
+  shortened (#570) and quiet speech raised (#529) before recognition, and
+  audio is decoded with PyAV 18.1.1. The contract-set SHA-256 becomes
+  `a60c281c787818dd392c828b14f056c32f29b16a9ebd976a0771a79fd55e8237` and the
+  capture document schema digest
+  `2af7b836b8f55415188e58618454492919ffb9c54bef4c263210b05dde49cb55`.
+  `runtimeApiVersion`, the contract-set version and the document
+  `schemaVersion` stay. Details are in "Preparing: 0.14.0" below and the
+  0.14.0 entry of `CHANGELOG.md`.
 - **0.13.0** (minor, changes the contract) is published through the full
   route (#553): Route A on 2026-12-12 (npm on GitHub Packages, PyPI,
   crates.io and the `v0.13.0` runtime release), then the release candidate
@@ -103,6 +113,29 @@ source of truth for inputs.
   `build-release-artifacts` also runs `verify-speech-recognition-cpu-boundary`.
   Push CI on `main` builds and probes it too. Size budgets still cover only
   the runtime executable and the NSIS installer.
+
+## Preparing: 0.14.0 (minor, changes the contract)
+
+- Model-source tag `capture-runtime-model-sources-v0.14.0` on `11fc732f` (OCR
+  profile `ocr-a27ff01a56aa9a5b`; the profile changed only because it carries
+  the release version).
+- The private speech fixture's normalized output hash is renewed with the
+  two-preflight procedure ("Manual runtime targets" below), because the
+  recognizer now gets raised audio (#529). Owner's consent of 2026-12-13.
+  Both preflights (2026-12-14) gave `38a787c2…`: `tea-asr-1.1` / `cuda`, 105
+  ordered segments, on the dedicated GPU. The transcript of 0.13.0 was
+  reproduced with its own worker (106 segments, the earlier frozen hash) and
+  compared: 6,370 characters became 6,695; no piece of more than 40 characters
+  is gone and two are new; over 15 characters, one is gone (19) and five are
+  new. Nobody checked how many of the added characters are correct.
+- Required because the speech worker changed: the full local model check
+  (`verify-release-model-candidate`) and both localhost real-engine journeys.
+  The manual `cpu` pack transcription runs against the runtime candidate.
+- Four pixel baselines of the packaged speech acceptance are renewed from one
+  complete run on 2026-12-14, approved by the owner. `asr-ready`,
+  `asr-done-row` and `asr-cancelled-row` show the two options added by #567.
+  `asr-result` is 56 px higher, because the test recording gives 5 rows
+  instead of 4 since quiet speech is raised (#529).
 
 ## Published: 0.13.0 (minor, changes the contract)
 
@@ -1206,3 +1239,7 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   download sizes, which differ between a local release build and the CI
   candidate (#497); check every compared screen for numbers that come from
   artifacts.
+- The packaged speech acceptance stopped once (2026-12-14) in a 5 s probe of
+  the page while the speech pack was being installed; the next run, without a
+  screen recording and with fewer other programs open, went through. The cause is
+  unknown, and no limit was changed.

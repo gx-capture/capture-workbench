@@ -2,37 +2,6 @@
 
 ## Unreleased
 
-- **Breaking contract change (#568).** Removed `recognitionIssues` from
-  `RawCapture` and `CaptureDocument` and removed `RecognitionIssue` and
-  `RecognitionIssueCode` from both SDKs. The text and the number of the
-  `warnings` summary stay as they were. The Workbench still opens recordings
-  saved with the field.
-- Capture Runtime shortens digital pauses longer than half a second to half a
-  second for recognition to reduce missed dialogue turns (#570). Timestamps
-  and progress refer to the original recording. Pauses with room noise stay
-  unchanged. A recording that is digital silence throughout completes without
-  loading a model.
-- Capture Runtime raises quiet speech before recognition, so that less of a
-  person far from the microphone is missing from the transcript (#529).
-  This improves `tea-asr-1.1`; `tea-asr-1.1-mini` can make more errors than
-  before. Transcribing an earlier recording again can give different text.
-- Capture Runtime and its recording workers use PyAV 18.1.1. Its authors
-  withdrew 18.1.0, which 0.13.0 ships, because of memory corruption when
-  decoding audio with custom channel layouts. Decoded audio is unchanged.
-- Before adding Chinese recordings, a person can enter up to 20 terms the
-  recordings may contain, one per line. They are stored with each recording
-  added afterwards and sent as `expectedTerms`.
-- Where a CUDA GPU is present and the installed speech content can use it, a
-  person can require the GPU for the recordings added next
-  (`requireSpeechRecognitionGpu`, off by default). When the GPU cannot be used,
-  the recording fails and the queue, History and the result page say what to do.
-  Start again keeps the choices stored with the recording.
-- When the answer to the start of a capture is lost, the Workbench deletes the
-  capture the runtime may have started by its request ID, then its ingestion.
-- A long failure text wraps inside the queue and History tables instead of
-  pushing the buttons out of view. In a window narrower than 768 px, History
-  leaves out the length and the date.
-
 ### Compatibility policy
 
 Capture Workbench follows an explicit 0.x compatibility policy:
@@ -51,6 +20,101 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
+
+## 0.14.0
+
+A minor release that changes the contract: captures no longer carry located
+recognition issues. Speech recognition misses fewer turns in recordings with
+long digital silence and less of a person far from the microphone, and audio is
+decoded with a PyAV release that is not withdrawn. The runtime and every host
+upgrade together.
+
+The contract set moves from
+`54733819653c89963b9e4041ba7cb7b8fb9f08b930af8303a95a963808aa5fe6` to
+`a60c281c787818dd392c828b14f056c32f29b16a9ebd976a0771a79fd55e8237`. The capture
+document schema moves from
+`86ce56148ed6d1461595c8fbea7b5d131d1a2037f75579e4d874ee5bad3279b2` to
+`2af7b836b8f55415188e58618454492919ffb9c54bef4c263210b05dde49cb55`.
+`schemaVersion` stays `"2"` and `runtimeApiVersion` stays `"2.0"`.
+
+The text recognition sources are pinned to the snapshot for
+`capture-runtime-model-sources-v0.14.0` (OCR profile `ocr-a27ff01a56aa9a5b`,
+since the profile carries the release version). The external model pins are
+unchanged. The expected transcript hash of the private speech fixture is
+renewed, because quiet speech is raised before recognition.
+
+### Breaking for clients and hosts: moving from 0.13.0
+
+- `recognitionIssues` is gone from `RawCapture` and `CaptureDocument`, and
+  `RecognitionIssue` and `RecognitionIssueCode` from both SDKs. Hosts that
+  submit structured documents no longer copy the list. The text and the number
+  of the `warnings` summary stay as they were. The Workbench still opens
+  recordings saved with the field (#568).
+- The runtime minor is 14. The Web Component requires the same runtime major
+  and minor at the readiness handshake, and the Python client requires a
+  runtime of exactly its own version, so a 0.13.x client refuses a 0.14.0
+  runtime and the 0.14.0 clients refuse a 0.13.x runtime.
+- The contract-set and capture-document digests move as above.
+
+### Speech recognition
+
+Transcribing an earlier recording again can give different text. There is no
+new option and no new warning. Both steps were judged on `tea-asr-1.1`, the
+model a machine with a suitable NVIDIA GPU uses, and apply to both models.
+
+- Digital pauses longer than half a second are shortened to half a second for
+  recognition (#570). Timestamps and progress refer to the original recording.
+  Pauses with room noise stay unchanged. A recording that is digital silence
+  throughout completes without loading a model.
+- Quiet speech is raised before recognition (#529). In eight synthetic
+  two-speaker dialogues whose second voice is 20 dB quieter, the character
+  error rate of `tea-asr-1.1` falls from 11.25 % to 4.96 %.
+- Both steps together, `tea-asr-1.1`: 13 synthetic dialogues with pauses of 2 s
+  keep 97.4 % of their characters instead of 92.4 % and miss none of 149 turns
+  instead of 7. In two published listening exams 3 of 466 script lines are
+  missing instead of 8; the mean recall of the lines stays about the same
+  (0.866 and 0.873).
+- What got worse: `tea-asr-1.1-mini` makes more errors when both voices are
+  equally loud (character error rate 7.50 % to 9.01 % on the 13 dialogues, 18
+  missing turns instead of 13). With `tea-asr-1.1` the first 25 minutes of one
+  exam lost two lines (mean recall 0.915 to 0.895).
+
+### Workbench
+
+- Before adding Chinese recordings, a person can enter up to 20 terms the
+  recordings may contain, one per line. They are stored with each recording
+  added afterwards and sent as `expectedTerms`.
+- Where a CUDA GPU is present and the installed speech content can use it, a
+  person can require the GPU for the recordings added next
+  (`requireSpeechRecognitionGpu`, off by default). When the GPU cannot be used,
+  the recording fails and the queue, History and the result page say what to do.
+  Start again keeps the choices stored with the recording.
+- When the answer to the start of a capture is lost, the Workbench deletes the
+  capture the runtime may have started by its request ID, then its ingestion.
+- A long failure text wraps inside the queue and History tables instead of
+  pushing the buttons out of view. In a window narrower than 768 px, History
+  leaves out the length and the date.
+
+### Dependencies
+
+- Capture Runtime and its recording workers use PyAV 18.1.1. Its authors
+  withdrew 18.1.0, which 0.13.0 ships, because of memory corruption when
+  decoding audio with custom channel layouts. Decoded audio is unchanged.
+
+### Consumers
+
+- Cert Prep and LAW pin the runtime, the Web Component
+  (`@gx-capture/capture-workbench-ui`), `@gx-capture/capture-runtime-client`,
+  Python's `capture-runtime-client` and `capture-sidecar-launcher` to 0.14.0
+  wherever used, and update both digests and their copies of
+  `capture-document-v2.schema.json`. Neither uses the removed field.
+
+### For maintainers
+
+- A pull request that changes only documents runs the checks that read
+  documents.
+- Opt-in speech benchmarks trace at which step a turn is lost (#570) and
+  compare ways of adjusting the level (#529). They are not run by CI.
 
 ## 0.13.0
 
