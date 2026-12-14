@@ -1,8 +1,8 @@
 # Where short turns are lost in two-speaker dialogue
 
 2026-12-09. Measurement for Capture Runtime issue #545. The measurements of
-2026-12-13 for two of its candidates, issues #556 and #557, follow the
-candidates.
+2026-12-13 for two of its candidates, issues #556 and #557, and for the effect of
+digital silence, issue #570, follow the candidates.
 
 ## Question
 
@@ -356,6 +356,76 @@ The owner decided on 2026-12-13 not to build a detector: how often such a
 warning is right in a real recording cannot be measured, so it would confuse
 more than it helps. The script was removed; commit `1c15bd59` has it and the
 full results.
+
+## Does digital silence between turns cost turns?
+
+2026-12-13. Measurement for issue #570. The gaps in these dialogues are exact
+silence: every sample is zero. Real rooms never are, but recordings of calls that
+send nothing while nobody speaks, edited recordings and listening exams hold such
+stretches: each exam measured has 120 to 196 of at least 1.5 s, two
+real meeting recordings have none. The question was whether the silence itself makes
+the recognizer leave out turns, and whether the runtime should shorten it.
+
+**The silence does it.** A dialogue of six turns was mixed with gaps of 200 ms to
+5 s, once as exact silence and once with noise 50 dB below the speech
+(`tea-asr-1.1`, `cuda`). With noise no turn was missing in any of the seven mixes.
+With exact silence none was missing up to 1 s, and one or two in each mix from 1.5 s.
+The words are already absent from the recognizer's raw text, so no later step
+drops them.
+
+**What the runtime does now.** Before recognition it shortens every stretch of
+digital silence longer than 500 ms to 500 ms, for both models, and maps all times
+back to the recording. "Shortened" below is this product code.
+
+**The results above stay.** At the planned gaps of the 13 dialogues (at most 2 s,
+most below 800 ms) the recognizer keeps 96.6 % of the characters and misses 7 turns,
+with the silence as it is and with it shortened. With every gap set to 2 s it is
+different:
+
+| 13 dialogues, all gaps 2 s, `tea-asr-1.1` | Characters kept | Missing turns of 149 |
+| --- | ---: | ---: |
+| Silence as it is | 92.4 % | 7 |
+| Shortened to 0.5 s | 97.5 % | 2 |
+| Chunks end at silences of 1 s or more | 97.5 % | 1 |
+
+With mini, shortening moved it from 86.7 % to 88.8 % (22 to 14 missing turns).
+
+**On real exams more lines are found, but not everywhere.** Two published listening
+exams (Japanese), `tea-asr-1.1`. A script line counts when at least one run of that
+part heard half of it or more, 466 lines in all; it is missing when a run has less than a
+fifth of it. The runs are these two and those of issue #529 on the same recordings. The
+second parts were run after the first parts had shown no gain:
+
+| | Lines | Mean recall, as it is -> shortened | Missing lines |
+| --- | ---: | ---: | ---: |
+| Exam 1, minutes 0 to 25 | 144 | 0.915 -> 0.897 | 0 -> 2 |
+| Exam 1, the rest | 102 | 0.838 -> 0.847 | 0 -> 0 |
+| Exam 2, minutes 0 to 25 | 126 | 0.886 -> 0.891 | 1 -> 0 |
+| Exam 2, the rest | 94 | 0.796 -> 0.846 | 7 -> 2 |
+| Together | 466 | 0.866 -> 0.874 | 8 -> 4 |
+
+Whole pieces move in both directions: the text with shortened silence lacks seven pieces of 30 characters or more that the original run had (474
+characters) and gains six (319). An earlier version of the same idea, which also
+shortened very quiet stretches that are not exact silence, gave 0.921 on the first part
+of exam 1 instead of 0.897. Shortening moves the chunk cuts and the content of every
+later chunk, and which stretch gets lost reacts to that as much as to the silence.
+
+Two other treatments were refuted:
+
+- **Filling the silence with quiet noise.** In the same mixes and two finished recordings the
+  original had 8 missing turns. Noise from -50 to -90 dBFS left 3 to 8, and one mix of
+  500 ms lost a turn it had kept before.
+- **Ending chunks at the silences.** Good on the dialogues, but on the first part of exam 1 the mean
+  recall fell to 0.907 with two missing lines, and 8 chunks reached the generation
+  limit.
+
+**Adopted, for both models.** The decision rests on `tea-asr-1.1`, the model a machine
+with a suitable GPU uses: the gain on dialogues with long gaps is clear, and over both
+exams fewer lines are missing. It has a price: one of the four exam parts got worse,
+and the characters in the longer pieces that are lost outnumber those won. What could
+be tried if a real recording shows this harm: treat only chunks that mostly consist of
+silence, so that other recordings keep their cuts. Real calls with such silence and
+known words were not at hand.
 
 ## Reproducing
 

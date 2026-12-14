@@ -32,6 +32,11 @@ from capture_runtime.speech.domain.transcript.models import (
     SpeechRecognitionResult,
     UnfinishedChunk,
 )
+from capture_runtime.speech.infrastructure.digital_pauses import (
+    SAMPLE_RATE,
+    SpeechTimeline,
+    shorten_digital_pauses,
+)
 from capture_runtime.speech.infrastructure.japanese_kanji import TABLE as JAPANESE_KANJI
 from capture_runtime.worker_probe import (
     EngineProbe,
@@ -45,8 +50,12 @@ from capture_runtime.worker_stage_policy import (
     speech_stage,
 )
 
-SAMPLE_RATE = 16_000
 ASR_CHUNK_SECONDS = 30
+# A chunk is cut at the quietest point within this distance of its full length.
+CHUNK_CUT_MARGIN_SECONDS = 5
+MAX_CHUNK_MS = (ASR_CHUNK_SECONDS + CHUNK_CUT_MARGIN_SECONDS) * 1000
+# After shortening, words on both sides of a longer pause are separate utterances.
+MAX_PAUSE_IN_SENTENCE_MS = 5_000
 RETRY_MIN_SECONDS = 5
 # A generation whose last LOOP_REPEATS patterns of up to LOOP_MAX_PERIOD tokens are the
 # same is stopped and treated as reaching the length limit. Greedy decoding that starts
@@ -252,6 +261,43 @@ def _asr_dtype(requested: str, device: str, torch: Any) -> str:
     return "float32"
 
 
+def _split_at_long_pauses(sentence: list[SpeechWord]) -> list[list[SpeechWord]]:
+    """End a sentence at a pause that only shortening brought into one chunk.
+
+    The recognizer often joins two utterances with a comma. Minutes apart they would be one
+    row. Two windows could also group them differently, and then both publish the later one,
+    because the middle of a sentence decides which window keeps it.
+    """
+    if len(sentence) == 1:
+        return [sentence]
+    pauses = [after.start_ms - before.end_ms for before, after in itertools.pairwise(sentence)]
+    widest = max(pauses)
+    length = max(word.end_ms for word in sentence) - sentence[0].start_ms
+    if widest <= MAX_PAUSE_IN_SENTENCE_MS and length <= MAX_CHUNK_MS:
+        return [sentence]
+    cut = pauses.index(widest) + 1
+    return [*_split_at_long_pauses(sentence[:cut]), *_split_at_long_pauses(sentence[cut:])]
+
+
+def _rows(
+    sentence: list[SpeechWord], audio: SpeechTimeline, *, keep_words: bool
+) -> list[SpeechTranscriptSegment]:
+    """The rows of one recognized sentence, in the time of the recording."""
+    rows = []
+    for words in _split_at_long_pauses(sentence) if audio.cuts else [sentence]:
+        start_ms = words[0].start_ms
+        end_ms = max(word.end_ms for word in words)
+        if audio.cuts and start_ms == end_ms:
+            # The split or the time map can leave a row without a length.
+            start_ms = min(start_ms, audio.duration_ms - 1)
+            end_ms = start_ms + 1
+        text = "".join(word.text for word in words).strip()
+        rows.append(
+            SpeechTranscriptSegment(start_ms, end_ms, text, tuple(words) if keep_words else ())
+        )
+    return rows
+
+
 def _quiet_point(audio: Any, left: int, right: int) -> int:
     """Quietest sample of the quietest 100 ms within audio[left:right]."""
     import numpy as np
@@ -278,7 +324,7 @@ def _split_audio(audio: Any) -> list[tuple[int, Any]]:
     limit = ASR_CHUNK_SECONDS * SAMPLE_RATE
     if len(audio) <= limit:
         return [(0, audio)]
-    expand = 5 * SAMPLE_RATE
+    expand = CHUNK_CUT_MARGIN_SECONDS * SAMPLE_RATE
     chunks, start = [], 0
     while len(audio) - start > limit:
         cut = start + limit
@@ -637,14 +683,18 @@ class TeaAsrAdapter:
         )
         if len(audio) * 1000 > self.max_duration_ms * SAMPLE_RATE:
             raise ValueError("Audio duration exceeds the configured limit.")
+        recording = shorten_digital_pauses(audio)
+        del audio
         self._report_stage(speech_stage("device-probe-start"))
         device = self._recognition_device()
         warning = None
         self._report_stage(speech_stage("device-probe-complete"))
+        if recording.silent:
+            return self._silent_result(recording.duration_ms, device, should_cancel)
         if device == "cuda":
             try:
                 return self._attempt(
-                    audio,
+                    recording,
                     device,
                     torch,
                     transformers,
@@ -664,7 +714,7 @@ class TeaAsrAdapter:
                     raise error from None
             self._report_stage(speech_stage("gpu-fallback"))
         return self._attempt(
-            audio,
+            recording,
             "cpu",
             torch,
             transformers,
@@ -673,9 +723,34 @@ class TeaAsrAdapter:
             **request_options,
         )
 
+    def _silent_result(
+        self, duration_ms: int, device: str, should_cancel: Callable[[], bool]
+    ) -> SpeechRecognitionResult:
+        if should_cancel():
+            raise InterruptedError("Speech recognition was cancelled.")
+        selected, identity = self._selection()
+        digest = self._read_digest(selected, self._digest_job(selected))
+        if should_cancel():
+            raise InterruptedError("Speech recognition was cancelled.")
+        self._report_stage(speech_output_stage(False))
+        self._progress(duration_ms, duration_ms)
+        return SpeechRecognitionResult((), duration_ms, device, identity, digest, silent=True)
+
+    def _digest_job(self, selected: str) -> _Background:
+        if selected not in self._digests:
+            self._digests[selected] = _Background(lambda: self._model_digest(selected))
+        return self._digests[selected]
+
+    def _read_digest(self, selected: str, job: _Background) -> str:
+        try:
+            return cast(str, job.result())
+        except BaseException:
+            self._digests.pop(selected, None)
+            raise
+
     def _attempt(
         self,
-        audio: Any,
+        audio: SpeechTimeline,
         device: str,
         torch: Any,
         transformers: Any,
@@ -699,13 +774,9 @@ class TeaAsrAdapter:
             stage_ms: dict[str, int] = {}
             selected, identity = self._selection()
             dtype = getattr(torch, _asr_dtype("auto", device, torch))
-            duration_ms = round(len(audio) / SAMPLE_RATE * 1000)
+            duration_ms = audio.duration_ms
             check_cancel()
-            digest_job = self._digests.get(selected)
-            if digest_job is None:
-                digest_job = self._digests[selected] = _Background(
-                    lambda: self._model_digest(selected)
-                )
+            digest_job = self._digest_job(selected)
             self._report_stage(speech_model_load_stage(device, "start"))
             started = time.perf_counter()
 
@@ -729,7 +800,7 @@ class TeaAsrAdapter:
             stage_ms["modelLoad"] = round((time.perf_counter() - started) * 1000)
             self._report_stage(speech_model_load_stage(device, "complete"))
             started = time.perf_counter()
-            pending, pieces, unfinished = _split_audio(audio)[::-1], [], []
+            pending, pieces, unfinished = _split_audio(audio.samples)[::-1], [], []
             self._report_stage(speech_stage("transcription-call-start"))
             while pending:
                 check_cancel()
@@ -762,14 +833,15 @@ class TeaAsrAdapter:
                     unfinished.append(
                         UnfinishedChunk(
                             loop.stopped,
-                            round(start * 1000 / SAMPLE_RATE),
-                            round((start + len(chunk)) * 1000 / SAMPLE_RATE),
+                            audio.milliseconds(start),
+                            audio.milliseconds(start + len(chunk), end=True),
                         )
                     )
                 pieces.append(
                     (start, chunk, processor.decode(generated, return_format="parsed")[0])
                 )
-                self._progress(round((start + len(chunk)) / SAMPLE_RATE * 500), duration_ms)
+                done_seconds = audio.original(start + len(chunk), end=True) / SAMPLE_RATE
+                self._progress(round(done_seconds * 500), duration_ms)
             stage_ms["transcription"] = round((time.perf_counter() - started) * 1000)
             self._report_stage(speech_stage("transcription-call-complete"))
             # Release this window's inputs and token tensor before alignment. The
@@ -829,30 +901,18 @@ class TeaAsrAdapter:
                 aligned = _aligned_pieces(text, [item["text"] for item in items])
                 sentence: list[SpeechWord] = []
                 for index, (item, piece) in enumerate(zip(items, aligned, strict=True)):
-                    begin = min(offset + item["start_time"], chunk_end)
-                    end = min(offset + item["end_time"], chunk_end)
-                    sentence.append(
-                        SpeechWord(round(begin * 1000), round(max(begin, end) * 1000), piece)
-                    )
+                    begin = offset + item["start_time"]
+                    end = offset + item["end_time"]
+                    sentence.append(SpeechWord(*audio.word_times(begin, end, chunk_end), piece))
                     if piece.rstrip().endswith(SENTENCE_ENDINGS) or index == len(items) - 1:
-                        segments.append(
-                            SpeechTranscriptSegment(
-                                sentence[0].start_ms,
-                                max(word.end_ms for word in sentence),
-                                "".join(word.text for word in sentence).strip(),
-                                tuple(sentence) if self.word_timestamps else (),
-                            )
-                        )
+                        segments.extend(_rows(sentence, audio, keep_words=self.word_timestamps))
                         sentence = []
-                self._progress(round(duration_ms / 2 + chunk_end * 500), duration_ms)
+                done_seconds = audio.original(start + len(chunk), end=True) / SAMPLE_RATE
+                self._progress(round(duration_ms / 2 + done_seconds * 500), duration_ms)
             stage_ms["alignment"] = round((time.perf_counter() - started) * 1000)
             check_cancel()
             self._report_stage(speech_output_stage(bool(segments)))
-            try:
-                digest = digest_job.result()
-            except BaseException:
-                self._digests.pop(selected, None)
-                raise
+            digest = self._read_digest(selected, digest_job)
             return SpeechRecognitionResult(
                 tuple(segments),
                 duration_ms,

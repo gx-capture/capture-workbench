@@ -7,6 +7,11 @@
   `RecognitionIssueCode` from both SDKs. The text and the number of the
   `warnings` summary stay as they were. The Workbench still opens recordings
   saved with the field.
+- Capture Runtime shortens digital pauses longer than half a second to half a
+  second for recognition to reduce missed dialogue turns (#570). Timestamps
+  and progress refer to the original recording. Pauses with room noise stay
+  unchanged. A recording that is digital silence throughout completes without
+  loading a model.
 - Before adding Chinese recordings, a person can enter up to 20 terms the
   recordings may contain, one per line. They are stored with each recording
   added afterwards and sent as `expectedTerms`.
