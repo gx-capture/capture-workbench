@@ -16,6 +16,9 @@
   person far from the microphone is missing from the transcript (#529).
   This improves `tea-asr-1.1`; `tea-asr-1.1-mini` can make more errors than
   before. Transcribing an earlier recording again can give different text.
+- Capture Runtime and its recording workers use PyAV 18.1.1. Its authors
+  withdrew 18.1.0, which 0.13.0 ships, because of memory corruption when
+  decoding audio with custom channel layouts. Decoded audio is unchanged.
 - Before adding Chinese recordings, a person can enter up to 20 terms the
   recordings may contain, one per line. They are stored with each recording
   added afterwards and sent as `expectedTerms`.
