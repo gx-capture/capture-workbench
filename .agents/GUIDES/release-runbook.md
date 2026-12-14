@@ -131,8 +131,11 @@ source of truth for inputs.
 - Required because the speech worker changed: the full local model check
   (`verify-release-model-candidate`) and both localhost real-engine journeys.
   The manual `cpu` pack transcription runs against the runtime candidate.
-- The baseline `asr-ready` of the packaged acceptance shows the two options
-  added by #567.
+- Four pixel baselines of the packaged speech acceptance are renewed from one
+  complete run on 2026-12-14, approved by the owner. `asr-ready`,
+  `asr-done-row` and `asr-cancelled-row` show the two options added by #567.
+  `asr-result` is 56 px higher, because the test recording gives 5 rows
+  instead of 4 since quiet speech is raised (#529).
 
 ## Published: 0.13.0 (minor, changes the contract)
 
@@ -1236,3 +1239,7 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   download sizes, which differ between a local release build and the CI
   candidate (#497); check every compared screen for numbers that come from
   artifacts.
+- The packaged speech acceptance stopped once (2026-12-14) in a 5 s probe of
+  the page while the speech pack was being installed; the next run, without a
+  screen recording and with fewer other programs open, went through. The cause is
+  unknown, and no limit was changed.
