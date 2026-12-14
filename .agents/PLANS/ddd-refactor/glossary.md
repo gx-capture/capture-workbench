@@ -80,7 +80,7 @@
 | --- | --- | --- |
 | 語音辨識結果 | `SpeechRecognitionResult` | Adapter 交回的逐字稿、裝置、模型與耗時；由轉寫用例轉成聚合。 |
 | 分窗逐字稿 | `WindowTranscript` | 單一音訊窗的辨識片段、引擎與警告。 |
-| 分窗逐字稿片段 | `WindowTranscriptSegment` | 音訊窗內的文字與時間範圍。 |
+| 分窗逐字稿片段 | `WindowTranscriptSegment` | 音訊窗內一句的文字、時間範圍與詞。 |
 | 說話者分離結果 | `DiarizationResult` | Worker 解碼後的說話者片段、裝置、模型與耗時。 |
 
 ## 領域錯誤與正式政策

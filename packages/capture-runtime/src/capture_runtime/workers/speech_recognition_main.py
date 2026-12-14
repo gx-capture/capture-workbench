@@ -411,6 +411,8 @@ def _session() -> None:
         prefer_gpu=os.environ.get("CAPTURE_SESSION_PREFER_GPU", "1") == "1",
         allow_cpu_fallback=os.environ.get("CAPTURE_SESSION_ALLOW_CPU_FALLBACK", "1") == "1",
         max_duration_ms=8 * 60 * 60 * 1000,
+        # The session joins the windows by their words.
+        word_timestamps=True,
         stage_reporter=_report_stage,
     )
     _import_speech_runtime()

@@ -68,7 +68,7 @@ MAX_DURATION_MS = 30 * 60 * 1000
 REPORT_FILES = ("speech-dialogue.json", "speech-dialogue.md", "speech-dialogue-error.log")
 CONDITION_NOTES = {
     "A": "Whole-file recognition, the diarization worker's turns, and speaker rows.",
-    "B": "120 s windows with 30 s overlap and midpoint stitching, no speakers.",
+    "B": "120 s windows with 30 s overlap, joined like a capture without speakers.",
     "C": "Each trimmed utterance recognized alone.",
     "D": "Condition A words assigned to reference turns.",
 }
@@ -115,7 +115,7 @@ def join_warnings(*warnings: str | None) -> str | None:
 
 
 def window_boundaries(windows: Sequence[tuple[int, int]], cuts: Sequence[int]) -> list[int]:
-    """Interior window edges, the midpoints where overlaps are split, and chunk cuts."""
+    """Interior window edges, the middle of each overlap, and chunk cuts."""
     if not windows:
         return []
     duration = max(end for _start, end in windows)
@@ -413,8 +413,8 @@ def score_assigned(
 def windowed_rows(
     adapter: TeaAsrAdapter, source: Path, temp_dir: Path, chunks: BoundaryDecoder
 ) -> tuple[list[dict[str, Any]], list[int], str | None, Any]:
-    """Run the production window decoder and stitch its transcripts."""
-    adapter.word_timestamps = False
+    """Run the production window decoder and join its transcripts."""
+    adapter.word_timestamps = True
     transcriber = SpeechRecognitionWindowTranscriber(adapter, temp_dir=temp_dir)
     session = ProgressiveAudioSession(transcriber=transcriber)
     decoder = PyAVFileDecoder(

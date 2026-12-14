@@ -75,7 +75,7 @@ class SpeechRecognitionWindowTranscriber:
                 self._stage_ms[stage] = self._stage_ms.get(stage, 0) + milliseconds
             return WindowTranscript(
                 segments=tuple(
-                    WindowTranscriptSegment(item.start_ms, item.end_ms, item.text)
+                    WindowTranscriptSegment(item.start_ms, item.end_ms, item.text, item.words)
                     for item in result.segments
                 ),
                 extraction_engine=CaptureEngine(

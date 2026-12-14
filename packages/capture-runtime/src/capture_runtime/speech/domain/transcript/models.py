@@ -7,6 +7,7 @@ from dataclasses import dataclass
 LOOP_REPEATS = 32
 LOOP_MAX_PERIOD = 16
 MAX_UNFINISHED_CHUNKS = 1_000
+SENTENCE_ENDINGS = ("。", "！", "？", "!", "?", "；", ";", "…", ".")
 
 
 @dataclass(frozen=True, slots=True)

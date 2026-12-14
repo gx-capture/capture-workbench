@@ -21,6 +21,16 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+### Speech recognition
+
+- Recordings transcribed without speaker identification no longer lose or
+  repeat text where two 120 second windows meet (#575). Whole sentences decided
+  which window published the overlap, and a window that starts inside a turn
+  often writes its first 30 seconds as one sentence. The windows now meet at
+  the words both of them wrote. Transcribing an earlier recording longer than
+  two minutes again can give different text. The contract, the recognition time
+  and recordings with speaker identification are unchanged.
+
 ## 0.14.0
 
 A minor release that changes the contract: captures no longer carry located

@@ -29,6 +29,7 @@ from capture_runtime.speech.domain import (
 )
 from capture_runtime.speech.domain.transcript.models import (
     MAX_UNFINISHED_CHUNKS,
+    SENTENCE_ENDINGS,
     SpeechRecognitionResult,
     UnfinishedChunk,
 )
@@ -70,7 +71,6 @@ RETRY_MIN_SECONDS = 5
 # that changes when the chunk is halved, not what it reads.
 LOOP_REPEATS = LOOP_REPEATS
 LOOP_MAX_PERIOD = LOOP_MAX_PERIOD
-SENTENCE_ENDINGS = ("。", "！", "？", "!", "?", "；", ";", "…", ".")
 ASR_KEY_MAPPING = {
     r"^thinker\.audio_tower\.proj1\.": "model.multi_modal_projector.linear_1.",
     r"^thinker\.audio_tower\.proj2\.": "model.multi_modal_projector.linear_2.",
