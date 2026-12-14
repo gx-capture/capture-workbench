@@ -181,6 +181,10 @@ def _probe(request: WorkerRequestModel) -> dict[str, Any]:
             importlib.util.find_spec(item) is not None
             for item in ("torch", "transformers", "librosa", "numpy", "av")
         )
+        if ready:
+            from capture_runtime.speech.infrastructure.speech_level import can_raise_quiet_speech
+
+            ready = can_raise_quiet_speech()
         return {
             "ready": ready,
             "codeReady": ready,

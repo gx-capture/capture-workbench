@@ -3,6 +3,7 @@
 Pass --audio-dir with dialogue.txt and part-01-A.wav etc., --model-dir and
 --output (a directory). Repeat --variant to combine controls. --recording
 adds a finished mix of the same turns. Isolation uses the original parts once.
+Quiet speech is not raised here, so only the silence differs between the variants.
 """
 
 from __future__ import annotations
@@ -151,6 +152,7 @@ def measure(
     with (
         patch.object(adapter, "_decoder", lambda *_a, **_kw: audio),
         patch.object(speech, "shorten_digital_pauses", lambda _audio: timeline),
+        patch.object(speech, "raise_quiet_speech", lambda samples: samples),
         patch.object(adapter, "_resident", trace.models),
         patch.object(speech, "_aligned_pieces", trace.aligned),
     ):

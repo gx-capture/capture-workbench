@@ -40,7 +40,7 @@ from capture_runtime.speech.infrastructure.speech_session import (
     encode_control,
     encode_credit,
 )
-from tests.speech_model_fakes import FakeModels, adapter, model_tree
+from tests.speech_model_fakes import AUDIO, FakeModels, adapter, model_tree
 
 
 class FakeBackend:
@@ -136,9 +136,7 @@ def test_progressive_completion_carries_the_chunk_count_to_raw_capture(
     fake = FakeModels(monkeypatch)
     fake.hit_limit = lambda _samples: True
     fake.transcript = transcript
-    transcriber = SpeechRecognitionWindowTranscriber(
-        adapter(tmp_path, fake, audio=[0.25] * 16_000), temp_dir=tmp_path
-    )
+    transcriber = SpeechRecognitionWindowTranscriber(adapter(tmp_path, fake), temp_dir=tmp_path)
     backend = ProgressiveSpeechWorkerBackend(
         lambda _metadata: ProgressiveAudioSession(transcriber=transcriber)
     )
@@ -257,7 +255,7 @@ def test_progressive_session_prompts_every_window_and_clears_terms_on_reuse(
                 model_path,
                 torch_module=fake._torch(),
                 transformers_module=fake._transformers(),
-                decoder=lambda *_args, **_kwargs: [0.25] * 16_000,
+                decoder=lambda *_args, **_kwargs: AUDIO,
                 **kwargs,
             )
 

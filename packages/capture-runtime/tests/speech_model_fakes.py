@@ -11,9 +11,11 @@ import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
+
 from capture_runtime.speech.infrastructure import speech_recognition as backends
 
-AUDIO = [0.25] * 16_000
+AUDIO = np.full(16_000, 0.25, dtype=np.float32)
 
 
 class OutOfMemoryError(RuntimeError):
@@ -265,6 +267,6 @@ def adapter(root, fake, *, audio=None, **options):
         max_duration_ms=120_000,
         torch_module=fake._torch(),
         transformers_module=fake._transformers(),
-        decoder=lambda *a, **k: AUDIO if audio is None else audio,
+        decoder=lambda *a, **k: np.asarray(AUDIO if audio is None else audio, dtype=np.float32),
         **options,
     )

@@ -5,6 +5,7 @@ import wave
 from array import array
 from pathlib import Path
 
+import av
 import numpy as np
 import pytest
 
@@ -15,6 +16,7 @@ from capture_runtime.speech.infrastructure.progressive_audio import DecodedAudio
 from capture_runtime.speech.infrastructure.progressive_speech import (
     SpeechRecognitionWindowTranscriber,
 )
+from capture_runtime.speech.infrastructure.speech_level import raise_quiet_speech
 from tests.speech_model_fakes import FakeModels, OutOfMemoryError, _Ids, adapter
 
 
@@ -65,16 +67,51 @@ def test_cut_and_progress_after_a_long_pause_use_original_time(tmp_path, monkeyp
     assert progress == [(24750, 54000), (27000, 54000), (51750, 54000), (54000, 54000)]
 
 
-def test_room_noise_reaches_both_models_unchanged(tmp_path, monkeypatch):
-    audio = np.linspace(0.001, 0.2, 16000, dtype=np.float32)
-    before = audio.tobytes()
+def test_both_models_hear_raised_speech_cut_where_the_recording_is_quiet(tmp_path, monkeypatch):
+    # The recording is quietest at 28 s. After the level is raised, it is quietest at 32 s.
+    audio = np.tile(np.array([0.2, -0.2], dtype=np.float32), 20 * 16000)
+    audio[28 * 16000 : 29 * 16000] *= 0.05
+    audio[32 * 16000 : 33 * 16000] *= 0.1
+    before = audio.copy()
+
+    def raise_level(samples):
+        raised = samples.copy()
+        raised[28 * 16000 : 29 * 16000] *= 20
+        return raised
+
+    monkeypatch.setattr(speech, "raise_quiet_speech", raise_level)
     fake = FakeModels(monkeypatch)
-    result = adapter(tmp_path, fake, audio=audio).transcribe(
+    adapter(tmp_path, fake, audio=audio).transcribe(
         tmp_path / "source.wav", should_cancel=lambda: False
     )
-    assert fake.recognition_audio[0] is fake.alignment_audio[0] is audio
-    assert audio.tobytes() == before
-    assert (result.segments[0].start_ms, result.segments[0].end_ms) == (0, 200)
+    heard = fake.recognition_audio
+    assert 28 * 16000 <= len(heard[0]) < 29 * 16000
+    np.testing.assert_array_equal(np.concatenate(heard), raise_level(audio))
+    for aligned, recognized in zip(fake.alignment_audio, heard, strict=True):
+        assert aligned is recognized
+    np.testing.assert_array_equal(audio, before)
+
+
+def test_a_dithered_pause_is_shortened_before_quiet_speech_is_raised(tmp_path, monkeypatch):
+    # Raised first, the single steps of the dither would no longer count as silence.
+    tone = 0.05 * np.sin(np.arange(1, 16001) / 5).astype(np.float32)
+    dither = np.tile(np.array([1, -1], dtype=np.float32) / 32768, 16000)
+    fake = FakeModels(monkeypatch)
+    result = adapter(tmp_path, fake, audio=np.r_[tone, dither, tone]).transcribe(
+        tmp_path / "source.wav", should_cancel=lambda: False
+    )
+    (heard,) = fake.recognition_audio
+    np.testing.assert_array_equal(heard, raise_quiet_speech(np.r_[tone, dither[:8000], tone]))
+    assert np.max(np.abs(heard)) > 0.5
+    assert result.duration_ms == 4000
+
+
+def test_missing_speech_filter_fails_the_probe(tmp_path, monkeypatch):
+    filters = av.filter.filters_available - {"speechnorm"}
+    monkeypatch.setattr(av.filter, "filters_available", filters)
+    probe = adapter(tmp_path, FakeModels(monkeypatch)).probe()
+    assert not probe.ready
+    assert "speechnorm" in probe.detail
 
 
 def test_retry_at_splice_maps_the_two_chunk_edges_to_opposite_sides(tmp_path, monkeypatch):
@@ -82,6 +119,7 @@ def test_retry_at_splice_maps_the_two_chunk_edges_to_opposite_sides(tmp_path, mo
     fake.hit_limit = lambda _samples: True
     monkeypatch.setattr(speech, "_quiet_point", lambda samples, *_: len(samples) // 2)
     sound = np.ones(76000, dtype=np.float32)
+    monkeypatch.setattr(speech, "raise_quiet_speech", lambda samples: samples * 0.5)
     audio = np.r_[sound, np.zeros(40000), sound]
     fake.transcript = "甲乙"
     fake.alignment = [
@@ -92,6 +130,12 @@ def test_retry_at_splice_maps_the_two_chunk_edges_to_opposite_sides(tmp_path, mo
         tmp_path / "source.wav", should_cancel=lambda: False
     )
     assert [len(chunk) for chunk in fake.recognition_audio] == [160000, 80000, 80000]
+    # The halves are raised once, with the recording.
+    whole, left, right = fake.recognition_audio
+    np.testing.assert_array_equal(np.concatenate([left, right]), whole)
+    assert whole[0] == 0.5
+    for aligned, request in zip(fake.alignment_audio, fake.recognition_audio[1:], strict=True):
+        assert aligned is request
     assert result.warning == "Speech recognition generation limit reached in 2 chunk(s)."
     assert result.unfinished_chunks == (
         UnfinishedChunk(False, 0, 5000),
@@ -368,8 +412,13 @@ def test_cuda_failure_retries_the_same_checkpoint_on_cpu(tmp_path, monkeypatch, 
     # 2026-11-04: a GPU failure uses CPU. The checkpoint stays TEA-ASR 1.1.
     fake = FakeModels(monkeypatch)
     fake.failures[(engine, "inference")] = RuntimeError("CUDA out of memory private/path")
-    recognizer = adapter(tmp_path, fake)
+    audio = np.tile(np.array([0.002, -0.002], dtype=np.float32), 8000)
+    recognizer = adapter(tmp_path, fake, audio=audio)
     result = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+    gpu, cpu = fake.recognition_audio
+    assert gpu.base is cpu.base is not None  # Raised once, for both attempts.
+    np.testing.assert_array_equal(gpu, cpu)
+    assert np.max(np.abs(cpu)) > np.max(np.abs(audio))
     assert [Path(e[2]).name for e in fake.loads("asr")] == ["primary", "primary"]
     assert fake.devices("asr") == ["cuda", "cpu"]
     assert fake.loads("asr")[-1][3]["dtype"] == "float32"
