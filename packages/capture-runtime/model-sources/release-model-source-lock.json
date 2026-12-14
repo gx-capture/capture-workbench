@@ -17,21 +17,21 @@
       "licenseBytes": 1087,
       "licensePath": "licenses/LICENSE.txt",
       "licenseSha256": "20d8153042f147e730a2265e35e3862f8d1ad67b5f6804d44fb81e7dfbc5818b",
-      "licenseUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/eaf8a24d0cfed4398b13eea98a083b0b142aec2b/packages/capture-runtime/model-sources/text-recognition/licenses/LICENSE.txt",
+      "licenseUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/11fc732f9d91db5a0a65d5d0dc7d0d36103a6937/packages/capture-runtime/model-sources/text-recognition/licenses/LICENSE.txt",
       "mediaType": "image/png",
       "noticeBytes": 304,
       "noticePath": "licenses/NOTICE.txt",
       "noticeSha256": "e8d7eab24c7f7ee0f93daf8945f649933e024071473d6506d8af6656a4ad2b2d",
-      "noticeUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/eaf8a24d0cfed4398b13eea98a083b0b142aec2b/packages/capture-runtime/model-sources/text-recognition/licenses/NOTICE.txt",
+      "noticeUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/11fc732f9d91db5a0a65d5d0dc7d0d36103a6937/packages/capture-runtime/model-sources/text-recognition/licenses/NOTICE.txt",
       "owner": "gx-capture/capture-workbench",
       "pdfBytes": 2421,
       "pdfSha256": "5eec85d2b2e98e06577cb5310d1b3037ca26f03d06d85a292ae78b68d4c57f30",
-      "pdfUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/eaf8a24d0cfed4398b13eea98a083b0b142aec2b/packages/capture-runtime/model-sources/text-recognition/fixtures/ocr-scanned.pdf",
+      "pdfUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/11fc732f9d91db5a0a65d5d0dc7d0d36103a6937/packages/capture-runtime/model-sources/text-recognition/fixtures/ocr-scanned.pdf",
       "redistributable": true,
-      "revision": "eaf8a24d0cfed4398b13eea98a083b0b142aec2b",
+      "revision": "11fc732f9d91db5a0a65d5d0dc7d0d36103a6937",
       "sha256": "7d61f4835837c4c387a0d46c4f21f7442fe22aab3f14f330b86f6857f5f3bc82",
       "spdx": "MIT",
-      "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/eaf8a24d0cfed4398b13eea98a083b0b142aec2b/packages/capture-runtime/model-sources/text-recognition/fixtures/ocr-reference.png"
+      "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/11fc732f9d91db5a0a65d5d0dc7d0d36103a6937/packages/capture-runtime/model-sources/text-recognition/fixtures/ocr-reference.png"
     },
     {
       "bytes": 39199307,
@@ -52,10 +52,10 @@
     }
   ],
   "lockVersion": "2",
-  "releaseVersion": "0.13.0",
+  "releaseVersion": "0.14.0",
   "requirements": [
     {
-      "artifactVersion": "0.13.0",
+      "artifactVersion": "0.14.0",
       "entryPoint": "model",
       "files": [
         {
@@ -148,7 +148,7 @@
               "model/vertical/parseq-ndl-24x384-50-tiny-300epoch-tegaki3-r8data-202604.onnx",
               "model/vertical/parseq-ndl-24x768-100-tiny-153epoch-tegaki3-r8data-202604.onnx"
             ],
-            "sourceCommit": "eaf8a24d0cfed4398b13eea98a083b0b142aec2b",
+            "sourceCommit": "11fc732f9d91db5a0a65d5d0dc7d0d36103a6937",
             "toolVersions": {
               "generator": "text-recognition-source-v2",
               "python": "3.13.14"
@@ -160,10 +160,10 @@
           "owner": "gx-capture/capture-workbench",
           "path": "model/pipeline.json",
           "redirectHosts": [],
-          "revision": "eaf8a24d0cfed4398b13eea98a083b0b142aec2b",
-          "sha256": "285eeb8bab4e012840b29c7fbd069144510983bd1adabb95a481b93f059fe0be",
+          "revision": "11fc732f9d91db5a0a65d5d0dc7d0d36103a6937",
+          "sha256": "a27ff01a56aa9a5b49209f802ebd9c093d22dfc933a2ca167f555196d517ac38",
           "spdx": "MIT",
-          "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/eaf8a24d0cfed4398b13eea98a083b0b142aec2b/packages/capture-runtime/model-sources/text-recognition/model/pipeline.json"
+          "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/11fc732f9d91db5a0a65d5d0dc7d0d36103a6937/packages/capture-runtime/model-sources/text-recognition/model/pipeline.json"
         },
         {
           "bytes": 76554979,
@@ -218,16 +218,16 @@
           "owner": "gx-capture/capture-workbench",
           "path": "provenance/text-recognition.json",
           "redirectHosts": [],
-          "revision": "eaf8a24d0cfed4398b13eea98a083b0b142aec2b",
-          "sha256": "078f42f5e98ee5f29a7706369b50e6d0344d760f9222078d765e88b83b0da9da",
+          "revision": "11fc732f9d91db5a0a65d5d0dc7d0d36103a6937",
+          "sha256": "43f3dde82bd0fb1af61cfcdb2584f4240261ebb94f05cb4895ba628040499c7c",
           "spdx": "MIT",
-          "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/eaf8a24d0cfed4398b13eea98a083b0b142aec2b/packages/capture-runtime/model-sources/text-recognition/provenance/text-recognition.json"
+          "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/11fc732f9d91db5a0a65d5d0dc7d0d36103a6937/packages/capture-runtime/model-sources/text-recognition/provenance/text-recognition.json"
         }
       ],
       "requirementId": "text-recognition"
     },
     {
-      "artifactVersion": "0.13.0",
+      "artifactVersion": "0.14.0",
       "entryPoint": "model",
       "files": [
         {
@@ -722,7 +722,7 @@
       "requirementId": "speech-recognition"
     },
     {
-      "artifactVersion": "0.13.0",
+      "artifactVersion": "0.14.0",
       "entryPoint": "model",
       "files": [
         {
@@ -801,7 +801,7 @@
       "requirementId": "speaker-diarization"
     },
     {
-      "artifactVersion": "0.13.0",
+      "artifactVersion": "0.14.0",
       "entryPoint": "model",
       "files": [
         {
