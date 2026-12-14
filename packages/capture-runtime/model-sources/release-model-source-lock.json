@@ -1,6 +1,6 @@
 {
   "approval": {
-    "approvedAt": "2026-10-25T08:54:55.000Z",
+    "approvedAt": "2026-12-14T01:25:55.000Z",
     "approvedBy": "MSI\\guanxin",
     "blockers": [],
     "status": "approved"
@@ -38,7 +38,7 @@
       "expectedDevice": "cuda",
       "expectedEngine": "speech-recognition",
       "expectedModel": "tea-asr-1.1",
-      "expectedNormalizedOutputSha256": "73cd4c6c6090edbd7530272337bc2144171ad45f710657bb5ec8adfcaee5eaf4",
+      "expectedNormalizedOutputSha256": "38a787c23e38daf883ace80818a111fc9fed326b4da0060c89de9a16eee88d4c",
       "expectedSegmentCount": {
         "maximum": 10000,
         "minimum": 1
