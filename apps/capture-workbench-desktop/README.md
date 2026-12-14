@@ -80,7 +80,7 @@ comparison to match and every cleanup check to pass.
 Inputs (private files stay outside the repositories and are never uploaded):
 
 - `CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT` is required for both OCR and ASR. Choose a
-  short parent directory such as `C:\cwr`. Each run creates and removes its own
+  short parent directory such as `C:\short-run-root`. Each run creates and removes its own
   subdirectory for app data, engines and the engine cache. The generated
   subdirectory path must be at most 40 characters because engine workers load
   only from paths shorter than Windows MAX_PATH.
@@ -104,7 +104,7 @@ that release's worker archives from a loopback mirror. Set
 staging and the worker mirror:
 
 ```powershell
-$env:CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT = 'C:\cw163'
+$env:CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT = 'C:\short-run-root'
 $env:CAPTURE_REAL_DESKTOP_OCR_PDF = 'C:\private\scan.pdf'
 $env:CAPTURE_REAL_DESKTOP_ASR_RECORDING = 'C:\private\excerpt.m4a'
 corepack pnpm nx run capture-workbench-desktop:review-packaged-real-screenshots
@@ -155,7 +155,7 @@ corepack pnpm nx run capture-workbench-desktop:build-acceptance
 $env:CAPTURE_RUNTIME_CANDIDATE_ROOT = '<candidate>'
 $env:CAPTURE_RUNTIME_CANDIDATE_ID = '<candidate id>'
 $env:CAPTURE_REAL_DESKTOP_INSTALLER_PROVENANCE = '<folder build-nsis-acceptance printed>\capture-workbench-acceptance-nsis.provenance.json'
-$env:CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT = 'C:\cw163'
+$env:CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT = 'C:\short-run-root'
 $env:CAPTURE_PDF_OCR_E2E_LOCAL_MODEL_OPT_IN = '1'
 $env:CAPTURE_PDF_OCR_E2E_LOCAL_MODEL_ROOT = '<local OCR model directory>'
 $env:CAPTURE_REAL_DESKTOP_EXPECTED_OCR_DEVICE = 'directml'

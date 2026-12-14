@@ -1,6 +1,6 @@
 # 直排日文 PaddleOCR 研究
 
-研究日期：2026-10-01。這一輪以現行程式、已安裝的 PaddleX 3.7 OCR 管線、PaddleOCR 官方文件，以及 `C:\software-dev\cert-prep\pdfs` 的四份 PDF 為準。`tmp/research-vertical-japanese` 只作參考，本輪沒有重跑那些實驗，也不把其中的 edit distance 當成結論。
+研究日期：2026-10-01。這一輪以現行程式、已安裝的 PaddleX 3.7 OCR 管線、PaddleOCR 官方文件，以及本機的四份樣本 PDF 為準。`tmp/research-vertical-japanese` 只作參考，本輪沒有重跑那些實驗，也不把其中的 edit distance 當成結論。
 
 ## 結論
 
@@ -12,7 +12,7 @@
 
 ## 四份 PDF 實際長什麼樣子
 
-四份檔都在 `C:\software-dev\cert-prep\pdfs`。本輪用 PDFium 數文字層、物件種類，並把代表頁畫出來看版面。
+四份檔都是本機的四份樣本 PDF。本輪用 PDFium 數文字層、物件種類，並把代表頁畫出來看版面。
 
 | 檔案 | 頁數 | 頁面大小 | 文字層 | 本輪看到的版面 |
 | --- | --- | --- | --- | --- |

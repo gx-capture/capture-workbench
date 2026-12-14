@@ -30,13 +30,39 @@ def test_report_binds_the_canonical_release_executable(
             pyinstaller_work=None,
         )
     )
+    resolved = executable.resolve()
+    try:
+        expected_path = resolved.relative_to(report_bundle_size.REPOSITORY_ROOT).as_posix()
+    except ValueError:
+        expected_path = resolved.as_posix()
 
     assert report["runtimeExecutable"] == {
-        "path": executable.resolve().as_posix(),
+        "path": expected_path,
         "fileName": executable.name,
         "bytes": len(executable_bytes),
         "sha256": hashlib.sha256(executable_bytes).hexdigest(),
     }
+
+
+def test_report_records_repository_relative_paths() -> None:
+    source = MODULE_PATH
+    report = report_bundle_size.build_report(
+        argparse.Namespace(
+            executable=source,
+            installer=source,
+            installed_size_evidence=None,
+            pyinstaller_work=None,
+        )
+    )
+
+    assert report["runtimeExecutable"]["path"] == (
+        "packages/capture-runtime/scripts/report_bundle_size.py"
+    )
+    assert report["nsisInstaller"]["path"] == (
+        "packages/capture-runtime/scripts/report_bundle_size.py"
+    )
+    assert report["runtimeExecutable"]["fileName"] == "report_bundle_size.py"
+    assert report["nsisInstaller"]["fileName"] == "report_bundle_size.py"
 
 
 def test_pyinstaller_fallback_emits_canonical_v2_categories(tmp_path: Path) -> None:
