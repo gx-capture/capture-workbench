@@ -999,7 +999,10 @@ Check a new release like this:
     directory and then a copy downloaded from a loopback mirror: each worker
     archive, its parts and its `*-files.json` manifest against the catalog
     digests. It also requires exactly the canonical asset names: a missing or
-    extra file fails it.
+    extra file fails it. After readiness, the digest in the runtime's contract
+    index and the SHA-256 of the bundle it serves under that digest must equal
+    this checkout's `contract-set.sha256`, so run it from the checkout that
+    built the release, also with `--runtime-dir` and `--version`.
   - Both, and the model-candidate verifier, reject a legacy or single-content
     speech requirement.
   - Re-checking a published legacy release (up to 0.9.0) still works, and each

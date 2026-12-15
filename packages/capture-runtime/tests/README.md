@@ -38,7 +38,17 @@ During a real capture, the V2 watchdog prints a checkpoint only when
 changes. Five minutes without movement fails as a stalled capture; the output
 never includes a capture ID, source path, or OCR text.
 
-PDF accuracy evidence requires every expected page to contain PaddleOCR text.
+PDF accuracy evidence requires every expected page to contain recognized text.
 Each manually transcribed sample must be an exact substring after NFKC
 normalization and whitespace removal. The evidence records only sampled page,
 sample, and matched-character counts; it does not persist OCR or expected text.
+
+`capture-workbench-desktop:smoke-real-media` independently checks page coverage
+and page-specific anchors using `<pdf>.expected.json`. Set
+`CAPTURE_REAL_MEDIA_REQUIRE_PDF_PAGE_COVERAGE=1` to require the file.
+Only an absent optional file yields `pdfPageComparison: skipped`. A valid
+comparison yields `compared`. Missing keys or unknown keys fail preflight.
+
+`tests/integration/test_engine_installation.py` proves the worker download when
+a server answers 416 to `Range: bytes=0-0`: one complete download follows, and
+a damaged body of the same length fails the catalog checksum.

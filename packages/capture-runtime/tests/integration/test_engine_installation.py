@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import http.server
 import json
 import os
 import shutil
@@ -10,10 +11,11 @@ import sys
 import threading
 import zipfile
 from collections.abc import Callable, Collection, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import httpx
 import pytest
 
 import capture_runtime.provisioning.infrastructure.engine_installation as engine_installation_module
@@ -74,7 +76,9 @@ from capture_runtime.provisioning.infrastructure.engine_installation import (
     EngineInstallationManager,
     EngineInstallBusyError,
     EngineResolutionTimeoutError,
+    HttpArtifactDownloader,
     ModelFileDownloader,
+    NetworkOutageRetry,
 )
 from capture_runtime.provisioning.infrastructure.system_requirement_installer import (
     SystemRequirementInstaller,
@@ -2189,6 +2193,124 @@ def test_install_counts_downloaded_bytes_up_to_the_size_it_lists(tmp_path: Path)
     done = [item.done for item in downloaded]
     assert done == sorted(done)
     assert done[-1] == expected
+
+
+class _NoRangeHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        server = self.server
+        if not isinstance(server, _NoRangeServer):
+            raise AssertionError("range probe server is missing")
+        byte_range = self.headers.get("Range")
+        server.requests.append((self.path, byte_range))
+        name = self.path.rsplit("/", 1)[-1].split("?", 1)[0]
+        if name != server.archive_name:
+            self.send_error(404)
+            return
+        if byte_range is not None:
+            self.send_response(416)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = server.payload
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Type", "application/octet-stream")
+        self.end_headers()
+        server.bytes_served += self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        # The test records the ranges; the default log would only repeat them.
+        return
+
+
+class _NoRangeServer(http.server.HTTPServer):
+    def __init__(self, payload: bytes, archive_name: str) -> None:
+        super().__init__(("127.0.0.1", 0), _NoRangeHandler)
+        self.payload = payload
+        self.archive_name = archive_name
+        self.requests: list[tuple[str, str | None]] = []
+        self.bytes_served = 0
+
+
+class _Loopback(httpx.AsyncBaseTransport):
+    """Send the catalog HTTPS URL to the loopback server without changing its path."""
+
+    def __init__(self, port: int) -> None:
+        self._port = port
+        self._inner = httpx.AsyncHTTPTransport()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=self._port)
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_range_probe_answered_416_downloads_once_and_verifies_the_digest(
+    tmp_path: Path,
+    damaged: bool,
+) -> None:
+    catalog, sources = _catalog(tmp_path)
+    archive_name = catalog.requirement("text-recognition").worker_artifact().file_name
+    archive = sources[archive_name]
+    payload = archive.read_bytes()
+    if damaged:
+        payload = bytes([payload[0] ^ 1]) + payload[1:]
+    with _NoRangeServer(payload, archive_name) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        clients: list[httpx.AsyncClient] = []
+        port = int(server.server_address[1])
+
+        def factory() -> httpx.AsyncClient:
+            client = httpx.AsyncClient(transport=_Loopback(port), timeout=5)
+            clients.append(client)
+            return client
+
+        # Production probes ranges only at 16 MiB and above. This archive is small,
+        # so the floor is lowered until the 416 answer is what selects one stream.
+        manager = EngineInstallationManager(
+            tmp_path / "engines",
+            catalog,
+            worker_client=FakeWorkerClient(),  # type: ignore[arg-type]
+            downloader=HttpArtifactDownloader(
+                factory,
+                parallel_min_bytes=1,
+                retry=NetworkOutageRetry(()),
+            ),
+            model_downloader=CopyModelDownloader(sources),
+        )
+        thread.start()
+        try:
+            with (
+                pytest.raises(EngineInstallationError, match="engine artifact checksum")
+                if damaged
+                else nullcontext()
+            ):
+                asyncio.run(
+                    manager.install(
+                        "text-recognition",
+                        cancel_event=asyncio.Event(),
+                        report_progress=lambda _value: None,
+                    )
+                )
+        finally:
+            server.shutdown()
+            thread.join(5)
+
+    assert not thread.is_alive()
+    path = f"/{archive_name}"
+    assert server.requests == [(path, "bytes=0-0"), (path, None)]
+    assert server.bytes_served == archive.stat().st_size
+    assert len(clients) == 1
+    assert clients[0].is_closed
+    engine = manager.active_engine("text-recognition")
+    if damaged:
+        assert engine is None
+    else:
+        assert engine is not None
+        assert engine.executable.read_bytes() == b"worker-engine-1"
 
 
 def test_a_models_only_unit_counts_its_model_bytes(tmp_path: Path) -> None:
