@@ -291,7 +291,15 @@ strips ambient provider/model overrides, verifies DirectML OCR and lock-selected
 TEA-ASR provenance, proves UUID-scoped capture deletion, and checks its owned
 runtime process is gone. Its report (`tmp/capture-workbench-desktop/real-media-smoke/real-media-smoke.json`)
 always records `releaseGateSatisfied=false` and `consumerE2e=false`; it is not
-candidate release evidence input.
+candidate release evidence input. When `<pdf>.expected.json` beside
+`CAPTURE_REAL_MEDIA_PDF` contains `pages` and `anchors`, the diagnostic also
+checks that the PDF page numbers are exactly 1 through N, that each page has
+text, and that each anchor is on its page. `pdfPageComparison` in the report is
+`compared` or `skipped`, and the stdout line says which. Only a missing file
+skips the comparison. Set `CAPTURE_REAL_MEDIA_REQUIRE_PDF_PAGE_COVERAGE=1`
+to require the file. Preflight rejects unknown keys, missing `pages` or
+`anchors`, and anchors outside pages 1 through N. The optional `schemaVersion`
+key is allowed. Each anchor has only `page` and `text`.
 
 ## Real-engines localhost smoke
 

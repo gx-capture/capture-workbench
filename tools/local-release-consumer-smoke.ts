@@ -761,6 +761,70 @@ async function stopProcess(
 
 class RequirementsError extends Error {}
 
+class ContractIdentityError extends Error {}
+
+export function assertReleasedContractDigest(
+  index: unknown,
+  releasedDigest: string,
+): string {
+  const digest = releasedDigest.trim();
+  assertSha256(digest, 'Released contract digest');
+  if (
+    index === null ||
+    typeof index !== 'object' ||
+    Array.isArray(index) ||
+    (index as { sha256?: unknown }).sha256 !== digest
+  ) {
+    throw new Error(
+      'Packaged runtime contract index does not match this checkout. Use the checkout that built the release, even with --version.',
+    );
+  }
+  return digest;
+}
+
+export async function verifyReleasedContractDigest(
+  port: number,
+  token: string,
+): Promise<void> {
+  try {
+    const url = `http://127.0.0.1:${port}/meta/v2/contracts`;
+    const headers = { Authorization: `Bearer ${token}` };
+    const response = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status !== 200) {
+      throw new Error(
+        `Downloaded runtime answered ${response.status} for its contract index.`,
+      );
+    }
+    const released = await readFile(
+      join(
+        repoRoot,
+        'packages/capture-runtime/src/capture_runtime/assets/contract-set.sha256',
+      ),
+      'utf8',
+    );
+    const digest = assertReleasedContractDigest(await response.json(), released);
+    const bundle = await fetch(`${url}/sha256/${digest}`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (bundle.status !== 200) {
+      throw new Error(`Runtime contract bundle returned HTTP ${bundle.status}.`);
+    }
+    if (sha256(Buffer.from(await bundle.arrayBuffer())) !== digest) {
+      throw new Error('Runtime contract bundle SHA-256 differs from this checkout.');
+    }
+  } catch (error) {
+    throw new ContractIdentityError(
+      error instanceof Error
+        ? error.message
+        : 'Downloaded runtime contract index could not be read.',
+    );
+  }
+}
+
 /**
  * The packaged runtime lists its requirements from the embedded engine catalog.
  * In 0.7.0 one worker the contract could not describe failed the whole list.
@@ -846,10 +910,12 @@ async function runRuntimeReadiness(
             );
           }
           await verifyRuntimeRequirements(port, token);
+          await verifyReleasedContractDigest(port, token);
           return;
         }
       } catch (error) {
         if (error instanceof RequirementsError) throw error;
+        if (error instanceof ContractIdentityError) throw error;
         if (
           error instanceof Error &&
           error.message.includes('unexpected service')

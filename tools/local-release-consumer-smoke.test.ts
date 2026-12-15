@@ -9,7 +9,9 @@ import test from 'node:test';
 
 import {
   RUNTIME_ASSET_NAMES,
+  assertReleasedContractDigest,
   validateRuntimeManifest,
+  verifyReleasedContractDigest,
   verifyRuntimeRelease,
 } from './local-release-consumer-smoke.ts';
 
@@ -503,6 +505,49 @@ async function rewriteCatalog(
   edit(catalog);
   await writeFile(catalogPath, canonicalJson(catalog));
 }
+
+test('contract verification hashes the bytes served at the indexed digest', async (t) => {
+  const asset = new URL(
+    '../packages/capture-runtime/src/capture_runtime/assets/contract-set.json',
+    import.meta.url,
+  );
+  const bytes = await readFile(asset);
+  const sha256 = digest(bytes);
+  const index = 'http://127.0.0.1:12345/meta/v2/contracts';
+  let body = new Response(new Uint8Array(bytes));
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === index) return Response.json({ sha256 });
+    assert.equal(url, `${index}/sha256/${sha256}`);
+    return body;
+  });
+  await verifyReleasedContractDigest(12345, 'synthetic');
+  body = new Response('damaged');
+  await assert.rejects(verifyReleasedContractDigest(12345, 'synthetic'), /bundle SHA-256/u);
+  body = new Response(null, { status: 404 });
+  await assert.rejects(verifyReleasedContractDigest(12345, 'synthetic'), /HTTP 404/u);
+});
+
+test('packaged runtime contract index matches the released contract digest', () => {
+  const digest = 'a'.repeat(64);
+  assert.doesNotThrow(() =>
+    assertReleasedContractDigest(
+      { sha256: digest, surfaces: [] },
+      ` ${digest}\n`,
+    ),
+  );
+  assert.throws(
+    () => assertReleasedContractDigest({ sha256: 'b'.repeat(64) }, digest),
+    /contract index/u,
+  );
+  assert.throws(
+    () => assertReleasedContractDigest({ sha256: digest }, 'not-a-digest'),
+    /SHA-256/u,
+  );
+  assert.throws(
+    () => assertReleasedContractDigest(null, digest),
+    /contract index/u,
+  );
+});
 
 test('runtime release verifier rejects a corrupted worker archive part', async () => {
   const directory = await createModelFixture([], { splitSpeech: true });

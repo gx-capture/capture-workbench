@@ -5,6 +5,10 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
+  assertPdfPageCoverage,
+  parsePdfPageExpectationText,
+} from './pdf-page-coverage.ts';
+import {
   assertRealMediaEvidence,
   assertRealMediaRequirementsAvailable,
   dependencyOrder,
@@ -13,6 +17,7 @@ import {
   isAwaitingStructuringOrTerminal,
   observeKnownRuntimeProcesses,
   observeOwnedRuntimeTree,
+  readPdfPageExpectation,
   ownedRuntimeObserverTimeoutMs,
   parseOwnedRuntimeEvidence,
   runtimeEnvironment,
@@ -378,38 +383,98 @@ test('owned runtime observer leaves enough budget for hosted Windows process pro
 });
 
 test('real-media diagnostic cannot claim release or consumer E2E acceptance', () => {
+  const report = {
+    evidenceKind: 'real-core-first-media-diagnostic' as const,
+    releaseGateSatisfied: false as const,
+    consumerE2e: false as const,
+    dependencyOrder,
+    pdf: {
+      extractionEngine: 'text-recognition',
+      model: 'pp-ocrv6-medium',
+      device: 'directml',
+      segmentCount: 1,
+      pageLocators: 1,
+    },
+    image: {
+      extractionEngine: 'text-recognition',
+      model: 'pp-ocrv6-medium',
+      device: 'directml',
+      segmentCount: 1,
+      pageLocators: 1,
+    },
+    audio: {
+      extractionEngine: 'speech-recognition',
+      model: 'tea-asr-1.1-mini',
+      device: 'cpu',
+      segmentCount: 1,
+      timeLocators: 1,
+    },
+    pdfPageComparison: 'skipped' as const,
+    hostStructuring: true as const,
+    capturesDeletedAfterVerification: true as const,
+    ownedProcessCleanupVerified: true as const,
+  };
+  assert.doesNotThrow(() => assertRealMediaEvidence(report));
   assert.doesNotThrow(() =>
-    assertRealMediaEvidence({
-      evidenceKind: 'real-core-first-media-diagnostic',
-      releaseGateSatisfied: false,
-      consumerE2e: false,
-      dependencyOrder,
-      pdf: {
-        extractionEngine: 'text-recognition',
-        model: 'pp-ocrv6-medium',
-        device: 'directml',
-        segmentCount: 1,
-        pageLocators: 1,
-      },
-      image: {
-        extractionEngine: 'text-recognition',
-        model: 'pp-ocrv6-medium',
-        device: 'directml',
-        segmentCount: 1,
-        pageLocators: 1,
-      },
-      audio: {
-        extractionEngine: 'speech-recognition',
-        model: 'tea-asr-1.1-mini',
-        device: 'cpu',
-        segmentCount: 1,
-        timeLocators: 1,
-      },
-      hostStructuring: true,
-      capturesDeletedAfterVerification: true,
-      ownedProcessCleanupVerified: true,
-    }),
+    assertRealMediaEvidence({ ...report, pdfPageComparison: 'compared' }),
   );
+  assert.throws(() =>
+    assertRealMediaEvidence({ ...report, pdfPageComparison: 'pending' }),
+  );
+});
+
+test('pdf page expectation is optional and stays free of the input path', async () => {
+  assert.equal(
+    await readPdfPageExpectation(
+      'synthetic-missing-pdf-page-expectation/scan.pdf',
+    ),
+    undefined,
+  );
+  await assert.rejects(
+    readPdfPageExpectation('synthetic-missing-pdf-page-expectation/scan.pdf', true),
+    /required.*missing/iu,
+  );
+  for (const text of [
+    '{}',
+    '{"schemaVersion":1}',
+    '{"pages":1,"anchors":[{"page":1,"text":"a"}],"extra":true}',
+    '{"pages":1,"anchors":[{"page":1,"text":"a","extra":true}]}',
+  ]) {
+    assert.throws(() => parsePdfPageExpectationText(text));
+  }
+  assert.throws(
+    () => parsePdfPageExpectationText('{"pages":1,"anchors":[{"page":2,"text":"a"}]}'),
+    /expected range/u,
+  );
+  assert.deepEqual(
+    parsePdfPageExpectationText(
+      '{"schemaVersion":1,"pages":2,"anchors":[{"page":2,"text":" 食品の腐敗 "}]}',
+    ),
+    { pages: 2, anchors: [{ page: 2, text: '食品の腐敗' }] },
+  );
+  assert.throws(
+    () => parsePdfPageExpectationText('{'),
+    /valid JSON/u,
+  );
+  assert.throws(
+    () => parsePdfPageExpectationText('{"pages":1}'),
+    /both pages and anchors/u,
+  );
+  assert.throws(
+    () => parsePdfPageExpectationText('{"anchors":[]}'),
+    /both pages and anchors/u,
+  );
+  assert.throws(
+    () => parsePdfPageExpectationText('{"pages":1,"anchors":[]}'),
+    /non-empty/u,
+  );
+  for (const text of ['{', '{"pages":1}', '{"pages":0,"anchors":[{"page":1,"text":"a"}]}']) {
+    assert.throws(() => parsePdfPageExpectationText(text), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.doesNotMatch(error.message, /[A-Za-z]:[\\/]/u);
+      return true;
+    });
+  }
 });
 
 test('real-media target preflights before product runtime staging', async () => {
@@ -436,4 +501,21 @@ test('real-media target preflights before product runtime staging', async () => 
     'node apps/capture-workbench-desktop/scripts/real-media-smoke.ts',
   ]);
   assert.equal(target.options.parallel, false);
+});
+
+test('PDF coverage requires every page and matches normalized text on its own page', () => {
+  const first = { locator: { kind: 'page', page: 1 }, text: 'intro' };
+  const second = { locator: { kind: 'page', page: 2 }, text: 'Ａ B' };
+  const anchors = [{ page: 2, text: 'AB' }];
+  assertPdfPageCoverage([first, second], 2, anchors);
+  assert.throws(() => assertPdfPageCoverage([second], 2, anchors));
+  assert.throws(() => assertPdfPageCoverage([first, second], 1, []));
+  assert.throws(
+    () => assertPdfPageCoverage([{ ...first, text: ' ' }, second], 2, anchors),
+    /page 1 was empty/u,
+  );
+  assert.throws(
+    () => assertPdfPageCoverage([first, second], 2, [{ page: 1, text: 'AB' }]),
+    /page 1 did not contain/u,
+  );
 });
