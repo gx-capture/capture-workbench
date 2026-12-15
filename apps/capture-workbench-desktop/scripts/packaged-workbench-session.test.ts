@@ -51,7 +51,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 test('the run data root must be named and short enough for engine workers to load', async () => {
-  await assert.rejects(prepareRunDataRoot(undefined, variable), /CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT.*C:\\cwr.*Windows MAX_PATH/u);
+  await assert.rejects(prepareRunDataRoot(undefined, variable), /CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT.*C:\\short-run-root.*Windows MAX_PATH/u);
   await assert.rejects(prepareRunDataRoot('  ', variable), /must name a short directory/u);
   const long = join(tmpdir(), 'x'.repeat(runDataRootMaxCharacters));
   await assert.rejects(prepareRunDataRoot(long, variable), /at most 40 characters/u);

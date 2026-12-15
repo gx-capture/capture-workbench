@@ -883,7 +883,7 @@ const runDirectorySuffixLength = 6;
 export function requireRunDataParent(value: string | undefined, variable: string): string {
   const trimmed = value?.trim();
   if (!trimmed) {
-    throw new Error(`${variable} must name a short directory such as C:\\cwr: engine workers load only from paths shorter than Windows MAX_PATH.`);
+    throw new Error(`${variable} must name a short directory such as C:\\short-run-root: engine workers load only from paths shorter than Windows MAX_PATH.`);
   }
   return trimmed;
 }

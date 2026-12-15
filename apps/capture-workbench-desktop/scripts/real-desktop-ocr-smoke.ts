@@ -26,7 +26,7 @@ import { RELEASE_VERSION } from '../../../tools/release/release-intent.ts';
 //   CAPTURE_REAL_DESKTOP_OCR_EXPECTATIONS: optional expectations JSON path (defaults to `<input>.expected.json` beside the input).
 //   CAPTURE_REAL_DESKTOP_APP_DATA: required for the local smoke; host-owned app-data directory under %APPDATA%.
 //   APPDATA: required for the local smoke to verify CAPTURE_REAL_DESKTOP_APP_DATA.
-//   CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT: required in acceptance and review; a short parent like C:\cwr.
+//   CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT: required in acceptance and review; a short parent like C:\short-run-root.
 //     The app's unique data directory below it must fit in 40 characters and is removed after the run.
 //   CAPTURE_REAL_DESKTOP_RELEASE_DIR: optional in review; the local release whose worker archives the run serves
 //     (defaults to packages/capture-runtime/dist/release).

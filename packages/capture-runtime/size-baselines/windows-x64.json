@@ -4,7 +4,7 @@
   "installedBytesBlocker": "Installed directory was not supplied or does not exist.",
   "nsisInstaller": {
     "bytes": 208071907,
-    "path": "C:/software-dev/capture-workbench/apps/capture-workbench-desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Capture Workbench_0.3.5_x64-setup.exe",
+    "path": "apps/capture-workbench-desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Capture Workbench_0.3.5_x64-setup.exe",
     "sha256": "5c6c926a7131013654a0c903948c14060cbac94ff964e5cf9845835bb99c7806"
   },
   "platform": "windows",
@@ -146,7 +146,7 @@
   "reportVersion": "1",
   "runtimeExecutable": {
     "bytes": 206652755,
-    "path": "C:/software-dev/capture-workbench/packages/capture-runtime/dist/executable/capture-runtime.exe",
+    "path": "packages/capture-runtime/dist/executable/capture-runtime.exe",
     "sha256": "d787dc096d688c6b834432f98410aedddd6e4f797b36b4a76a3e6693b35bbcf9"
   },
   "startup": {

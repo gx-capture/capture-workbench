@@ -64,7 +64,7 @@ function assertCaptureEnvironmentError(
   assert.equal(typed.key, key);
   assert.equal(typed.code, code);
   if (key === 'CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT' && (code === 'missing' || code === 'blank')) {
-    assert.match(error.message, /CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT.*C:\\cwr.*Windows MAX_PATH/u);
+    assert.match(error.message, /CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT.*C:\\short-run-root.*Windows MAX_PATH/u);
   }
   assert.match(error.stack ?? '', /three-project-acceptance\.ts/u);
   const stableErrorText = [
@@ -79,7 +79,7 @@ function assertCaptureEnvironmentError(
 }
 
 test('three-project acceptance plan is fixed and sequential', () => {
-  const plan = buildAcceptancePlan('C:\\software-dev', 'run-1', true);
+  const plan = buildAcceptancePlan('C:\\workspace', 'run-1', true);
   assert.deepEqual(
     plan.map((item) => item.project),
     ['capture-workbench', 'cert-prep', 'law-prep'],
@@ -100,7 +100,7 @@ test('three-project acceptance plan is fixed and sequential', () => {
 });
 
 test('normal plan never enables recording', () => {
-  const plan = buildAcceptancePlan('C:\\software-dev', 'run-2', false);
+  const plan = buildAcceptancePlan('C:\\workspace', 'run-2', false);
   assert.deepEqual(
     plan.map((item) => item.target),
     [
@@ -124,7 +124,7 @@ test('three-project online plans scrub local model overrides from every child', 
   process.env.CAPTURE_PDF_OCR_E2E_LOCAL_MODEL_SHA256 = 'a'.repeat(64);
   process.env.CAPTURE_PDF_OCR_E2E_LOCAL_MODEL_IDENTITY = 'private-identity';
   try {
-    const plan = buildAcceptancePlan('C:\\software-dev', 'run-local-scrub', false);
+    const plan = buildAcceptancePlan('C:\\workspace', 'run-local-scrub', false);
     for (const item of plan) {
       assert.equal(item.environment.CAPTURE_PDF_OCR_E2E_LOCAL_MODEL_OPT_IN, undefined);
       assert.equal(item.environment.CAPTURE_PDF_OCR_E2E_LOCAL_MODEL_ROOT, undefined);
@@ -155,7 +155,7 @@ test('capture-only plan is typed, validates nine caller bindings, and scrubs inh
   };
   const before = { ...inherited };
   const plan = buildCaptureWorkbenchAcceptancePlan(
-    'C:\\software-dev\\capture-workbench',
+    'C:\\workspace\\capture-workbench',
     'capture-run-1',
     true,
     inherited,
@@ -163,7 +163,7 @@ test('capture-only plan is typed, validates nine caller bindings, and scrubs inh
 
   assert.deepEqual(inherited, before);
   assert.equal(plan.project, 'capture-workbench');
-  assert.equal(plan.cwd, 'C:\\software-dev\\capture-workbench');
+  assert.equal(plan.cwd, 'C:\\workspace\\capture-workbench');
   assert.equal(
     plan.target,
     'apps/capture-workbench-desktop/scripts/diagnostic-desktop-ocr.ts',
@@ -187,11 +187,11 @@ test('capture-only plan is typed, validates nine caller bindings, and scrubs inh
   assert.equal(plan.environment.E2E_RECORD_VIDEO, '0');
   assert.equal(
     plan.environment.E2E_ARTIFACT_ROOT,
-    'C:\\software-dev\\capture-workbench\\output\\playwright\\capture-workbench\\capture-run-1',
+    'C:\\workspace\\capture-workbench\\output\\playwright\\capture-workbench\\capture-run-1',
   );
   assert.equal(
     plan.environment.E2E_ACCEPTANCE_SCOPE_PATH,
-    'C:\\software-dev\\capture-workbench\\output\\playwright\\three-projects\\capture-run-1\\scopes\\capture-workbench.json',
+    'C:\\workspace\\capture-workbench\\output\\playwright\\three-projects\\capture-run-1\\scopes\\capture-workbench.json',
   );
 });
 
@@ -215,7 +215,7 @@ test('capture-only plan rejects missing, blank, control, and malformed typed bin
     if (value === undefined) delete inherited[key];
     else inherited[key] = value;
     assert.throws(
-      () => buildCaptureWorkbenchAcceptancePlan('C:\\software-dev\\capture-workbench', 'capture-run-invalid', false, inherited),
+      () => buildCaptureWorkbenchAcceptancePlan('C:\\workspace\\capture-workbench', 'capture-run-invalid', false, inherited),
       (error: unknown) =>
         assertCaptureEnvironmentError(
           error,
@@ -232,7 +232,7 @@ test('capture-only required aliases use case-insensitive equality and reject con
   inherited.capture_real_desktop_ocr_input =
     inherited.CAPTURE_REAL_DESKTOP_OCR_INPUT;
   const sameValuePlan = buildCaptureWorkbenchAcceptancePlan(
-    'C:\\software-dev\\capture-workbench',
+    'C:\\workspace\\capture-workbench',
     'capture-run-duplicate-same',
     false,
     inherited,
@@ -248,7 +248,7 @@ test('capture-only required aliases use case-insensitive equality and reject con
   assert.throws(
     () =>
       buildCaptureWorkbenchAcceptancePlan(
-        'C:\\software-dev\\capture-workbench',
+        'C:\\workspace\\capture-workbench',
         'capture-run-duplicate-different',
         false,
         inherited,
@@ -266,11 +266,11 @@ test('capture-only required aliases use case-insensitive equality and reject con
 test('capture-only child request is direct Node with no Nx or build command', () => {
   const plan: CaptureWorkbenchAcceptancePlan = {
     project: 'capture-workbench',
-    cwd: 'C:\\software-dev\\capture-workbench',
+    cwd: 'C:\\workspace\\capture-workbench',
     target: 'apps/capture-workbench-desktop/scripts/diagnostic-desktop-ocr.ts',
-    artifactRoot: 'C:\\software-dev\\capture-workbench\\output\\capture-run-1',
+    artifactRoot: 'C:\\workspace\\capture-workbench\\output\\capture-run-1',
     scopePath:
-      'C:\\software-dev\\capture-workbench\\output\\capture-run-1\\scope.json',
+      'C:\\workspace\\capture-workbench\\output\\capture-run-1\\scope.json',
     environment: {
       ...validCaptureOnlyEnvironment(),
       E2E_ACCEPTANCE_RUN_ID: 'capture-run-1',
@@ -288,7 +288,7 @@ test('capture-only child request is direct Node with no Nx or build command', ()
   assert.equal(request.options.windowsHide, false);
   assert.equal(request.options.env, plan.environment);
   assert.deepEqual(request.args, [
-    'C:\\software-dev\\capture-workbench\\apps\\capture-workbench-desktop\\scripts\\diagnostic-desktop-ocr.ts',
+    'C:\\workspace\\capture-workbench\\apps\\capture-workbench-desktop\\scripts\\diagnostic-desktop-ocr.ts',
   ]);
   assert.equal(request.args.includes('nx'), false);
   assert.equal(request.args.includes('build'), false);

@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 REPORT_VERSION = "2"
+# A committed size report must not name the machine that built it.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 
 
 def sha256_file(path: Path) -> str:
@@ -23,8 +25,13 @@ def sha256_file(path: Path) -> str:
 def artifact(path: Path | None) -> dict[str, Any] | None:
     if path is None or not path.is_file():
         return None
+    resolved = path.resolve()
+    try:
+        recorded = resolved.relative_to(REPOSITORY_ROOT).as_posix()
+    except ValueError:
+        recorded = resolved.as_posix()
     return {
-        "path": path.as_posix(),
+        "path": recorded,
         "fileName": path.name,
         "bytes": path.stat().st_size,
         "sha256": sha256_file(path),

@@ -297,7 +297,7 @@ test('acceptance run defaults to the isolated project output root', () => {
       E2E_RECORD_VIDEO: '0',
     },
     'capture-workbench',
-    'C:\\software-dev\\capture-workbench',
+    'C:\\workspace\\capture-workbench',
   );
 
   assert.equal(run.runId, 'run-2026-08-17');

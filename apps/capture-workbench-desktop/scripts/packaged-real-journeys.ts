@@ -154,7 +154,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const missing = missingJourneyInputs(request, process.env);
   if (missing.length > 0) {
     const guidance = missing.includes('CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT')
-      ? ' Choose a short folder such as C:\\cwr. Engine workers load only from paths shorter than Windows MAX_PATH.'
+      ? ' Choose a short folder such as C:\\short-run-root. Engine workers load only from paths shorter than Windows MAX_PATH.'
       : '';
     throw new Error(`Set ${missing.join(', ')} before running the packaged journeys.${guidance}`);
   }
