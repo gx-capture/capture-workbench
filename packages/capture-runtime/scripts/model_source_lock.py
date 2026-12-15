@@ -41,6 +41,9 @@ PENDING_SPEECH_FREEZE_BLOCKER = (
     "Freeze private speech model/device pair and normalized output digest "
     "from two identical production runs."
 )
+# The lock is published: an approval names the role that approved it, never a
+# person's machine account.
+APPROVER_ROLE = "release-owner"
 HEX = frozenset("0123456789abcdef")
 WINDOWS_FORBIDDEN_PATH_CHARACTERS = frozenset('<>:"|?*')
 WINDOWS_RESERVED_DEVICE_BASENAMES = frozenset(
@@ -549,7 +552,8 @@ def validate_source_lock(
         raise ModelSourceLockError("model source lock blockers must be non-empty strings")
     if approval["status"] == "approved":
         _text(approval["approvedAt"], "approval.approvedAt")
-        _text(approval["approvedBy"], "approval.approvedBy")
+        if approval["approvedBy"] != APPROVER_ROLE:
+            raise ModelSourceLockError(f"approval.approvedBy must be the role {APPROVER_ROLE!r}")
         if blockers:
             raise ModelSourceLockError("approved source lock cannot retain blockers")
     elif approval["status"] == "blocked":

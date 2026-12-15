@@ -1,7 +1,7 @@
 {
   "approval": {
     "approvedAt": "2026-12-14T01:25:55.000Z",
-    "approvedBy": "MSI\\guanxin",
+    "approvedBy": "release-owner",
     "blockers": [],
     "status": "approved"
   },

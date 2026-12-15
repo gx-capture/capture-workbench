@@ -1239,7 +1239,9 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   provenance record the release version), and copy `text-recognition/model/pipeline.json` to
   `src/capture_runtime/assets/ocr-profile.json` (from 0.11.0 its profile id
   reads `ocr-<16 hex>`, e.g. `ocr-c3a409ecfd46b9ab`). The lock's approval record
-  changes only with the owner's consent.
+  changes only with the owner's consent. The lock is public: `approvedBy` is
+  the role `release-owner`, never a person's machine account (the validator
+  refuses anything else).
 - Version management: preview with
   `pnpm nx run capture-tools:release-version-plan --args="--version <version>"`
   and apply with
