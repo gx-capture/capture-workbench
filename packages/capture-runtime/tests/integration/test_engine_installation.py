@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import http.server
 import json
 import os
 import shutil
@@ -10,10 +11,11 @@ import sys
 import threading
 import zipfile
 from collections.abc import Callable, Collection, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import httpx
 import pytest
 
 import capture_runtime.provisioning.infrastructure.engine_installation as engine_installation_module
@@ -66,6 +68,8 @@ from capture_runtime.provisioning.infrastructure.engine_catalog import (
     ActiveEngineState,
     EngineCatalog,
     EngineCatalogError,
+    EngineContentDescriptor,
+    EngineRequirementDescriptor,
     canonical_json_bytes,
 )
 from capture_runtime.provisioning.infrastructure.engine_installation import (
@@ -74,7 +78,9 @@ from capture_runtime.provisioning.infrastructure.engine_installation import (
     EngineInstallationManager,
     EngineInstallBusyError,
     EngineResolutionTimeoutError,
+    HttpArtifactDownloader,
     ModelFileDownloader,
+    NetworkOutageRetry,
 )
 from capture_runtime.provisioning.infrastructure.system_requirement_installer import (
     SystemRequirementInstaller,
@@ -2189,6 +2195,124 @@ def test_install_counts_downloaded_bytes_up_to_the_size_it_lists(tmp_path: Path)
     done = [item.done for item in downloaded]
     assert done == sorted(done)
     assert done[-1] == expected
+
+
+class _NoRangeHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        server = self.server
+        if not isinstance(server, _NoRangeServer):
+            raise AssertionError("range probe server is missing")
+        byte_range = self.headers.get("Range")
+        server.requests.append((self.path, byte_range))
+        name = self.path.rsplit("/", 1)[-1].split("?", 1)[0]
+        if name != server.archive_name:
+            self.send_error(404)
+            return
+        if byte_range is not None:
+            self.send_response(416)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = server.payload
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Type", "application/octet-stream")
+        self.end_headers()
+        server.bytes_served += self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        # The test records the ranges; the default log would only repeat them.
+        return
+
+
+class _NoRangeServer(http.server.HTTPServer):
+    def __init__(self, payload: bytes, archive_name: str) -> None:
+        super().__init__(("127.0.0.1", 0), _NoRangeHandler)
+        self.payload = payload
+        self.archive_name = archive_name
+        self.requests: list[tuple[str, str | None]] = []
+        self.bytes_served = 0
+
+
+class _Loopback(httpx.AsyncBaseTransport):
+    """Send the catalog HTTPS URL to the loopback server without changing its path."""
+
+    def __init__(self, port: int) -> None:
+        self._port = port
+        self._inner = httpx.AsyncHTTPTransport()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=self._port)
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_range_probe_answered_416_downloads_once_and_verifies_the_digest(
+    tmp_path: Path,
+    damaged: bool,
+) -> None:
+    catalog, sources = _catalog(tmp_path)
+    archive_name = catalog.requirement("text-recognition").worker_artifact().file_name
+    archive = sources[archive_name]
+    payload = archive.read_bytes()
+    if damaged:
+        payload = bytes([payload[0] ^ 1]) + payload[1:]
+    with _NoRangeServer(payload, archive_name) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        clients: list[httpx.AsyncClient] = []
+        port = int(server.server_address[1])
+
+        def factory() -> httpx.AsyncClient:
+            client = httpx.AsyncClient(transport=_Loopback(port), timeout=5)
+            clients.append(client)
+            return client
+
+        # Production probes ranges only at 16 MiB and above. This archive is small,
+        # so the floor is lowered until the 416 answer is what selects one stream.
+        manager = EngineInstallationManager(
+            tmp_path / "engines",
+            catalog,
+            worker_client=FakeWorkerClient(),  # type: ignore[arg-type]
+            downloader=HttpArtifactDownloader(
+                factory,
+                parallel_min_bytes=1,
+                retry=NetworkOutageRetry(()),
+            ),
+            model_downloader=CopyModelDownloader(sources),
+        )
+        thread.start()
+        try:
+            with (
+                pytest.raises(EngineInstallationError, match="engine artifact checksum")
+                if damaged
+                else nullcontext()
+            ):
+                asyncio.run(
+                    manager.install(
+                        "text-recognition",
+                        cancel_event=asyncio.Event(),
+                        report_progress=lambda _value: None,
+                    )
+                )
+        finally:
+            server.shutdown()
+            thread.join(5)
+
+    assert not thread.is_alive()
+    path = f"/{archive_name}"
+    assert server.requests == [(path, "bytes=0-0"), (path, None)]
+    assert server.bytes_served == archive.stat().st_size
+    assert len(clients) == 1
+    assert clients[0].is_closed
+    engine = manager.active_engine("text-recognition")
+    if damaged:
+        assert engine is None
+    else:
+        assert engine is not None
+        assert engine.executable.read_bytes() == b"worker-engine-1"
 
 
 def test_a_models_only_unit_counts_its_model_bytes(tmp_path: Path) -> None:
@@ -4476,3 +4600,401 @@ def test_model_unit_upgrade_keeps_old_models_and_one_verification_record(tmp_pat
         assert {path.name for path in versions.iterdir()} == expected
         assert (versions / version / "model").is_dir()
         assert (versions / "engine-1" / "model").is_dir()
+
+
+def _plant(cache_root: Path, sha256: str, payload: bytes) -> Path:
+    entry = cache_root / sha256[:2] / sha256
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_bytes(payload)
+    return entry
+
+
+def _plant_delivery(
+    cache_root: Path,
+    delivery: EngineRequirementDescriptor | EngineContentDescriptor,
+    sources: dict[str, Path],
+) -> None:
+    if not delivery.model_only:
+        worker = delivery.worker_artifact()
+        _plant(cache_root, worker.sha256, sources[worker.file_name].read_bytes())
+    for item in delivery.model_delivery().files:
+        _plant(cache_root, item.sha256, sources[item.path].read_bytes())
+
+
+def _manager_on_cache(
+    root: Path,
+    catalog: EngineCatalog,
+    sources: dict[str, Path],
+    cache: VerifiedDownloadCache,
+    *,
+    speech_variant: str = "auto",
+    nvidia_driver_present: Callable[[], bool] | None = None,
+) -> tuple[EngineInstallationManager, CopyDownloader, CopyModelDownloader]:
+    worker_downloader = CopyDownloader(sources)
+    model_downloader = CopyModelDownloader(sources)
+    manager = EngineInstallationManager(
+        root,
+        catalog,
+        worker_client=FakeWorkerClient(),  # type: ignore[arg-type]
+        downloader=CachingDownloader(worker_downloader, cache),
+        model_downloader=CachingDownloader(model_downloader, cache),
+        speech_variant=speech_variant,
+        nvidia_driver_present=nvidia_driver_present,
+    )
+    return manager, worker_downloader, model_downloader
+
+
+def test_listed_download_bytes_omit_what_the_shared_cache_holds(tmp_path: Path) -> None:
+    catalog, sources = _catalog(tmp_path)
+    cache_root = tmp_path / "cache"
+    manager, worker_downloader, model_downloader = _manager_on_cache(
+        tmp_path / "engines", catalog, sources, VerifiedDownloadCache(cache_root)
+    )
+    installer = _requirements_installer(manager, "text-recognition")
+    requirement = catalog.requirement("text-recognition")
+    full = requirement.download_bytes
+    assert full is not None
+    assert _listed(installer, "text-recognition").download_bytes == full
+
+    cached_file = next(
+        item for item in requirement.model_delivery().files if item.path == "licenses/LICENSE.txt"
+    )
+    _plant(cache_root, cached_file.sha256, sources[cached_file.path].read_bytes())
+    expected = full - cached_file.bytes
+    assert _listed(installer, "text-recognition").download_bytes == expected
+
+    downloaded: list[DownloadedBytes] = []
+    progress: list[float] = []
+    asyncio.run(
+        manager.install(
+            "text-recognition",
+            cancel_event=asyncio.Event(),
+            report_progress=progress.append,
+            report_download=downloaded.append,
+        )
+    )
+    assert {item.total for item in downloaded} == {expected}
+    done = [item.done for item in downloaded]
+    assert done == sorted(done)
+    assert done[-1] == expected
+    assert all(item.done <= item.total for item in downloaded)
+    assert progress[-1] == 1
+    assert any(0 < value < 1 for value in progress)
+    assert worker_downloader.calls == 1
+    assert model_downloader.calls == len(requirement.model_delivery().files) - 1
+    installed = _listed(installer, "text-recognition")
+    assert installed.status.value == "ready"
+    assert installed.download_bytes == full
+
+
+def test_listed_size_is_absent_when_the_cache_holds_every_file(tmp_path: Path) -> None:
+    catalog, sources = _catalog(tmp_path)
+    cache_root = tmp_path / "cache"
+    manager, worker_downloader, model_downloader = _manager_on_cache(
+        tmp_path / "engines", catalog, sources, VerifiedDownloadCache(cache_root)
+    )
+    requirement = catalog.requirement("text-recognition")
+    full = requirement.download_bytes
+    _plant_delivery(cache_root, requirement, sources)
+    installer = _requirements_installer(manager, "text-recognition")
+    listed = _listed(installer, "text-recognition")
+    assert listed.status.value == "installable"
+    assert listed.download_bytes is None
+
+    downloaded: list[DownloadedBytes] = []
+    progress: list[float] = []
+    asyncio.run(
+        manager.install(
+            "text-recognition",
+            cancel_event=asyncio.Event(),
+            report_progress=progress.append,
+            report_download=downloaded.append,
+        )
+    )
+    assert downloaded == []
+    assert worker_downloader.calls == 0
+    assert model_downloader.calls == 0
+    assert progress[-1] == 1
+    assert any(0 < value < 1 for value in progress)
+    ready = _listed(installer, "text-recognition")
+    assert ready.status.value == "ready"
+    assert ready.download_bytes == full
+
+
+def test_a_wrong_sized_cache_entry_does_not_reduce_the_listed_size(tmp_path: Path) -> None:
+    catalog, sources = _catalog(tmp_path)
+    cache_root = tmp_path / "cache"
+    manager, _worker, _model = _manager_on_cache(
+        tmp_path / "engines", catalog, sources, VerifiedDownloadCache(cache_root)
+    )
+    requirement = catalog.requirement("text-recognition")
+    cached_file = requirement.model_delivery().files[0]
+    payload = sources[cached_file.path].read_bytes()
+    entry = _plant(cache_root, cached_file.sha256, payload + b"x")
+    worker = requirement.worker_artifact()
+    _plant(cache_root, worker.sha256, sources[worker.file_name].read_bytes())
+    listed = _listed(_requirements_installer(manager, "text-recognition"), "text-recognition")
+    assert requirement.download_bytes is not None
+    assert listed.download_bytes == requirement.download_bytes - worker.bytes
+    assert entry.read_bytes() == payload + b"x"
+
+
+def test_an_unreadable_cache_lists_the_full_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog, sources = _catalog(tmp_path)
+    cache_root = tmp_path / "cache"
+    manager, _worker, _model = _manager_on_cache(
+        tmp_path / "engines", catalog, sources, VerifiedDownloadCache(cache_root)
+    )
+    requirement = catalog.requirement("text-recognition")
+    cached_file = requirement.model_delivery().files[0]
+    _plant(cache_root, cached_file.sha256, sources[cached_file.path].read_bytes())
+    installer = _requirements_installer(manager, "text-recognition")
+    full = requirement.download_bytes
+    assert full is not None
+    assert _listed(installer, "text-recognition").download_bytes == full - cached_file.bytes
+    real_stat = Path.stat
+
+    def guarded_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == cache_root or cache_root in self.parents:
+            raise OSError("unreadable")
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", guarded_stat)
+    assert _listed(installer, "text-recognition").download_bytes == full
+
+
+def test_local_ocr_models_do_not_use_the_worker_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog, sources = _catalog(tmp_path)
+    _prepare_local_ocr_models(tmp_path, monkeypatch, catalog, sources)
+    root = tmp_path / "cache"
+    monkeypatch.setenv("CAPTURE_ENGINE_CACHE_DIR", str(root))
+    requirement = catalog.requirement("text-recognition")
+    _plant_delivery(root, requirement, sources)
+    manager = EngineInstallationManager(
+        tmp_path / "engines",
+        catalog,
+        worker_client=FakeWorkerClient(),  # type: ignore[arg-type]
+    )
+    expected = requirement.model_delivery().extracted_bytes
+    assert manager.pending_download_bytes(requirement) == expected
+    downloaded: list[DownloadedBytes] = []
+    asyncio.run(
+        manager.install(
+            "text-recognition",
+            cancel_event=asyncio.Event(),
+            report_progress=lambda _value: None,
+            report_download=downloaded.append,
+        )
+    )
+    assert {item.total for item in downloaded} == {expected}
+
+
+def test_a_models_only_unit_omits_cached_files_from_the_download(tmp_path: Path) -> None:
+    catalog, sources = _model_unit_catalog(tmp_path)
+    cache_root = tmp_path / "model-cache"
+    cache = VerifiedDownloadCache(cache_root)
+    model_downloader = CopyModelDownloader(sources)
+    manager = EngineInstallationManager(
+        tmp_path / "engines",
+        catalog,
+        worker_client=FakeWorkerClient(),  # type: ignore[arg-type]
+        downloader=CopyDownloader({}, fail=True),
+        model_downloader=CachingDownloader(model_downloader, cache),
+        download_cache=cache,
+    )
+    requirement = catalog.requirement("vertical-japanese-reader")
+    full = requirement.download_bytes
+    assert full is not None
+    cached_file = next(
+        item for item in requirement.model_delivery().files if item.path == "licenses/LICENSE.txt"
+    )
+    _plant(cache_root, cached_file.sha256, sources[cached_file.path].read_bytes())
+    installer = _requirements_installer(manager, "vertical-japanese-reader")
+    expected = full - cached_file.bytes
+    assert _listed(installer, "vertical-japanese-reader").download_bytes == expected
+
+    downloaded: list[DownloadedBytes] = []
+    asyncio.run(
+        manager.install(
+            "vertical-japanese-reader",
+            cancel_event=asyncio.Event(),
+            report_progress=lambda _value: None,
+            report_download=downloaded.append,
+        )
+    )
+    assert {item.total for item in downloaded} == {expected}
+    assert downloaded[-1].done == expected
+    assert model_downloader.calls == len(requirement.model_delivery().files) - 1
+
+
+def test_speech_contents_subtract_only_their_own_cached_files(tmp_path: Path) -> None:
+    catalog, sources = _speech_contents_catalog(tmp_path)
+    speech = catalog.requirement("speech-recognition")
+    cuda = speech.find_content("cuda")
+    cpu = speech.find_content("cpu")
+    assert cuda is not None and cpu is not None
+    assert cuda.download_bytes is not None and cpu.download_bytes is not None
+    cache_root = tmp_path / "shared-cache"
+    cache = VerifiedDownloadCache(cache_root)
+    cpu_manager, _cpu_worker, _cpu_model = _manager_on_cache(
+        tmp_path / "cpu-engines",
+        catalog,
+        sources,
+        cache,
+        nvidia_driver_present=lambda: False,
+    )
+    cuda_manager, _cuda_worker, _cuda_model = _manager_on_cache(
+        tmp_path / "cuda-engines",
+        catalog,
+        sources,
+        cache,
+        speech_variant="cuda",
+        nvidia_driver_present=lambda: False,
+    )
+    fallback = next(
+        item for item in cpu.model_delivery().files if item.path == "model/fallback.bin"
+    )
+    primary = next(item for item in cuda.model_delivery().files if item.path == "model/primary.bin")
+    _plant(cache_root, fallback.sha256, sources[fallback.path].read_bytes())
+    cpu_listed = _listed(
+        _requirements_installer(cpu_manager, "speech-recognition"), "speech-recognition"
+    )
+    cuda_listed = _listed(
+        _requirements_installer(cuda_manager, "speech-recognition"), "speech-recognition"
+    )
+    assert cpu_listed.download_bytes == cpu.download_bytes - fallback.bytes
+    assert cuda_listed.download_bytes == cuda.download_bytes
+    _plant(cache_root, primary.sha256, sources[primary.path].read_bytes())
+    assert (
+        _listed(
+            _requirements_installer(cpu_manager, "speech-recognition"), "speech-recognition"
+        ).download_bytes
+        == cpu.download_bytes - fallback.bytes
+    )
+    assert (
+        _listed(
+            _requirements_installer(cuda_manager, "speech-recognition"), "speech-recognition"
+        ).download_bytes
+        == cuda.download_bytes - primary.bytes
+    )
+
+
+def test_damaged_worker_cached_after_the_estimate_cannot_advance_progress(tmp_path: Path) -> None:
+    catalog, sources = _catalog(tmp_path)
+    cache_root = tmp_path / "cache"
+    manager, downloader, _model = _manager_on_cache(
+        tmp_path / "engines", catalog, sources, VerifiedDownloadCache(cache_root)
+    )
+    worker = catalog.requirement("text-recognition").worker_artifact()
+    reports: list[DownloadedBytes] = []
+    progress: list[float] = []
+
+    def on_download(report: DownloadedBytes) -> None:
+        if not reports:
+            _plant(cache_root, worker.sha256, b"x" * worker.bytes)
+        reports.append(report)
+
+    # Stop at the network boundary so only the failed restore could have advanced.
+    downloader.fail = True
+    with pytest.raises(AssertionError, match="offline installation"):
+        asyncio.run(
+            manager.install(
+                "text-recognition",
+                cancel_event=asyncio.Event(),
+                report_progress=progress.append,
+                report_download=on_download,
+            )
+        )
+    assert downloader.calls == 1
+    assert [report.done for report in reports] == [0]
+    assert not any(progress)
+
+
+def test_an_installation_ignores_bytes_fetched_after_a_cached_file_is_damaged(
+    tmp_path: Path,
+) -> None:
+    catalog, sources = _catalog(tmp_path)
+    cache_root = tmp_path / "cache"
+    manager, worker_downloader, model_downloader = _manager_on_cache(
+        tmp_path / "engines", catalog, sources, VerifiedDownloadCache(cache_root)
+    )
+    requirement = catalog.requirement("text-recognition")
+    full = requirement.download_bytes
+    assert full is not None
+    cached_file = next(
+        item for item in requirement.model_delivery().files if item.path == "licenses/LICENSE.txt"
+    )
+    _plant(cache_root, cached_file.sha256, sources[cached_file.path].read_bytes())
+    worker = requirement.worker_artifact()
+    payload = sources[worker.file_name].read_bytes()
+    damaged = bytes([payload[0] ^ 0xFF]) + payload[1:]
+    assert len(damaged) == worker.bytes
+    _plant(cache_root, worker.sha256, damaged)
+    expected = full - cached_file.bytes - worker.bytes
+    installer = _requirements_installer(manager, "text-recognition")
+    listed = _listed(installer, "text-recognition")
+    assert listed.status.value == "installable"
+    assert listed.download_bytes == expected
+
+    downloaded: list[DownloadedBytes] = []
+    progress: list[float] = []
+    asyncio.run(
+        manager.install(
+            "text-recognition",
+            cancel_event=asyncio.Event(),
+            report_progress=progress.append,
+            report_download=downloaded.append,
+        )
+    )
+    assert {item.total for item in downloaded} == {expected}
+    done = [item.done for item in downloaded]
+    assert done == sorted(done)
+    assert done[-1] == expected
+    assert progress[-1] == 1
+    assert worker_downloader.calls == 1
+    assert model_downloader.calls == len(requirement.model_delivery().files) - 1
+    assert manager.is_installed("text-recognition")
+
+
+def test_damaged_cached_files_leave_the_download_counters_absent(tmp_path: Path) -> None:
+    catalog, sources = _catalog(tmp_path)
+    cache_root = tmp_path / "cache"
+    manager, worker_downloader, model_downloader = _manager_on_cache(
+        tmp_path / "engines", catalog, sources, VerifiedDownloadCache(cache_root)
+    )
+    requirement = catalog.requirement("text-recognition")
+
+    def damage(payload: bytes) -> bytes:
+        return bytes([payload[0] ^ 0xFF]) + payload[1:]
+
+    worker = requirement.worker_artifact()
+    _plant(cache_root, worker.sha256, damage(sources[worker.file_name].read_bytes()))
+    for item in requirement.model_delivery().files:
+        _plant(cache_root, item.sha256, damage(sources[item.path].read_bytes()))
+    installer = _requirements_installer(manager, "text-recognition")
+    listed = _listed(installer, "text-recognition")
+    assert listed.status.value == "installable"
+    assert listed.download_bytes is None
+
+    downloaded: list[DownloadedBytes] = []
+    progress: list[float] = []
+    asyncio.run(
+        manager.install(
+            "text-recognition",
+            cancel_event=asyncio.Event(),
+            report_progress=progress.append,
+            report_download=downloaded.append,
+        )
+    )
+    assert downloaded == []
+    assert progress[-1] == 1
+    assert any(0 < value < 1 for value in progress)
+    assert worker_downloader.calls == 1
+    assert model_downloader.calls == len(requirement.model_delivery().files)
+    ready = _listed(installer, "text-recognition")
+    assert ready.status.value == "ready"
+    assert ready.download_bytes == requirement.download_bytes

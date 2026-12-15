@@ -63,7 +63,7 @@ test('missing inputs are named before anything is launched', () => {
   ]);
   assert.deepEqual(
     missingJourneyInputs(parsePackagedJourneysArguments(['--mode', 'acceptance', '--journey', 'asr']), {
-      CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT: 'C:\\cw163',
+      CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT: 'C:\\short-run-root',
       CAPTURE_REAL_DESKTOP_ASR_RECORDING: 'C:\\recording.m4a',
     }),
     ['CAPTURE_RUNTIME_CANDIDATE_ROOT', 'CAPTURE_RUNTIME_CANDIDATE_ID', 'CAPTURE_REAL_DESKTOP_INSTALLER_PROVENANCE'],

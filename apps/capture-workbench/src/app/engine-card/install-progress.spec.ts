@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { setDesktopLocale } from '../i18n/desktop-messages';
 import { InstallProgress } from './install-progress';
 
 function render(installation: {
@@ -23,12 +24,22 @@ function render(installation: {
 }
 
 describe('InstallProgress', () => {
+  beforeEach(() => setDesktopLocale('zh-TW'));
+
   it('says it is preparing and shows no figure while the start request is in flight', () => {
     const view = render(null);
     expect(view.label).toBe('正在準備安裝…');
     expect(view.phase).toBe('preparing');
     expect(view.now).toBeNull();
     expect(view.pulsing).toBe(true);
+  });
+
+  it('shows installation progress without claiming a download when byte counts are absent', () => {
+    const view = render({ progress: 0.4 });
+    expect(view.label).toBe('正在安裝 40%');
+    expect(view.now).toBe('40');
+    expect(view.fill).toBe('scaleX(0.4)');
+    expect(render({ progress: 1 }).label).toBe('正在安裝…');
   });
 
   it('shows the downloaded share as a figure and as the bar', () => {

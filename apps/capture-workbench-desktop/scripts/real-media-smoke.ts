@@ -15,6 +15,10 @@ import {
   validateWorkerMirrorUrl,
   type CaptureOperation,
 } from './v2-capture-flow.ts';
+import {
+  assertPdfPageCoverage,
+  parsePdfPageExpectationText,
+} from './pdf-page-coverage.ts';
 
 const workspaceRoot = resolve(appRoot, '..', '..');
 const outputDirectory = join(
@@ -66,7 +70,7 @@ interface RawCapture {
   readonly segments: readonly {
     readonly segmentId: string;
     readonly order: number;
-    readonly locator: { readonly kind: string };
+    readonly locator: { readonly kind: string; readonly page?: number };
     readonly text: string;
   }[];
   readonly extractionEngine: {
@@ -152,6 +156,7 @@ interface MediaEvidence {
     readonly segmentCount: number;
     readonly timeLocators: number;
   };
+  readonly pdfPageComparison: 'compared' | 'skipped';
   readonly hostStructuring: true;
   readonly capturesDeletedAfterVerification: true;
   readonly ownedProcessCleanupVerified: true;
@@ -407,15 +412,48 @@ export function assertRealMediaEvidence(
   assert.equal(report?.audio?.extractionEngine, 'speech-recognition');
   assert.ok((report?.audio?.segmentCount ?? 0) > 0);
   assert.ok((report?.audio?.timeLocators ?? 0) > 0);
+  assert.ok(
+    report?.pdfPageComparison === 'compared' ||
+      report?.pdfPageComparison === 'skipped',
+  );
   assert.doesNotMatch(JSON.stringify(report), /[A-Za-z]:[\\/]/u);
+}
+
+function isMissingFile(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'ENOENT'
+  );
+}
+
+export async function readPdfPageExpectation(
+  pdfPath: string,
+  required = false,
+) {
+  let text: string;
+  try {
+    text = await readFile(`${pdfPath}.expected.json`, 'utf8');
+  } catch (error) {
+    if (isMissingFile(error)) {
+      if (!required) return undefined;
+      throw new Error('Required PDF page expectation file is missing.');
+    }
+    throw new Error('PDF page expectation could not be read.');
+  }
+  return parsePdfPageExpectationText(text);
 }
 
 async function main(): Promise<void> {
   const expectedProvenance = await realMediaCandidateFromFiles();
+  const pdfPath = requiredPath('CAPTURE_REAL_MEDIA_PDF');
+  const pdfPageExpectation = await readPdfPageExpectation(
+    pdfPath,
+    process.env['CAPTURE_REAL_MEDIA_REQUIRE_PDF_PAGE_COVERAGE'] === '1',
+  );
   if (process.argv.includes('--preflight')) return;
   if (process.platform !== 'win32')
     throw new Error('Real media smoke is Windows-only.');
-  const pdfPath = requiredPath('CAPTURE_REAL_MEDIA_PDF');
   const imagePath = requiredPath('CAPTURE_REAL_MEDIA_IMAGE');
   const audioPath = requiredPath('CAPTURE_REAL_MEDIA_AUDIO');
   const appData = requiredPath('CAPTURE_REAL_MEDIA_APP_DATA');
@@ -502,6 +540,13 @@ async function main(): Promise<void> {
     await terminateOwnedTree(child);
   }
   assert.ok(pdf && image && audio);
+  if (pdfPageExpectation) {
+    assertPdfPageCoverage(
+      pdf.raw.segments,
+      pdfPageExpectation.pages,
+      pdfPageExpectation.anchors,
+    );
+  }
   const report: MediaEvidence = {
     evidenceKind: 'real-core-first-media-diagnostic',
     releaseGateSatisfied: false,
@@ -510,6 +555,7 @@ async function main(): Promise<void> {
     pdf: mediaSummary(pdf.raw, 'page'),
     image: mediaSummary(image.raw, 'page'),
     audio: mediaSummary(audio.raw, 'time'),
+    pdfPageComparison: pdfPageExpectation ? 'compared' : 'skipped',
     hostStructuring: true,
     capturesDeletedAfterVerification: true,
     ownedProcessCleanupVerified: true,
@@ -517,7 +563,9 @@ async function main(): Promise<void> {
   assertRealMediaEvidence(report);
   await mkdir(outputDirectory, { recursive: true });
   await writeFile(evidencePath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-  process.stdout.write(`Real media diagnostic report: ${evidencePath}\n`);
+  process.stdout.write(
+    `Real media diagnostic report: ${evidencePath} (pdf page comparison ${report.pdfPageComparison})\n`,
+  );
 }
 
 async function installDependencies(port: number, token: string): Promise<void> {

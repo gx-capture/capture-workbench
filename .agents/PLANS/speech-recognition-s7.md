@@ -253,8 +253,8 @@ Question 3 below (Cert Prep's whisper inventory) stays open. The questions as as
 - **Plan file vs CI:** the plan says the CI runtime job has a 90-minute timeout; `ci.yml:214` says 60 (the job took 20 min).
 
 ### Critical Files for Implementation
-- `C:\software-dev\capture-workbench\packages\capture-runtime\src\capture_runtime\release.py`
-- `C:\software-dev\capture-workbench\tools\local-release-consumer-smoke.ts`
-- `C:\software-dev\capture-workbench\packages\capture-runtime\src\capture_runtime\capture\application\streaming_capture_service.py`
-- `C:\software-dev\capture-workbench\packages\capture-runtime\project.json`
-- `C:\software-dev\gx.law-prep\tools\scripts\shared\capture-runtime-resources\capture-runtime-resources.ts`
+- `packages/capture-runtime/src/capture_runtime/release.py`
+- `tools/local-release-consumer-smoke.ts`
+- `packages/capture-runtime/src/capture_runtime/capture/application/streaming_capture_service.py`
+- `packages/capture-runtime/project.json`
+- `gx.law-prep/tools/scripts/shared/capture-runtime-resources/capture-runtime-resources.ts`

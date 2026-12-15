@@ -150,7 +150,9 @@ class SystemRequirementInstaller:
                         else None
                     )
                     artifact = _artifact_descriptor(worker) if worker is not None else None
-                    download_bytes = descriptor.download_bytes
+                    download_bytes = self._listed_download_bytes(
+                        self._engine_manager, descriptor, installed=active is not None
+                    )
                     status = (
                         RuntimeRequirementStatus.READY
                         if active is not None
@@ -188,6 +190,19 @@ class SystemRequirementInstaller:
         requirements.extend(self._structuring.requirements(effective_requirement_ids))
         return requirements
 
+    def _listed_download_bytes(
+        self,
+        manager: EngineInstallationManager,
+        delivery: EngineRequirementDescriptor | EngineContentDescriptor,
+        *,
+        installed: bool,
+    ) -> int | None:
+        """Installed size is what a removal frees. Otherwise, bytes still to fetch."""
+
+        if installed:
+            return delivery.download_bytes
+        return manager.pending_download_bytes(delivery)
+
     def _listed_content_requirement(
         self,
         manager: EngineInstallationManager,
@@ -201,7 +216,7 @@ class SystemRequirementInstaller:
     ]:
         """Status and size for a requirement that publishes cuda and cpu contents.
 
-        Not installed: the content this machine would download. Installed: the
+        Not installed: the bytes this machine will still download. Installed: the
         content recorded at install time, so a removal dialog shows what is on
         disk. Speech stays ``artifact: null`` for every content. A single-file
         CPU archive can be under the 512 MiB public cap while the parted CUDA
@@ -259,7 +274,12 @@ class SystemRequirementInstaller:
             )
             if missing_model is not None:
                 detail = missing_model
-        return status, artifact, delivery.download_bytes, detail
+        return (
+            status,
+            artifact,
+            self._listed_download_bytes(manager, delivery, installed=installed),
+            detail,
+        )
 
     async def install(
         self,

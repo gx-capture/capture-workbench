@@ -116,6 +116,15 @@ describe('DiagnosticsPage', () => {
     expect(store.copyDigest).toHaveBeenCalledWith('a'.repeat(64));
   });
 
+  it('does not announce a model download while another requirement installs', () => {
+    const { fixture, features, el } = setup();
+    features.installing.set(true);
+    fixture.detectChanges();
+    const button = el.querySelector('[data-testid="diagnostics-model-install"]') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.textContent?.trim()).toBe(desktopMessages().agreeAndDownloadModel);
+  });
+
   it('keeps the model progress with a hint while status requests fail and the runtime stays ready', () => {
     const { fixture, features, el } = setup();
     features.activeModelInstallation.set({

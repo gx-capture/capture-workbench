@@ -77,7 +77,7 @@ export class CaptureOnlyEnvironmentError extends Error {
     code: CaptureOnlyEnvironmentErrorCode,
   ) {
     const guidance = key === 'CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT' && (code === 'missing' || code === 'blank')
-      ? ' Choose a short folder such as C:\\cwr. Engine workers load only from paths shorter than Windows MAX_PATH.'
+      ? ' Choose a short folder such as C:\\short-run-root. Engine workers load only from paths shorter than Windows MAX_PATH.'
       : '';
     super(`${key}:${code}${guidance}`);
     this.name = 'CaptureOnlyEnvironmentError';

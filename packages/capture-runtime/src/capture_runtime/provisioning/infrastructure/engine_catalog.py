@@ -617,7 +617,7 @@ class EngineContentDescriptor:
 
     @property
     def download_bytes(self) -> int | None:
-        """Bytes a fresh install of this content downloads."""
+        """Worker archive plus model files, before the shared cache is considered."""
         if not self.complete or self.model_files is None:
             return None
         worker = 0 if self.model_only else self.artifacts[0].bytes
@@ -729,7 +729,7 @@ class EngineRequirementDescriptor:
 
     @property
     def download_bytes(self) -> int | None:
-        """Bytes a fresh install downloads: the worker archive and model files."""
+        """Worker archive plus model files, before the shared cache is considered."""
         if not self.complete or self.model_files is None:
             return None
         worker = 0 if self.model_only else self.artifacts[0].bytes

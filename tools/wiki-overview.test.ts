@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { ArchitectureGraph } from './architecture-graph.ts';
+import { coreFindings, releaseFindings } from './release-blockers.ts';
 import {
   ISSUES_QUERY,
   PAGE_NAMES,
@@ -17,6 +18,7 @@ const REPO = 'acme/widgets';
 interface IssueSpec {
   number: number;
   title?: string;
+  body?: string;
   state?: 'OPEN' | 'CLOSED';
   labels?: string[];
   issueType?: string;
@@ -62,10 +64,14 @@ function node(spec: IssueSpec, all: IssueSpec[]): unknown {
   return {
     number: spec.number,
     title: spec.title ?? `Issue ${spec.number}`,
+    body: spec.body ?? '',
     url: url(REPO, spec.number),
     state: spec.state ?? 'OPEN',
     issueType: spec.issueType ? { name: spec.issueType } : null,
-    labels: { nodes: (spec.labels ?? []).map((name) => ({ name })) },
+    labels: {
+      totalCount: spec.labels?.length ?? 0,
+      nodes: (spec.labels ?? []).map((name) => ({ name })),
+    },
     parent,
     subIssues: { totalCount: spec.subIssues ?? 0 },
     blockedBy: { totalCount: blockers.length, nodes: blockers },
@@ -81,6 +87,7 @@ function slurp(specs: IssueSpec[], perPage = 100): unknown[] {
         repository: {
           nameWithOwner: REPO,
           issues: {
+            totalCount: specs.length,
             pageInfo: {
               hasNextPage: start + perPage < specs.length,
               endCursor: 'x',
@@ -191,6 +198,126 @@ test('the parser rejects query errors and cut-short blocker lists', () => {
   }[];
   pages[0].data.repository.issues.nodes[0].blockedBy.totalCount = 101;
   assert.throws(() => parseIssues(pages), /more blockers/u);
+});
+
+test('partial pages, labels, missing bodies and unknown states fail closed', () => {
+  const pages = slurp(plan, 4);
+  assert.throws(() => parseIssues(pages.slice(0, -1)), /pages/u);
+  assert.throws(() => parseIssues(pages.slice(1)), /issue list/u);
+  assert.throws(
+    () => parseIssues(slurp([{ number: 1, blockedBy: [2] }])),
+    /inconsistent blocker/u,
+  );
+  const [page] = slurp([{ number: 1 }]) as {
+    data: { repository: { issues: { nodes: Record<string, unknown>[] } } };
+  }[];
+  const issue = page.data.repository.issues.nodes[0];
+  issue.labels = { totalCount: 1, nodes: [] };
+  assert.throws(() => parseIssues(page), /labels/u);
+  issue.labels = { totalCount: 0, nodes: [] };
+  issue.state = 'UNKNOWN';
+  assert.throws(() => parseIssues(page), /state/u);
+  issue.state = 'OPEN';
+  delete issue.body;
+  assert.throws(() => parseIssues(page), /body/u);
+});
+
+const core = 'core:example';
+const tracker: IssueSpec = { number: 8, labels: ['release'] };
+const bug: IssueSpec = { number: 2, labels: [core, 'bug'] };
+
+test('only open members count and a closed epic leaves a member to gather', () => {
+  const specs: IssueSpec[] = [
+    { number: 1, labels: [core, 'epic'], title: 'Group | A' },
+    { number: 2, labels: [core], parent: 1 },
+    { number: 3, labels: [core], state: 'CLOSED' },
+    { number: 4, labels: [core, 'epic'], state: 'CLOSED' },
+    { number: 5, labels: [core], parent: 4, title: 'Loose | item' },
+  ];
+  const set = parseIssues(slurp(specs, 2));
+  assert.deepEqual(coreFindings(set.issues).map((f) => f.issue.number), [5]);
+  const table = section(renderWorkPlan(set), '需要整理');
+  assert.ok(table.includes(`[#5](${url(REPO, 5)}) | Loose \\| item`));
+  assert.ok(table.includes('#1 Group \\| A'));
+  const single = parseIssues(slurp(specs.slice(2)));
+  assert.deepEqual(coreFindings(single.issues), []);
+  assert.match(section(renderWorkPlan(single), '需要整理'), /目前沒有/u);
+  const loose = parseIssues(slurp([{ number: 6, labels: [core] }, ...specs.slice(3)]));
+  assert.deepEqual(coreFindings(loose.issues).map((f) => f.issue.number), [5, 6]);
+  assert.match(coreFindings(loose.issues)[0].action, /建立 epic/u);
+});
+
+test('runtime needs a core except for epics and intentional exemptions', () => {
+  const set = parseIssues(slurp([
+    { number: 1, labels: ['runtime'] },
+    { number: 2, labels: ['runtime', 'core:none', 'bug'] },
+    { number: 3, labels: ['runtime', 'core:none'] },
+    { number: 4, labels: ['runtime'], issueType: 'Epic' },
+    { number: 5, labels: ['runtime', core] },
+    { number: 6, labels: ['runtime'], state: 'CLOSED' },
+  ]));
+  assert.deepEqual(coreFindings(set.issues).map((f) => f.issue.number), [1]);
+  assert.match(section(renderWorkPlan(set), '需要整理'), /#1.*Issue 1.*core:none/u);
+});
+
+test('an epic blocked by its members covers them only when it blocks the release', () => {
+  const members: IssueSpec[] = [
+    { number: 1, labels: ['epic', core], blockedBy: [2, 3] },
+    { ...bug, parent: 1 },
+    { ...bug, number: 3, parent: 1 },
+  ];
+  const check = (blockedBy: number[]) =>
+    parseIssues(slurp([...members, { ...tracker, blockedBy }])).issues;
+  assert.deepEqual(coreFindings(check([])).map((f) => f.issue.number), [2, 3]);
+  assert.deepEqual(coreFindings(check([2])).map((f) => f.issue.number), [3]);
+  assert.deepEqual(coreFindings(check([1])), []);
+  assert.deepEqual(releaseFindings(check([1]), 8).map((f) => f.issue.number), [1]);
+  members[0].state = 'CLOSED';
+  assert.equal(coreFindings(check([1])).filter((f) => f.action.includes('Blocked by')).length, 2);
+});
+
+test('only the selected open tracker can accept issues, never its open blockers', () => {
+  const body = [
+    '- #4: outside',
+    '## 不納入的理由',
+    '- #1: separate work',
+    '- #2: later',
+    '- #3:   ',
+    '- #5: still blocks',
+    '## Other',
+    '- #6: outside',
+  ].join('\r\n');
+  const set = parseIssues(slurp([
+    { number: 1, labels: ['runtime'] },
+    bug,
+    { number: 3, labels: ['runtime'] },
+    { number: 4, labels: ['runtime'] },
+    { number: 5, labels: [core] },
+    { number: 6, labels: ['runtime'] },
+    { number: 7, state: 'CLOSED', labels: ['release'] },
+    { ...tracker, body, blockedBy: [5, 7] },
+    { ...tracker, number: 9, blockedBy: [2] },
+  ]));
+  assert.deepEqual(releaseFindings(set.issues, 8).map((f) => f.issue.number), [3, 4, 6, 5]);
+  assert.ok(releaseFindings(set.issues, 9).some((f) => f.issue.number === 1));
+  assert.match(section(renderWorkPlan(set), '需要整理'), /#2.*Blocked by/u);
+  for (const number of [1, 7, 10])
+    assert.throws(() => releaseFindings(set.issues, number), /open release/u);
+});
+
+test('closed blockers pass and external blockers cannot cover local bugs', () => {
+  const done = parseIssues(slurp([
+    { ...bug, state: 'CLOSED' },
+    { ...tracker, blockedBy: [2] },
+  ]));
+  assert.deepEqual(releaseFindings(done.issues, 8), []);
+  const external = parseIssues(slurp([
+    bug,
+    { ...tracker, blockedBy: [{ repo: 'acme/other', number: 2, state: 'OPEN' }] },
+  ]));
+  assert.deepEqual(releaseFindings(external.issues, 8).map((f) => f.issue.key), [
+    '#2', 'acme/other#2',
+  ]);
 });
 
 test('the ready table lists issue, title and epic', () => {

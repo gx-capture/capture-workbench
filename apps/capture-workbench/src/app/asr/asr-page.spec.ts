@@ -19,7 +19,7 @@ import { AsrPage } from './asr-page';
 function makeRequirement(
   requirementId: CaptureRequirementId,
   status: RuntimeRequirement['status'],
-  downloadBytes: number,
+  downloadBytes: number | null,
 ): RuntimeRequirement {
   return {
     requirementId,
@@ -43,13 +43,18 @@ describe('AsrPage', () => {
     readonly liveCapture?: AsrLiveCaptureView | null;
     readonly importError?: string;
     readonly installation?: RuntimeInstallation;
+    readonly speechDownloadBytes?: number | null;
   } = {}) {
     const speechStatus: RuntimeRequirement['status'] =
       options.speechReady === false ? 'installable' : 'ready';
     const speakersStatus: RuntimeRequirement['status'] =
       options.speakersReady ? 'ready' : 'installable';
     const requirements = signal<readonly RuntimeRequirement[]>([
-      makeRequirement('speech-recognition', speechStatus, 2_800_000_000),
+      makeRequirement(
+        'speech-recognition',
+        speechStatus,
+        options.speechDownloadBytes === undefined ? 2_800_000_000 : options.speechDownloadBytes,
+      ),
       makeRequirement('speaker-diarization', speakersStatus, 300_000_000),
     ]);
     const spokenLanguage = signal<AsrSpokenLanguage>('zh');
@@ -178,6 +183,34 @@ describe('AsrPage', () => {
       desktopMessages().installProgressRetrying,
     );
     expect(card.querySelector('[data-testid="engine-card-cancel"]')).not.toBeNull();
+  });
+
+  it('leaves an unknown speech size blank', () => {
+    const { fixture, queue } = setup({ speechReady: false });
+    queue.speechPack.set([{
+      ...makeRequirement('speech-recognition', 'installable', null),
+      installStrategy: 'winget',
+    }]);
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('[data-testid="engine-card-install"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="engine-card-size"]')).toBeNull();
+  });
+
+  it('says speech is already on this computer when there is nothing to download', () => {
+    const { fixture } = setup({ speechReady: false, speechDownloadBytes: null });
+    expect(fixture.nativeElement.textContent).toContain('安裝期間其他功能照常可用。');
+    const card = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="engine-card"][data-requirement-id="speech-recognition"]',
+    ) as HTMLElement;
+    expect(card.querySelector('[data-testid="engine-card-size"]')?.textContent).toContain(
+      '已在這台電腦上，不需下載',
+    );
+    const button = card.querySelector('[data-testid="engine-card-install"]') as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).toContain('安裝');
+    expect(button.textContent).not.toContain('GB');
+    expect(card.textContent).not.toContain('NaN');
   });
 
   it('shows the install panel and disabled empty-queue button when speech recognition is missing', () => {

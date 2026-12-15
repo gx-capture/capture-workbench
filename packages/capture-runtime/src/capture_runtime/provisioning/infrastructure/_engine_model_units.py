@@ -16,13 +16,14 @@ from pathlib import Path
 from uuid import uuid4
 
 from capture_runtime.file_lock import replace_with_retry
-from capture_runtime.install_progress import DownloadedBytes, DownloadProgress
+from capture_runtime.install_progress import DownloadProgress
 from capture_runtime.provisioning.infrastructure.engine_catalog import (
     EngineCatalogError,
     EngineModelDeliveryDescriptor,
     EngineRequirementDescriptor,
 )
 
+from ._engine_download_cache import network_download
 from ._engine_installation_activation import (
     VERIFICATION_RECORD_NAME,
     discard_verification_record,
@@ -211,6 +212,9 @@ async def install_model_unit(
     model_root = staging / "model"
     model_root.mkdir(parents=True)
     try:
+        network = network_download(
+            ((item.path, item, downloader) for item in delivery.files), report_download
+        )
         completed = 0
         for descriptor in delivery.files:
             if cancel_event.is_set():
@@ -220,11 +224,15 @@ async def install_model_unit(
                 raise EngineInstallationError("direct model destination is unsafe")
             destination.parent.mkdir(parents=True, exist_ok=True)
 
-            def progress(copied: int, *, done: int = completed) -> None:
+            def progress(
+                copied: int,
+                *,
+                done: int = completed,
+                key: str = descriptor.path,
+                size: int = descriptor.bytes,
+            ) -> None:
                 report_progress(0.95 * (done + copied) / delivery.extracted_bytes)
-                if report_download is not None:
-                    total = delivery.extracted_bytes
-                    report_download(DownloadedBytes(min(done + copied, total), total))
+                network.observe(key, copied, size=size)
 
             await downloader.download(
                 descriptor, destination, cancel_event=cancel_event, progress=progress

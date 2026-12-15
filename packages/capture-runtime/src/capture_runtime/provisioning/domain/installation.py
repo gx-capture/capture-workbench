@@ -57,14 +57,26 @@ class InstallationJob:
     def update_progress(self, value: float, now: datetime) -> None:
         if self.is_terminal:
             return
-        self.progress = max(0.0, min(1.0, value))
+        self.progress = max(self.progress, min(1.0, value))
         self.updated_at = now
 
     def update_download(self, downloaded: int, total: int, now: datetime) -> None:
         if self.is_terminal:
             return
-        self.download_bytes = max(0, total)
-        self.downloaded_bytes = max(0, min(downloaded, total))
+        # The first report freezes the total. A later report must not raise it
+        # when a cached file turns out to need a download, and must not move
+        # the received count backwards.
+        total_bytes = self.download_bytes
+        if total_bytes is None:
+            if total < 1:
+                return
+            total_bytes = total
+            self.download_bytes = total_bytes
+        downloaded = max(0, min(downloaded, total_bytes))
+        received = self.downloaded_bytes
+        if received is not None:
+            downloaded = max(received, downloaded)
+        self.downloaded_bytes = downloaded
         self.updated_at = now
 
     def mark_completed(self, now: datetime) -> None:

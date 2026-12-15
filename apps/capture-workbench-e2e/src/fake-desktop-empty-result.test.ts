@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test';
 import { installFakeDesktop } from './fake-desktop.ts';
 import { previewScenarioConfig } from './preview-scenarios.ts';
 
-function desktop(context: TestContext, name: string, cudaAvailable = true) {
+function desktop(context: TestContext, name: string, cudaAvailable = true, clock?: () => number) {
   const previous = Object.getOwnPropertyDescriptors(globalThis);
   const storage = new Map<string, string>();
   Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
@@ -19,7 +19,7 @@ function desktop(context: TestContext, name: string, cudaAvailable = true) {
     }
   });
   let nowMs = Date.UTC(2026, 10, 30);
-  context.mock.method(Date, 'now', () => nowMs += 1000);
+  context.mock.method(Date, 'now', clock ?? (() => nowMs += 1000));
   const config = previewScenarioConfig(name, 100, '0.0.0', '', 0);
   installFakeDesktop({ ...config, installOptions: { ...config.installOptions, cudaAvailable } });
   const host = globalThis as unknown as {
@@ -29,6 +29,33 @@ function desktop(context: TestContext, name: string, cudaAvailable = true) {
     await host.__TAURI_INTERNALS__.invoke(command, args) as Record<string, unknown>;
   return invoke;
 }
+
+test('cached speech keeps progress through preparation and reports its installed size', async (context) => {
+  let elapsed = 0;
+  const invoke = desktop(context, 'cached-speech', true, () => elapsed);
+  const started = await invoke('runtime_start_installation', { input: { requirementId: 'speech-recognition' } });
+  const input = { id: started['installationId'] };
+  assert.equal(started['progress'], 0.05);
+  const timeline = previewScenarioConfig('cached-speech', 100, '0.0.0', '', 0).installOptions.installTimeline;
+  assert.ok(timeline);
+  elapsed = timeline.preparingMs;
+  const boundary = await invoke('runtime_get_installation', { input });
+  assert.equal(boundary['progress'], started['progress']);
+  elapsed += timeline.downloadMs;
+  const running = await invoke('runtime_get_installation', { input });
+  assert.ok(Number(running['progress']) > 0.05 && Number(running['progress']) < 1);
+  assert.equal(running['downloadBytes'], null);
+  assert.equal(running['downloadedBytes'], null);
+  elapsed += timeline.installingMs;
+  const completed = await invoke('runtime_get_installation', { input });
+  assert.equal(completed['progress'], 1);
+  assert.equal(completed['downloadBytes'], null);
+  const { items } = await invoke('runtime_requirements');
+  assert.ok(Array.isArray(items));
+  const speech = items.find(item => item.requirementId === 'speech-recognition');
+  assert.equal(speech.status, 'ready');
+  assert.equal(speech.downloadBytes, 10_500_000_000);
+});
 
 test('stored GPU requirement fails permanently unless explicitly disabled', async (context) => {
   const invoke = desktop(context, 'live-transcript', false);

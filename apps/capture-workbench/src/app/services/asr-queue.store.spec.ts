@@ -463,6 +463,18 @@ describe('AsrQueueStore', () => {
     expect(store.rows().map((row) => row.documentId)).toEqual([first.documentId, second.documentId]);
   });
 
+  it('never announces a finished download for a cached speaker install', () => {
+    const { store, features } = setup();
+    features.installationFor.mockReturnValue({
+      installationId: 'speaker-install', requirementId: 'speaker-diarization',
+      status: 'running', progress: 1, downloadedBytes: null, downloadBytes: null,
+      createdAt: '2026-11-13T00:00:00Z', updatedAt: '2026-11-13T00:00:00Z',
+    });
+    expect(store.optionalSpeakerInstall()?.label).toBe('正在安裝說話者辨識…');
+    setDesktopLocale('en');
+    expect(store.optionalSpeakerInstall()?.label).toBe('Installing speaker identification…');
+  });
+
   it('derives compact speaker install labels and delegates installation', () => {
     const { store, features, requirements } = setup();
     expect(store.optionalSpeakerInstall()).toEqual({

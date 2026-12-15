@@ -33,7 +33,7 @@
 // Inputs (one per line):
 //   CAPTURE_REAL_DESKTOP_ASR_RECORDING: required; a short excerpt (one to three minutes) of a recording,
 //     kept outside the repositories and never uploaded.
-//   CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT: required; a short parent like C:\cwr.
+//   CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT: required; a short parent like C:\short-run-root.
 //     The app's unique data directory below it must fit in 40 characters and is removed after the run.
 //   CAPTURE_REAL_DESKTOP_STRUCTURING_MODEL_OPTION_ID: optional structuring model option (default qwen3.5-0.8b-v1).
 //   CAPTURE_REAL_DESKTOP_RELEASE_DIR: optional in review; the local release whose worker archives the run

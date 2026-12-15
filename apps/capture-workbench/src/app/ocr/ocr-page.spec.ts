@@ -112,6 +112,66 @@ describe('OcrPage queue', () => {
       .toBe(`/history/${'c'.repeat(32)}`);
   });
 
+  it('shows that a fully cached requirement needs no download and still offers install', async () => {
+    const cached = requirement('text-recognition', 'installable', null);
+    const unknown: RuntimeRequirement = {
+      ...requirement('speech-recognition', 'installable', null),
+      installStrategy: 'winget',
+    };
+    const documents = [doc({ documentId: 'b'.repeat(32), fileName: 'charge.pdf', status: 'queued' })];
+    TestBed.configureTestingModule({
+      imports: [OcrPage],
+      providers: [
+        provideRouter([]),
+        { provide: DesktopLibraryService, useValue: { list: () => of(documents), get: vi.fn() } },
+        {
+          provide: DesktopRuntimeClientService,
+          useValue: { started: signal(true), ready: signal(true), pdfPageNumbers: signal(undefined), ocrCompute: signal(null) },
+        },
+        {
+          provide: RecognitionFeaturesStore,
+          useValue: {
+            requirements: signal([cached, unknown]),
+            installations: signal({}),
+            installing: signal(false),
+            firstRunDismissed: signal(false),
+            firstRunInstallableRequirements: signal([cached, unknown]),
+            showFirstRunCard: signal(true),
+            startingRequirementId: signal(null),
+            isProgressUnavailable: () => false,
+            activeInstallation: signal<RuntimeInstallation | null>(null),
+            isFeatureReady: () => false,
+            installRequirement: vi.fn(),
+            installFirstRunSelection: vi.fn(),
+            cancelInstallation: vi.fn(),
+            dismissFirstRun: vi.fn(),
+            requestedRequirements: signal(new Set()),
+          },
+        },
+        { provide: LibraryStore, useValue: { allDocuments: signal(documents), refreshDocuments: vi.fn() } },
+        DesktopCaptureService,
+        OcrQueueStore,
+      ],
+    });
+    const fixture = TestBed.createComponent(OcrPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('[data-testid="first-run-size-asr"]')).toBeNull();
+    const size = page.querySelector('[data-testid="first-run-size-ocr"]');
+    expect(size?.textContent).toContain('已在這台電腦上，不需下載');
+    const install = page.querySelector('[data-testid="first-run-install"]') as HTMLButtonElement;
+    expect(install.disabled).toBe(false);
+    expect(install.textContent).toContain('安裝所選');
+    expect(install.textContent).not.toMatch(/GB|NaN/);
+    const waiting = row(page, 'charge.pdf');
+    expect(waiting.textContent).toContain('需要文字辨識');
+    expect(waiting.textContent).not.toMatch(/GB|NaN/);
+    const rowInstall = waiting.querySelector('[data-testid="ocr-row-install"]') as HTMLButtonElement;
+    expect(rowInstall.textContent?.trim()).toBe('安裝');
+  });
+
   it('keeps the Cancel of a running file from being pressed again while its cancel is applied', async () => {
     const running = doc({ documentId: 'b'.repeat(32), fileName: 'running.pdf', status: 'processing', captureId: 'capture-1' });
     const waiting = doc({ documentId: 'c'.repeat(32), fileName: 'waiting.pdf', status: 'queued', createdAtMs: 2 });
@@ -275,9 +335,9 @@ describe('OcrPage queue', () => {
 
     const waiting = row(fixture.nativeElement as HTMLElement, 'charge.pdf');
     expect(waiting.querySelector('[data-testid="ocr-row-install"]')).toBeNull();
-    expect(waiting.querySelector('[data-testid="ocr-row-install-progress"]')?.textContent).toContain('正在下載 40%');
+    expect(waiting.querySelector('[data-testid="ocr-row-install-progress"]')?.textContent).toContain('正在安裝 40%');
     const card = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="ocr-install-progress"]');
-    expect(card?.querySelector('[data-testid="install-progress-label"]')?.textContent).toContain('正在下載 40%');
+    expect(card?.querySelector('[data-testid="install-progress-label"]')?.textContent).toContain('正在安裝 40%');
     expect(card?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('40');
     expect(card?.querySelector('progress')).toBeNull();
   });
@@ -345,7 +405,7 @@ describe('OcrPage queue', () => {
     fixture.detectChanges();
 
     const card = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="ocr-install-progress"]');
-    expect(card?.querySelector('[data-testid="install-progress-label"]')?.textContent).toContain('正在下載 40%');
+    expect(card?.querySelector('[data-testid="install-progress-label"]')?.textContent).toContain('正在安裝 40%');
     expect(card?.querySelector('[data-testid="install-progress-retrying"]')?.textContent).toContain(
       '暫時無法取得安裝進度，持續重試中。',
     );
@@ -482,7 +542,7 @@ describe('OcrPage queue', () => {
     const firstRunCard = page.querySelector('[data-testid="first-run-card"]');
     expect(firstRunCard).not.toBeNull();
     expect(firstRunCard?.textContent).toContain('要安裝哪些辨識功能？');
-    expect(firstRunCard?.textContent).toContain('只下載你勾選的項目，之後也可以在「設定」裡加裝或移除。');
+    expect(firstRunCard?.textContent).toContain('只安裝你勾選的項目，之後也可以在「設定」裡加裝或移除。');
     expect(firstRunCard?.querySelector('[data-testid="first-run-install"]')).not.toBeNull();
     expect(firstRunCard?.querySelector('[data-testid="first-run-dismiss"]')).not.toBeNull();
 
@@ -530,7 +590,7 @@ function row(page: HTMLElement, fileName: string): HTMLElement {
 function requirement(
   requirementId: RuntimeRequirement['requirementId'],
   status: RuntimeRequirement['status'],
-  downloadBytes: number,
+  downloadBytes: number | null,
 ): RuntimeRequirement {
   return {
     requirementId,

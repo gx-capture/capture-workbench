@@ -141,7 +141,13 @@ export class OcrPage {
   }
 
   protected sizeFor(requirement: RuntimeRequirement | null): string | null {
-    return formatApproximateBytes(requirement?.downloadBytes);
+    if (!requirement) return null;
+    return (
+      formatApproximateBytes(requirement.downloadBytes) ??
+      (requirement.status === 'installable' && requirement.installStrategy === 'runtime-catalog'
+        ? this.m().alreadyOnThisComputer
+        : null)
+    );
   }
 
   protected installSelected(): void {

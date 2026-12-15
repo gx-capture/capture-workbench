@@ -125,6 +125,16 @@ export class EnginesPage {
     return formatApproximateBytes(requirement.downloadBytes);
   }
 
+  /** The size column. An installable engine with nothing left to fetch still needs words. */
+  protected sizeText(requirement: RuntimeRequirement): string {
+    return (
+      this.sizeLabel(requirement) ??
+      (requirement.status === 'installable' && requirement.installStrategy === 'runtime-catalog'
+        ? this.m().alreadyOnThisComputer
+        : '—')
+    );
+  }
+
   protected installLabel(requirement: RuntimeRequirement): string {
     return this.m().installWithSize(this.sizeLabel(requirement));
   }

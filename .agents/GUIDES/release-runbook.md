@@ -999,7 +999,10 @@ Check a new release like this:
     directory and then a copy downloaded from a loopback mirror: each worker
     archive, its parts and its `*-files.json` manifest against the catalog
     digests. It also requires exactly the canonical asset names: a missing or
-    extra file fails it.
+    extra file fails it. After readiness, the digest in the runtime's contract
+    index and the SHA-256 of the bundle it serves under that digest must equal
+    this checkout's `contract-set.sha256`, so run it from the checkout that
+    built the release, also with `--runtime-dir` and `--version`.
   - Both, and the model-candidate verifier, reject a legacy or single-content
     speech requirement.
   - Re-checking a published legacy release (up to 0.9.0) still works, and each
@@ -1069,7 +1072,15 @@ Candidate checksums stay inside the candidate artifact and are not release asset
 
 ## Procedure
 
-1. Merge the release source to `main` and wait for **push** CI on that commit
+1. Check that nothing blocks the release: run
+   `pnpm run release-blockers:check -- --issue <n>` with the number of the open
+   `release` tracking issue and an authenticated `gh`, and stop when it fails.
+   It fails on an open blocker of the tracking issue, on open issues of one
+   `core:` label outside its epic, on a `runtime` issue without a core label,
+   and on a core bug that does not block the release. To leave an issue out of
+   the core checks, list `- #123: reason` under `## 不納入的理由` in the
+   tracking issue body; an open blocker cannot be left out.
+2. Merge the release source to `main` and wait for **push** CI on that commit
    (`ci.yml`), whose `installer` job includes the release-mode installed smoke
    (`installed-nsis-smoke.ts --release`). To pre-flight a branch before
    merging, dispatch `ci.yml` (`workflow_dispatch`), which runs only
@@ -1077,7 +1088,7 @@ Candidate checksums stay inside the candidate artifact and are not release asset
    `tools/verify-main-ci.ts` (never a `workflow_dispatch` run). `ci.yml` skips
    commits that change only Markdown or `.agents/`, so name the latest `main`
    commit that changed code.
-2. For releases that change speech recognition, run the
+3. For releases that change speech recognition, run the
    [comparison with the last release](verification-evidence.md#verification)
    before dispatching candidates. Dispatch `package-candidate.yml` and
    `runtime-candidate.yml` for the exact commit. Record each run ID,
@@ -1092,10 +1103,10 @@ Candidate checksums stay inside the candidate artifact and are not release asset
    manual `cpu` speech pack transcription against this runtime candidate and
    record the runtime candidate ID and digest, installed `cpu` content, `tea-asr-1.1-mini` / `cpu` provenance, non-empty output, ordered segment count and elapsed time (see "Two speech recognition packs" under
    "Published through Route A: 0.10.0"). Record this manual evidence for every release that ships the CPU speech pack. When the full local model check is required, record its evidence as well.
-3. Route A: dispatch `package-promote.yml`, then `runtime-promote.yml`. The
+4. Route A: dispatch `package-promote.yml`, then `runtime-promote.yml`. The
    runtime promotion requires a successful `workflow_dispatch` package promotion
    on `main` whose commit contains the candidate source.
-4. Migrate consumers (pins, locks, generated clients), run their CI and a
+5. Migrate consumers (pins, locks, generated clients), run their CI and a
    published-mode practical OCR check, and merge them to `main` (Cert Prep
    first, then LAW). Cert Prep's `Capture bump` workflow finds the release on
    its daily run. LAW's workflows have no schedule (its Actions allowance is
@@ -1105,7 +1116,7 @@ Candidate checksums stay inside the candidate artifact and are not release asset
    pull-request link; a person opens the pull request. LAW's checklist
    includes re-recording the runtime responses its tests compare, on Windows:
    `node tools/update-capture-version.mts record-runtime`.
-5. Dispatch `release-candidate.yml` with the Route A inputs and the
+6. Dispatch `release-candidate.yml` with the Route A inputs and the
    `release_mode` recorded in the runtime candidate manifest
    (`model-enabled` for every release since 0.5.0). Record the run ID, `candidateId`, and the
    `candidate-manifest.json` hash from artifact
@@ -1113,12 +1124,12 @@ Candidate checksums stay inside the candidate artifact and are not release asset
    the head of `main` is still the release-source commit (the release
    promotion checks the candidate run's head commit), so `main` can take other
    changes while the consumers migrate; its artifacts are kept 14 days.
-6. Read `classification` in the release candidate's `contract-impact.json`.
+7. Read `classification` in the release candidate's `contract-impact.json`.
    Unless it is `no-impact`, pre-run both consumer gates locally against the
    downloaded release candidate (see below). Then dispatch
    `consumer-gates.yml` in every case: for `no-impact` it dispatches no gate
    and still writes the ledger that `release-promote.yml` requires.
-7. Dispatch `release-promote.yml` with `publication_scope=all`, the release
+8. Dispatch `release-promote.yml` with `publication_scope=all`, the release
    candidate, Route A candidates, the consumer gate run ID, and the contract-set
    hash. Verify `gh release view v<version>` and `release-index/stable.json`.
 
@@ -1130,7 +1141,7 @@ Consumers find and verify the next release with the composite action
 missing or wrong-signer attestation, a superseded release or a malformed
 manifest.
 
-- `mode: route-a` (bump PRs, step 4): the newest published release that
+- `mode: route-a` (bump PRs, step 5): the newest published release that
   `release-index/releases.json` does not mark superseded. It verifies
   `capture-runtime-candidate-manifest.json` against
   `_publish-runtime-github-release.yml`. Route A records no contract

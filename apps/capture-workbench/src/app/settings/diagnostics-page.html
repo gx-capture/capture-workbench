@@ -346,7 +346,7 @@
           [disabled]="features.installing() || !features.selectedModelOptionId()"
           (click)="features.installSelectedModel()"
         >
-          {{ features.installing() ? m().downloadingModel : m().agreeAndDownloadModel }}
+          {{ features.activeModelInstallation()?.status === 'running' ? m().downloadingModel : m().agreeAndDownloadModel }}
         </button>
         <small class="text-xs text-muted-foreground">{{ m().modelSeparate }}</small>
       </div>
@@ -374,7 +374,7 @@
           {{ features.modelInstallationPercent() }}%
         </progress>
         <small class="text-xs text-muted-foreground">
-          {{ m().downloading(installation.optionId) }}
+          {{ installation.status === 'running' ? m().downloading(installation.optionId) : installation.optionId }}
         </small>
         @if (features.modelProgressUnavailable()) {
           <small class="text-xs text-muted-foreground" data-testid="diagnostics-model-progress-retrying">
