@@ -29,24 +29,27 @@ import {
   renderMermaid,
   type ArchitectureGraph,
 } from './architecture-graph.ts';
+import { coreFindings } from './release-blockers.ts';
 
 /**
  * Every issue of the repository with what the work plan needs. Nested
- * connections cannot be paginated by `gh --paginate`, so the blocker list
- * asks for the maximum and {@link parseIssues} fails when it was cut short.
+ * connections cannot be paginated by `gh --paginate`, so {@link parseIssues}
+ * checks the counts for both blockers and labels.
  */
 export const ISSUES_QUERY = `query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     issues(first: 50, after: $endCursor, orderBy: { field: CREATED_AT, direction: ASC }) {
+      totalCount
       pageInfo { hasNextPage endCursor }
       nodes {
         number
         title
+        body
         url
         state
         issueType { name }
-        labels(first: 50) { nodes { name } }
+        labels(first: 100) { totalCount nodes { name } }
         parent { number repository { nameWithOwner } }
         subIssues { totalCount }
         blockedBy(first: 100) {
@@ -77,7 +80,7 @@ export const PAGE_NAMES = {
   architecture: '架構總覽',
 } as const;
 
-interface IssueRef {
+export interface IssueRef {
   /** `#12` in this repository, `owner/repo#12` elsewhere. */
   key: string;
   number: number;
@@ -86,7 +89,9 @@ interface IssueRef {
   open: boolean;
 }
 
-interface Issue extends IssueRef {
+export interface Issue extends IssueRef {
+  body: string;
+  labels: string[];
   /** Labelled `epic`, typed Epic, or has sub-issues. */
   epic: boolean;
   /** Key of the parent issue. */
@@ -124,8 +129,10 @@ function integer(value: unknown, what: string): number {
   return value as number;
 }
 
-function connectionNodes(value: unknown, what: string): unknown[] {
-  return list(record(value, what).nodes, `${what}.nodes`);
+function isOpen(state: unknown, what: string): boolean {
+  if (state !== 'OPEN' && state !== 'CLOSED')
+    throw new Error(`${what}.state is invalid.`);
+  return state === 'OPEN';
 }
 
 function issueKey(repository: string, number: number, home: string): string {
@@ -144,7 +151,7 @@ function parseRef(value: unknown, home: string, what: string): IssueRef {
     number,
     title: text(node.title, `${what}.title`),
     url: text(node.url, `${what}.url`),
-    open: text(node.state, `${what}.state`) === 'OPEN',
+    open: isOpen(node.state, what),
   };
 }
 
@@ -169,11 +176,17 @@ function parseIssue(value: unknown, home: string, what: string): Issue {
       `Issue #${number} has more blockers than the query returns; raise blockedBy(first:) in ISSUES_QUERY.`,
     );
   }
-  const labels = connectionNodes(node.labels, `${what}.labels`).map((label) =>
-    text(record(label, `${what}.labels[]`).name, `${what}.labels[].name`),
+  const connection = record(node.labels, `${what}.labels`);
+  const labels = list(connection.nodes, `${what}.labels.nodes`).map((label) =>
+    text(
+      record(label, `${what}.labels[]`).name,
+      `${what}.labels[].name`,
+    ).toLowerCase(),
   );
+  if (labels.length !== connection.totalCount)
+    throw new Error(`Incomplete labels for #${number}.`);
   const issueType =
-    node.issueType === null || node.issueType === undefined
+    node.issueType === null
       ? undefined
       : text(
           record(node.issueType, `${what}.issueType`).name,
@@ -184,17 +197,17 @@ function parseIssue(value: unknown, home: string, what: string): Issue {
     `${what}.subIssues.totalCount`,
   );
   const parent =
-    node.parent === null || node.parent === undefined
-      ? undefined
-      : record(node.parent, `${what}.parent`);
+    node.parent === null ? undefined : record(node.parent, `${what}.parent`);
   return {
     key: `#${number}`,
     number,
     title: text(node.title, `${what}.title`),
     url: text(node.url, `${what}.url`),
-    open: text(node.state, `${what}.state`) === 'OPEN',
+    open: isOpen(node.state, what),
+    body: text(node.body, `${what}.body`),
+    labels,
     epic:
-      labels.some((label) => label.toLowerCase() === 'epic') ||
+      labels.includes('epic') ||
       issueType?.toLowerCase() === 'epic' ||
       subIssueCount > 0,
     parent: parent
@@ -223,6 +236,7 @@ function parseIssue(value: unknown, home: string, what: string): Issue {
 export function parseIssues(value: unknown): IssueSet {
   const pages = Array.isArray(value) ? value : [value];
   let repository: string | undefined;
+  let expected: number | undefined;
   const issues = new Map<number, Issue>();
   pages.forEach((pageValue, pageIndex) => {
     const page = record(pageValue, `page ${pageIndex}`);
@@ -240,17 +254,38 @@ export function parseIssues(value: unknown): IssueSet {
       throw new Error(`The pages mix repositories ${repository} and ${name}.`);
     }
     repository = name;
-    connectionNodes(repo.issues, 'repository.issues').forEach((node, index) => {
+    const connection = record(repo.issues, 'repository.issues');
+    const info = record(connection.pageInfo, 'issues.pageInfo');
+    expected ??= integer(connection.totalCount, 'issues.totalCount');
+    if (
+      expected !== connection.totalCount ||
+      info.hasNextPage !== (pageIndex < pages.length - 1) ||
+      (info.hasNextPage && !info.endCursor)
+    ) {
+      throw new Error('Incomplete or inconsistent issue pages.');
+    }
+    list(connection.nodes, 'repository.issues.nodes').forEach((node, index) => {
       const issue = parseIssue(
         node,
         name,
         `page ${pageIndex}.issues[${index}]`,
       );
+      if (issues.has(issue.number)) throw new Error(`Duplicate ${issue.key}.`);
       issues.set(issue.number, issue);
     });
   });
   if (repository === undefined)
     throw new Error('The issues file has no pages.');
+  if (issues.size !== expected) throw new Error('Incomplete issue list.');
+  // A blocker may have changed state between pages.
+  for (const issue of issues.values()) {
+    if (issue.parent?.startsWith('#') && !issues.has(Number(issue.parent.slice(1))))
+      throw new Error(`Missing parent ${issue.parent} of ${issue.key}.`);
+    for (const blocker of issue.blockers) {
+      if (blocker.key.startsWith('#') && issues.get(blocker.number)?.open !== blocker.open)
+        throw new Error(`Missing or inconsistent blocker ${blocker.key}.`);
+    }
+  }
   return {
     repository,
     issues: [...issues.values()].sort((a, b) => a.number - b.number),
@@ -389,7 +424,7 @@ export function renderWorkPlan(set: IssueSet): string {
     return parent?.epic ? parent : undefined;
   };
   const lines = [
-    ...header('GitHub Issues 的子 issue 與「Blocked by」關係'),
+    ...header('GitHub Issues 的標籤、子 issue 與「Blocked by」關係'),
     '# 工作計畫',
     '',
     '## 可以開始的工作',
@@ -411,6 +446,20 @@ export function renderWorkPlan(set: IssueSet): string {
           : '—';
       lines.push(
         `| ${issueLink(issue)} | ${markdownText(issue.title)} | ${parentCell} |`,
+      );
+    }
+    lines.push('');
+  }
+
+  lines.push('## 需要整理', '');
+  const findings = coreFindings(set.issues);
+  if (findings.length === 0) {
+    lines.push('目前沒有需要整理的 issue。', '');
+  } else {
+    lines.push('| Issue | 標題 | 待辦事項 |', '| --- | --- | --- |');
+    for (const { issue, action } of findings) {
+      lines.push(
+        `| ${issueLink(issue)} | ${markdownText(issue.title)} | ${markdownText(action)} |`,
       );
     }
     lines.push('');
