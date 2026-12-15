@@ -160,6 +160,13 @@ def test_windows_autocrlf_checkout_preserves_canonical_source_lock(
     shutil.rmtree(repository, onexc=remove_readonly)
 
 
+def test_approval_names_the_role_not_an_account() -> None:
+    payload, _content = approved_source_lock()
+    payload["approval"]["approvedBy"] = "EXAMPLE-PC\\someone"
+    with pytest.raises(model_source_lock.ModelSourceLockError, match="must be the role"):
+        model_source_lock.validate_source_lock(payload)
+
+
 def test_nonempty_blocked_source_lock_fails_closed() -> None:
     payload, _content = approved_source_lock()
     payload["approval"] = {
