@@ -1,9 +1,10 @@
 """Measure what both transcription paths keep of long recordings with known words (#580).
 
 ``mix`` joins the parts of a dialogue (dialogue.txt and part-01-A.wav etc.) with random pauses.
-``measure`` recognizes recordings in 120 s windows, as without speakers, and as a whole, as with
-speakers, and compares the text with the dialogue. PYTHONPATH chooses the version of the runtime,
-so the same recordings can be measured with an earlier release.
+``measure`` compares recognized text without speaker assignment, using either 120 s windows
+or whole-file recognition. The windowed measurement reads the session's rows before publication.
+PYTHONPATH chooses the runtime version, so the same recordings can be measured with an earlier
+release.
 """
 
 from __future__ import annotations
@@ -11,6 +12,9 @@ from __future__ import annotations
 import argparse
 import json
 import tempfile
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +32,8 @@ from capture_runtime.speech.infrastructure.speech_recognition import TeaAsrAdapt
 MAX_DURATION_MS = 3 * 60 * 60 * 1000
 NOISE_LEVEL = 25
 PATHS = ("windows", "whole")
+REPEAT_LENGTH = 8
+REPEAT_LOOKBACK = 80
 
 
 def dialogue_texts(path: Path) -> list[str]:
@@ -52,10 +58,38 @@ def join_parts(
     return np.clip(noisy, -32768, 32767).astype(np.int16)
 
 
+def _repeated_characters(reference: str, recognized: str) -> int:
+    """Count the union of excess eight-character runs repeated nearby.
+
+    A repeat needs a non-overlapping copy in the previous 80 characters.
+    Occurrences up to the reference count are allowed, even when adjacent.
+    """
+    allowance = Counter(
+        reference[start : start + REPEAT_LENGTH]
+        for start in range(len(reference) - REPEAT_LENGTH + 1)
+    )
+    seen: dict[str, list[int]] = defaultdict(list)
+    covered_until = repeated = 0
+    for start in range(len(recognized) - REPEAT_LENGTH + 1):
+        end = start + REPEAT_LENGTH
+        gram = recognized[start:end]
+        positions = seen[gram]
+        prior = bisect_right(positions, start - REPEAT_LENGTH)
+        if (
+            len(positions) >= allowance[gram]
+            and prior
+            and positions[prior - 1] >= start - REPEAT_LOOKBACK
+        ):
+            repeated += end - max(start, covered_until)
+            covered_until = end
+        positions.append(start)
+    return repeated
+
+
 def completeness(texts: list[str], rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Kept characters, turns that are missing, and characters the dialogue does not have."""
-    published = normalize("".join(row["text"] for row in rows))
-    kept = aligned_kept(texts, published)
+    """Kept characters, missing turns, extra characters, and nearby repetition."""
+    recognized = normalize("".join(row["text"] for row in rows))
+    kept = aligned_kept(texts, recognized)
     total = sum(map(len, kept))
     matched = sum(map(sum, kept))
     recalls = [sum(turn) / len(turn) if turn else 1.0 for turn in kept]
@@ -65,7 +99,8 @@ def completeness(texts: list[str], rows: list[dict[str, Any]]) -> dict[str, Any]
         "missingTurns": [
             number for number, recall in enumerate(recalls, 1) if recall < MISSING_RECALL
         ],
-        "extraCharacters": len(published) - matched,
+        "extraCharacters": len(recognized) - matched,
+        "repeatedCharacters": _repeated_characters("".join(map(normalize, texts)), recognized),
         "rows": len(rows),
     }
 
@@ -154,16 +189,35 @@ def markdown(report: dict[str, Any]) -> str:
     lines = [
         f"# Completeness of long recordings, {report['model']}",
         "",
-        "| Recording | Path | Kept characters | Missing turns | Extra characters | Rows | Time |",
-        "| --- | --- | ---: | --- | ---: | ---: | ---: |",
+        "| Recording | Path | Kept characters | Missing turns | Extra characters | "
+        "Repeated characters | Rows | Time |",
+        "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |",
     ]
     for run in report["runs"]:
         missing = ", ".join(map(str, run["missingTurns"])) or "-"
         lines.append(
             f"| {run['recording']} | {run['path']} | {run['keptShare']:.1%} | {missing} | "
-            f"{run['extraCharacters']} | {run['rows']} | {run['seconds']} s |"
+            f"{run['extraCharacters']} | {run['repeatedCharacters']} | {run['rows']} | "
+            f"{run['seconds']} s |"
         )
     return "\n".join(lines) + "\n"
+
+
+def _write_reports(outputs: tuple[tuple[Path, str], ...]) -> None:
+    created: list[Path] = []
+    try:
+        with ExitStack() as stack:
+            files = []
+            for output, contents in outputs:
+                stream = stack.enter_context(output.open("x", encoding="utf-8"))
+                created.append(output)
+                files.append((stream, contents))
+            for stream, contents in files:
+                stream.write(contents)
+    except OSError:
+        for output in created:
+            output.unlink(missing_ok=True)
+        raise
 
 
 def main() -> int:
@@ -175,7 +229,13 @@ def main() -> int:
     mix.add_argument("--pause-ms", type=int, nargs=2, default=(150, 2600))
     mix.add_argument("--seed", type=int, default=1)
     mix.add_argument("--noise", action="store_true")
-    run = commands.add_parser("measure")
+    run = commands.add_parser(
+        "measure",
+        description=(
+            "Measure recognized text without speaker assignment. The windowed measurement "
+            "reads the session's rows before publication."
+        ),
+    )
     run.add_argument(
         "--recording",
         type=Path,
@@ -186,7 +246,7 @@ def main() -> int:
     run.add_argument("--model-dir", type=Path, required=True)
     run.add_argument("--model", choices=("tea-asr-1.1", "tea-asr-1.1-mini"), default="tea-asr-1.1")
     run.add_argument("--path", choices=PATHS, action="append", help="Default: both.")
-    run.add_argument("--output", type=Path, required=True, help="A new JSON file.")
+    run.add_argument("--output", type=Path, required=True, help="New JSON and sibling .md files.")
     args = parser.parse_args()
     if args.command == "mix":
         dialogue = args.audio_dir / "dialogue.txt"
@@ -197,12 +257,19 @@ def main() -> int:
         write_pcm(args.recording, audio)
         args.recording.with_suffix(".txt").write_bytes(dialogue.read_bytes())
         return 0
-    if args.output.exists():
-        parser.error("Choose an output file that does not exist.")
+    output = args.output
+    table_path = output.with_suffix(".md")
+    if output == table_path or any(
+        path.exists() or path.is_symlink() for path in (output, table_path)
+    ):
+        parser.error("Choose a new JSON output path with a new Markdown sibling.")
     report = measure(args)
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    report_json = json.dumps(report, ensure_ascii=False, indent=1)
     table = markdown(report)
-    args.output.with_suffix(".md").write_text(table, encoding="utf-8")
+    try:
+        _write_reports(((output, report_json), (table_path, table)))
+    except FileExistsError:
+        parser.error("Choose a new JSON output path with a new Markdown sibling.")
     print(table)
     return 0
 

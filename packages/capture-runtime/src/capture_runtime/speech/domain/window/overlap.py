@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from difflib import SequenceMatcher
+from collections import defaultdict
+from dataclasses import replace
 from itertools import chain, takewhile
 
-from capture_runtime.speech.domain.transcript.models import SENTENCE_ENDINGS, SpeechWord
+from capture_runtime.speech.domain.transcript.models import (
+    ASR_CHUNK_SECONDS,
+    CHUNK_CUT_MARGIN_SECONDS,
+    SENTENCE_ENDINGS,
+    SpeechWord,
+)
 
 # The words of one recognized sentence, in the time of the recording.
 Sentence = tuple[SpeechWord, ...]
@@ -14,41 +20,78 @@ Sentence = tuple[SpeechWord, ...]
 MIN_COMMON_WORDS = 8
 # The recognizer's longest chunk, and so the longest sentence a single window writes.
 MAX_SENTENCE_MS = 35_000
+# After a stretch the recognizer left out, the aligner places the next words of the chunk too
+# early: the two copies of a word were up to 24 s apart at the borders of the measured
+# recordings (#590), and a 5 s limit lost text there. The limit is the shortest full chunk
+# (30 s, cut up to 5 s early). Equal words further apart are another utterance.
+MATCH_START_TOLERANCE_MS = (ASR_CHUNK_SECONDS - CHUNK_CUT_MARGIN_SECONDS) * 1000
 
 
 def join_overlap(
-    earlier: list[Sentence], later: list[Sentence], *, middle_ms: int, end_ms: int
+    earlier: list[Sentence],
+    later: list[Sentence],
+    *,
+    middle_ms: int,
+    overlap_end_ms: int,
+    later_end_ms: int,
 ) -> tuple[list[Sentence], list[Sentence]]:
     """What stays of the earlier window's last sentences, and of the later window's.
 
-    The windows meet at the end of the longest run of words that both of them wrote. Times
-    alone cannot show where that is: when the recognizer leaves out a stretch, the aligner
-    can place the words after it many seconds too early. Without such a run, the earlier
-    window keeps its words up to the middle of the overlap, and the later one from there.
+    The windows meet at the end of the longest run of words that both of them wrote. The
+    text places the join, not the times: when the recognizer leaves out a stretch, the
+    aligner can place the words after it many seconds too early, so times only rule out
+    equal words too far apart to be the same speech. If both windows heard the overlap but
+    share no such run, it is divided at its middle. A silent later overlap leaves both
+    transcripts intact.
     """
-    heard = takewhile(lambda word: word.start_ms < end_ms, chain.from_iterable(later))
-    run = SequenceMatcher(
-        None,
-        [_spoken(word) for word in chain.from_iterable(earlier)],
-        [_spoken(word) for word in heard],
-        autojunk=False,
-    ).find_longest_match()
-    if run.size < MIN_COMMON_WORDS:
+    heard = list(takewhile(lambda word: word.start_ms < overlap_end_ms, chain.from_iterable(later)))
+    if not heard:
+        return earlier, later
+    earlier_start, later_start, length = _longest_match(list(chain.from_iterable(earlier)), heard)
+    if length < MIN_COMMON_WORDS:
         return (
             _split(earlier, _words_before(middle_ms, earlier))[0],
             _split(later, _words_before(middle_ms, later))[1],
         )
-    kept, _ = _split(earlier, run.a + run.size)
-    dropped, rest = _split(later, run.b + run.size)
+    kept, _ = _split(earlier, earlier_start + length)
+    dropped, rest = _split(later, later_start + length)
     last = kept[-1][-1]
-    rest = _not_before(last.end_ms, rest)
+    rest = _not_before(last.end_ms, rest, end_ms=later_end_ms)
     inside_sentence = len(dropped) + len(rest) > len(later)
     if inside_sentence and not last.text.rstrip().endswith(SENTENCE_ENDINGS):
-        whole = kept[-1] + rest[0]
+        dropped_text = dropped[-1][-1].text
+        space = dropped_text[len(dropped_text.rstrip()) :]
+        if last.text[-1].isspace() or rest[0][0].text[0].isspace():
+            space = ""
+        whole = kept[-1][:-1] + (replace(last, text=last.text + space),) + rest[0]
         if whole[-1].end_ms - whole[0].start_ms <= MAX_SENTENCE_MS:
             kept.pop()
             rest[0] = whole
     return kept, rest
+
+
+def _longest_match(earlier: list[SpeechWord], later: list[SpeechWord]) -> tuple[int, int, int]:
+    """Find a contiguous run, preferring the earliest starts when lengths tie."""
+    by_text: dict[str, list[int]] = defaultdict(list)
+    for index, word in enumerate(later):
+        if spoken := _spoken(word):
+            by_text[spoken].append(index)
+
+    best_earlier = best_later = best_length = 0
+    previous: dict[int, int] = {}
+    for index, word in enumerate(earlier):
+        current: dict[int, int] = {}
+        for other_index in by_text.get(_spoken(word), ()):
+            if abs(word.start_ms - later[other_index].start_ms) > MATCH_START_TOLERANCE_MS:
+                continue
+            length = previous.get(other_index - 1, 0) + 1
+            current[other_index] = length
+            if length > best_length:
+                best_earlier = index - length + 1
+                best_later = other_index - length + 1
+                best_length = length
+        previous = current
+    return best_earlier, best_later, best_length
 
 
 def _spoken(word: SpeechWord) -> str:
@@ -74,14 +117,15 @@ def _split(sentences: list[Sentence], index: int) -> tuple[list[Sentence], list[
     return before, after
 
 
-def _not_before(time_ms: int, sentences: list[Sentence]) -> list[Sentence]:
-    """Move words that were placed too early, in their order, so no text changes its place."""
+def _not_before(time_ms: int, sentences: list[Sentence], *, end_ms: int) -> list[Sentence]:
+    """Move early words forward in order, sharing the final millisecond if needed."""
 
     def moved(word: SpeechWord) -> SpeechWord:
         nonlocal time_ms
         if word.start_ms >= time_ms:
             return word
-        start_ms, time_ms = time_ms, time_ms + 1
+        start_ms = min(time_ms, end_ms - 1)
+        time_ms = start_ms + 1
         return SpeechWord(start_ms, max(word.end_ms, time_ms), word.text)
 
     return [tuple(moved(word) for word in sentence) for sentence in sentences]

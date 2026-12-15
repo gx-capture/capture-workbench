@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -26,6 +27,7 @@ def test_a_missing_turn_and_a_repeated_one_show_in_different_numbers() -> None:
         "keptShare": 1.0,
         "missingTurns": [],
         "extraCharacters": 0,
+        "repeatedCharacters": 0,
         "rows": 2,
     }
     lost = script.completeness(texts, _rows("己庚辛壬癸"))
@@ -33,6 +35,52 @@ def test_a_missing_turn_and_a_repeated_one_show_in_different_numbers() -> None:
     repeated = script.completeness(texts, _rows("甲乙丙丁戊", "甲乙丙丁戊", "己庚辛壬癸"))
     assert (repeated["keptShare"], repeated["missingTurns"]) == (1.0, [])
     assert repeated["extraCharacters"] == 5
+
+
+def test_nearby_excess_repetition_is_distinct_from_other_extra_characters() -> None:
+    phrase = "abcdefghijk"
+    texts = [phrase, "xyz"]
+    other = script.completeness(texts, _rows(phrase, "q" * len(phrase), "xyz"))
+    repeated = script.completeness(texts, _rows(phrase, phrase, "xyz"))
+    allowed = script.completeness([phrase, phrase, "xyz"], _rows(phrase, phrase, "xyz"))
+
+    assert other["extraCharacters"] == repeated["extraCharacters"] == len(phrase)
+    assert (other.get("repeatedCharacters"), repeated.get("repeatedCharacters")) == (0, len(phrase))
+    assert allowed["repeatedCharacters"] == 0
+    run = {"recording": "dialogue", "path": "windows", "seconds": 0, **repeated}
+    report = {"model": "test", "runs": [run]}
+    assert "| 11 | 11 |" in script.markdown(report)
+
+
+def test_measure_refuses_an_existing_report_of_either_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "report.json"
+    table = output.with_suffix(".md")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "speech_completeness.py",
+            "measure",
+            "--recording",
+            str(tmp_path / "recording.wav"),
+            "--model-dir",
+            str(tmp_path),
+            "--output",
+            str(output),
+        ],
+    )
+    monkeypatch.setattr(script, "measure", lambda _args: {"model": "test", "runs": []})
+
+    for existing, new in ((table, output), (output, table)):
+        existing.write_text("keep this report", encoding="utf-8")
+        with pytest.raises(SystemExit) as error:
+            script.main()
+        assert error.value.code == 2
+        assert existing.read_text(encoding="utf-8") == "keep this report"
+        assert not new.exists()
+        existing.unlink()
 
 
 def test_parts_keep_their_speech_and_order_between_random_pauses() -> None:

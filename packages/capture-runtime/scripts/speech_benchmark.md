@@ -79,7 +79,9 @@ Without `--model-dir` it reports only levels, delay and run time. `--diarization
 
 ## Completeness of long recordings
 
-`speech_completeness.py` measures both transcription paths on recordings of several minutes: in 120 s windows, as a capture without speakers, and as a whole, as a capture with speakers. It reports the kept characters, the missing turns (recall below 0.2) and the characters the dialogue does not have, which repeated text raises. Use it to compare a change to speech recognition with the last release; what to compare is in the [verification guide](../../../.agents/GUIDES/verification-evidence.md#verification).
+`speech_completeness.py` measures recognized text without speaker assignment, using both 120 s windows and whole-file recognition. The windowed measurement reads the session's rows before publication. The report shows the kept character share, missing turns (recall below 0.2), and extra and repeated characters. The [verification guide](../../../.agents/GUIDES/verification-evidence.md#verification) defines the comparison with the last release.
+
+The repetition score (`repeatedCharacters`) examines eight-character sequences after folding width and case and removing punctuation and whitespace. It counts an occurrence beyond its total count in the reference when a non-overlapping copy starts within the previous 80 characters of the recognized text. Each output character covered by those excess occurrences counts once.
 
 `mix` makes a recording from a folder with `dialogue.txt` (a line `speaker|words` for each turn) and the spoken parts `part-01-A.wav`, `part-02-B.wav`, all 16 kHz mono. It writes the words beside the WAV file, where `measure` looks for them. Run it from `packages/capture-runtime`:
 
@@ -91,4 +93,4 @@ $python = '.venv-speech-recognition/Scripts/python.exe'
   --model-dir "<installed speech-recognition model directory>" --output ../../tmp/long-today.json
 ```
 
-To measure an earlier release, put its `src` (for example from `git archive v0.14.0 packages/capture-runtime/src`) in `PYTHONPATH` and run the same command. The output holds the sentences of every window, so a missing passage can be followed from the window to the published row. It therefore holds the transcript: keep the output of a private recording on the machine. A recording of 14 minutes takes about four minutes on an RTX 4060 Laptop GPU.
+To measure an earlier release, put its `src` (for example from `git archive v0.14.0 packages/capture-runtime/src`) in `PYTHONPATH` and run the same command. Both the JSON output path and its Markdown sibling must be new. The JSON holds each window’s recognized sentences and the session’s rows before publication, so a missing passage can be traced through the join. It therefore holds the transcript: keep the output of a private recording on the machine. A recording of 14 minutes takes about four minutes on an RTX 4060 Laptop GPU.

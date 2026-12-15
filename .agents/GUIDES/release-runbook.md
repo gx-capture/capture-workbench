@@ -1077,9 +1077,12 @@ Candidate checksums stay inside the candidate artifact and are not release asset
    `tools/verify-main-ci.ts` (never a `workflow_dispatch` run). `ci.yml` skips
    commits that change only Markdown or `.agents/`, so name the latest `main`
    commit that changed code.
-2. Dispatch `package-candidate.yml` and `runtime-candidate.yml` for the exact
-   commit. Record each run ID, `candidateId`, and the SHA-256 of its
-   `candidate-manifest.json`. Download the small package artifact. The runtime
+2. For releases that change speech recognition, run the
+   [comparison with the last release](verification-evidence.md#verification)
+   before dispatching candidates. Dispatch `package-candidate.yml` and
+   `runtime-candidate.yml` for the exact commit. Record each run ID,
+   `candidateId`, and the SHA-256 of its `candidate-manifest.json`. Download the
+   small package artifact. The runtime
    candidate prints its `candidateId` ("Assembled runtime candidate") but not
    the manifest hash, and its artifact is about 3.8 GB with the CPU speech
    worker: read only

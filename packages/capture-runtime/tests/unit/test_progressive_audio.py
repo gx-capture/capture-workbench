@@ -322,22 +322,28 @@ def _spoken(start_s: float, text: str, *, word_ms: int = 200) -> WindowTranscrip
     return WindowTranscriptSegment(words[0].start_ms, words[-1].end_ms, text, tuple(words))
 
 
-def _published(*windows: tuple[int, int, list[WindowTranscriptSegment]]) -> list[tuple[int, str]]:
+def _published(
+    *windows: tuple[float, float, list[WindowTranscriptSegment]],
+) -> list[tuple[int, int, str]]:
     """The rows of (start s, end s, sentences) windows. Sentence times count from the window."""
     session = ProgressiveAudioSession(
         transcriber=FakeTranscriber(
-            {start * 1000: WindowTranscript(tuple(heard), _engine()) for start, _, heard in windows}
+            {
+                round(start * 1000): WindowTranscript(tuple(heard), _engine())
+                for start, _, heard in windows
+            }
         )
     )
     events: list[ProgressiveSessionEvent] = []
     for start, end, _ in windows:
-        events.extend(session.consume_window(DecodedAudioWindow(start * 1000, end * 1000, b"a")))
+        window = DecodedAudioWindow(round(start * 1000), round(end * 1000), b"a")
+        events.extend(session.consume_window(window))
     events.extend(session.finish())
     rows = []
     for row in (row for event in events for row in event.segments):
         assert row.order == len(rows)
         assert isinstance(row.locator, TimeLocator)
-        rows.append((row.locator.start_ms, row.text))
+        rows.append((row.locator.start_ms, row.locator.end_ms, row.text))
     return rows
 
 
@@ -354,7 +360,7 @@ def test_two_short_turns_at_the_border_are_published_once_however_they_are_group
             )
         ]
 
-    expected = [(101_000, "請坐。"), (106_900, "謝謝。")]
+    expected = [(101_000, 101_400, "請坐。"), (106_900, 107_300, "謝謝。")]
     assert _published((0, 120, together(0)), (90, 210, apart(90))) == expected
     assert _published((0, 120, apart(0)), (90, 210, together(90))) == expected
 
@@ -384,7 +390,7 @@ def test_a_window_without_punctuation_at_its_start_loses_no_text_at_the_border()
             [_spoken(0, unpunctuated, word_ms=600), _spoken(32, "我請人去看過，他說要估價。")],
         ),
     )
-    assert [text for _, text in rows] == [
+    assert [text for _, _, text in rows] == [
         "租金我在五日以前就匯款了。",
         "這個月的款項我有收到，可是陽台從那時候開始漏水。",
         "她拍了照片，也寫了紀錄。",
@@ -399,7 +405,9 @@ def test_a_turn_across_the_border_is_published_once_and_whole() -> None:
         (0, 120, [_spoken(111, "線我放在櫃子裡，遙控器的電池昨天換過，畫面偏藍就換另一條")]),
         (90, 210, [_spoken(21, "線我放在貴子裡，遙控器的電池昨天換過，畫面偏藍就換另一條線。")]),
     )
-    assert rows == [(111_000, "線我放在櫃子裡，遙控器的電池昨天換過，畫面偏藍就換另一條線。")]
+    assert rows == [
+        (111_000, 116_400, "線我放在櫃子裡，遙控器的電池昨天換過，畫面偏藍就換另一條線。")
+    ]
 
 
 def test_words_join_the_windows_when_one_of_them_places_its_words_too_early() -> None:
@@ -426,39 +434,79 @@ def test_words_join_the_windows_when_one_of_them_places_its_words_too_early() ->
         ),
     )
     assert rows == [
-        (102_000, "茶水和杯子放在桌下。"),
-        (110_000, "投影機的線我週一放在櫃子裡。"),
-        (114_000, "測試時把窗簾拉上。"),
-        (115_202, "電腦密碼貼在主機旁邊。"),
-        (130_000, "講義印八十份就好。"),
+        (102_000, 103_800, "茶水和杯子放在桌下。"),
+        (110_000, 112_600, "投影機的線我週一放在櫃子裡。"),
+        (114_000, 115_202, "測試時把窗簾拉上。"),
+        (115_202, 115_212, "電腦密碼貼在主機旁邊。"),
+        (130_000, 131_600, "講義印八十份就好。"),
     ]
 
 
-@pytest.mark.parametrize("missing", ["nothing", "in the first window", "in the second window"])
-def test_silence_at_the_border_neither_loses_nor_repeats_the_speech_around_it(
-    missing: str,
-) -> None:
-    before, after = "這句在分界之前就說完了。", "這句在分界之後很久才開始。"
-    first = [_spoken(92, before), _spoken(115, after)]
-    second = [_spoken(2, before), _spoken(25, after)]
-    if missing == "in the first window":
-        first.pop()
-    elif missing == "in the second window":
-        second.pop(0)
-    assert _published((0, 120, first), (90, 210, second)) == [(92_000, before), (115_000, after)]
-
-
-def test_the_last_window_publishes_everything_after_the_join() -> None:
-    rows = _published(
-        (0, 120, [_spoken(112, "費用高不高是另外一件事，租約寫明")]),
-        (90, 126, [_spoken(22, "費用高不高是另外一件事，租約寫明了。"), _spoken(33, "謝謝。")]),
+def test_a_repeated_phrase_at_a_different_time_does_not_anchor_the_join() -> None:
+    phrase = "甲乙丙丁戊己庚辛"
+    opening = _spoken(82, phrase, word_ms=875)
+    clause = SpeechWord(102_000, 107_000, "請記得。")
+    first = WindowTranscriptSegment(
+        opening.start_ms, clause.end_ms, phrase + clause.text, (*opening.words, clause)
     )
-    assert rows == [(112_000, "費用高不高是另外一件事，租約寫明了。"), (123_000, "謝謝。")]
+    second = _spoken(20, phrase + "。", word_ms=1000)
+    assert _published((0, 120, [first]), (90, 210, [second])) == [
+        (82_000, 107_000, phrase + clause.text),
+        (110_000, 118_000, phrase + "。"),
+    ]
+
+
+def test_a_later_window_with_speech_only_after_the_overlap_keeps_the_earlier_text() -> None:
+    rows = _published(
+        (0, 120, [_spoken(111, "回電。")]),
+        (90, 210, [_spoken(36, "再見。")]),
+    )
+    assert rows == [(111_000, 111_400, "回電。"), (126_000, 126_400, "再見。")]
+
+
+def test_a_sentence_join_preserves_the_space_before_the_continuation() -> None:
+    phrase = "one two three four five six seven eight"
+
+    def sentence(start_ms: int, text: str) -> WindowTranscriptSegment:
+        parts = text.split()
+        words = tuple(
+            SpeechWord(
+                start_ms + index * 200,
+                start_ms + (index + 1) * 200,
+                part + (" " if index < len(parts) - 1 else ""),
+            )
+            for index, part in enumerate(parts)
+        )
+        return WindowTranscriptSegment(start_ms, words[-1].end_ms, text, words)
+
+    rows = _published(
+        (0, 120, [sentence(110_000, phrase)]),
+        (90, 210, [sentence(20_000, phrase + " nine.")]),
+    )
+    assert rows == [(110_000, 111_800, phrase + " nine.")]
+
+
+def test_silence_at_the_border_keeps_the_other_windows_speech() -> None:
+    assert _published((0, 120, []), (90, 210, [_spoken(8, "請坐。")])) == [
+        (98_000, 98_400, "請坐。")
+    ]
+    assert _published((0, 120, [_spoken(111, "謝謝。")]), (90, 210, [])) == [
+        (111_000, 111_400, "謝謝。")
+    ]
+
+
+def test_the_last_window_publishes_the_joined_text_without_ending_past_eof() -> None:
+    phrase = "甲乙丙丁戊己庚辛"
+    rows = _published(
+        (0, 120, [_spoken(118.4, phrase)]),
+        (90, 120.001, [_spoken(27.8, phrase + "壬癸子。")]),
+    )
+    assert rows == [(118_400, 120_001, phrase + "壬癸子。")]
 
 
 def test_a_short_reply_without_a_length_is_published() -> None:
     # The aligner can give a word the same start and end.
-    assert _published((0, 20, [_spoken(3, "好。", word_ms=0)])) == [(3_000, "好。")]
+    assert _published((0, 20, [_spoken(3, "好。", word_ms=0)])) == [(3_000, 3_001, "好。")]
 
 
 def test_two_parts_of_a_sentence_stay_apart_when_together_they_are_too_long() -> None:
@@ -468,4 +516,4 @@ def test_two_parts_of_a_sentence_stay_apart_when_together_they_are_too_long() ->
         (0, 120, [_spoken(88, "甲" * 125 + common)]),
         (90, 210, [_spoken(23, common + "乙" * 125)]),
     )
-    assert rows == [(88_000, "甲" * 125 + common), (116_800, "乙" * 125)]
+    assert rows == [(88_000, 116_800, "甲" * 125 + common), (116_800, 141_800, "乙" * 125)]

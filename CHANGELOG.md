@@ -23,13 +23,14 @@ runtime, package lock, Python host, desktop host, and browser host versions.
 
 ### Speech recognition
 
-- Recordings transcribed without speaker identification no longer lose or
-  repeat text where two 120 second windows meet (#575). Whole sentences decided
-  which window published the overlap, and a window that starts inside a turn
-  often writes its first 30 seconds as one sentence. The windows now meet at
-  the words both of them wrote. Transcribing an earlier recording longer than
-  two minutes again can give different text. The contract, the recognition time
-  and recordings with speaker identification are unchanged.
+- For recordings transcribed without speaker identification, 120-second windows
+  now join at matching words whose start times differ by at most 25 seconds,
+  falling back to a word-level midpoint cut when both windows hear speech
+  without a match (#575). This reduces omissions and repetition when the
+  windows group the same speech into different sentences. When only one window
+  recognizes text in the overlap, the join keeps that text. A join can still
+  omit words heard only by the window whose text was cut. Re-transcribing a
+  recording longer than two minutes can produce different text.
 
 ## 0.14.0
 

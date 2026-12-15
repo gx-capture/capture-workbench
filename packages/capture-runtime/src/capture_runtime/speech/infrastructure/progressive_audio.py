@@ -85,6 +85,7 @@ class ProgressiveAudioSession:
         self.overlap_ms = overlap_ms
         self.checkpoint_ms = checkpoint_ms
         self._covered_until_ms = 0
+        self._last_window_text_end_ms = 0
         self._next_checkpoint_ms = checkpoint_ms
         self._partial_revision = 0
         self._segments: list[RawCaptureSegment] = []
@@ -148,6 +149,10 @@ class ProgressiveAudioSession:
         self._collect_unfinished_chunks(window, result.unfinished_chunks)
         heard = _sentences(window, result.segments)
         self._merge_sentences(window, self._release_held_tail(window, heard))
+        self._last_window_text_end_ms = max(
+            (max(word.end_ms, word.start_ms + 1) for sentence in heard for word in sentence),
+            default=0,
+        )
         self._covered_until_ms = max(self._covered_until_ms, window.end_ms)
         self._emit_due_checkpoints()
 
@@ -176,12 +181,16 @@ class ProgressiveAudioSession:
         first 30 seconds, so whole sentences must not decide which window keeps the text.
         """
         overlap_ms = max(0, self._covered_until_ms - window.start_ms)
-        held, rest = join_overlap(
-            self._held_tail,
-            heard,
-            middle_ms=window.start_ms + overlap_ms // 2,
-            end_ms=self._covered_until_ms,
-        )
+        held, rest = self._held_tail, heard
+        # Include words already sealed before the midpoint when checking for silence.
+        if self._last_window_text_end_ms > window.start_ms:
+            held, rest = join_overlap(
+                held,
+                rest,
+                middle_ms=window.start_ms + overlap_ms // 2,
+                overlap_end_ms=self._covered_until_ms,
+                later_end_ms=window.end_ms,
+            )
         self._held_tail = []
         self._seal(held)
         return rest

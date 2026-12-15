@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# The length at which recognition cuts a recording into chunks.
+ASR_CHUNK_SECONDS = 30
+# A chunk is cut at the quietest point within this distance of its full length.
+CHUNK_CUT_MARGIN_SECONDS = 5
 LOOP_REPEATS = 32
 LOOP_MAX_PERIOD = 16
 MAX_UNFINISHED_CHUNKS = 1_000
