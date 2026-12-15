@@ -28,7 +28,10 @@ from capture_runtime.speech.domain import (
     SpeechWord,
 )
 from capture_runtime.speech.domain.transcript.models import (
+    ASR_CHUNK_SECONDS,
+    CHUNK_CUT_MARGIN_SECONDS,
     MAX_UNFINISHED_CHUNKS,
+    SENTENCE_ENDINGS,
     SpeechRecognitionResult,
     UnfinishedChunk,
 )
@@ -55,9 +58,6 @@ from capture_runtime.worker_stage_policy import (
     speech_stage,
 )
 
-ASR_CHUNK_SECONDS = 30
-# A chunk is cut at the quietest point within this distance of its full length.
-CHUNK_CUT_MARGIN_SECONDS = 5
 MAX_CHUNK_MS = (ASR_CHUNK_SECONDS + CHUNK_CUT_MARGIN_SECONDS) * 1000
 # After shortening, words on both sides of a longer pause are separate utterances.
 MAX_PAUSE_IN_SENTENCE_MS = 5_000
@@ -70,7 +70,6 @@ RETRY_MIN_SECONDS = 5
 # that changes when the chunk is halved, not what it reads.
 LOOP_REPEATS = LOOP_REPEATS
 LOOP_MAX_PERIOD = LOOP_MAX_PERIOD
-SENTENCE_ENDINGS = ("。", "！", "？", "!", "?", "；", ";", "…", ".")
 ASR_KEY_MAPPING = {
     r"^thinker\.audio_tower\.proj1\.": "model.multi_modal_projector.linear_1.",
     r"^thinker\.audio_tower\.proj2\.": "model.multi_modal_projector.linear_2.",

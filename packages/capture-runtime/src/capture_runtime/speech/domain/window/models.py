@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from capture_runtime.contracts import CaptureEngine
-from capture_runtime.speech.domain.transcript.models import UnfinishedChunk
+from capture_runtime.speech.domain.transcript.models import SpeechWord, UnfinishedChunk
 
 MAX_PROGRESSIVE_WINDOW_BYTES = 4 * 1024 * 1024
 DEFAULT_WINDOW_MS = 120_000
@@ -70,9 +70,12 @@ class WindowSlicingPolicy:
 
 @dataclass(frozen=True, slots=True)
 class WindowTranscriptSegment:
+    """A sentence a window heard, in the window's time. Without words it counts as one word."""
+
     start_ms: int
     end_ms: int
     text: str
+    words: tuple[SpeechWord, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

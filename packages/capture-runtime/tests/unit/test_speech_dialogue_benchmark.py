@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,6 +35,22 @@ finally:
 
 def _dialogue(scored: dict) -> dict:
     return {**scored, "wordSpeakerCorrect": None, "wordSpeakerTotal": None}
+
+
+def test_character_alignment_preserves_matches_with_linear_memory() -> None:
+    reference = "a" * 255 + "x" + "b" * 255 + "y"
+    hypothesis = "a" * 255 + "q" + "b" * 255 + "z"
+
+    tracemalloc.start()
+    try:
+        kept = score.matched_positions(reference, hypothesis)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert kept == ([True] * 255 + [False]) * 2
+    assert peak < 512 * 1024
+    assert score.matched_positions("aab", "ac") == [False, True, False]
 
 
 def test_trim_silence_drops_quiet_edges() -> None:

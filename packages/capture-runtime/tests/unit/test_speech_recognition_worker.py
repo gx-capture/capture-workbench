@@ -334,6 +334,8 @@ def test_session_worker_runs_the_model_the_runtime_chose(
 
     assert constructors[0]["require_gpu"] is require_gpu
     assert constructors[0]["model"] == chosen
+    # Without the words, a whole sentence at a window border is lost or repeated.
+    assert constructors[0]["word_timestamps"] is True
 
 
 def test_worker_strict_cuda_failure_does_not_run_cpu_fallback(

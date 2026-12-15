@@ -21,6 +21,18 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+### Speech recognition
+
+- For recordings transcribed without speaker identification, 120-second windows
+  now join at matching words; the later window may time a word up to 35
+  seconds earlier or 5 seconds later than the earlier window. They fall back to
+  a word-level midpoint cut when both windows hear speech without a match
+  (#575). This reduces omissions and repetition when the windows group the same
+  speech into different sentences. When only one window recognizes text in the
+  overlap, the join keeps that text. A join can still omit words heard only by
+  the window whose text was cut. Re-transcribing a recording longer than two
+  minutes can produce different text.
+
 ## 0.14.0
 
 A minor release that changes the contract: captures no longer carry located

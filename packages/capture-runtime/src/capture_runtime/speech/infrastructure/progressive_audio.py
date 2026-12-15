@@ -22,10 +22,12 @@ from capture_runtime.speech.domain import (
 )
 from capture_runtime.speech.domain.transcript.models import (
     MAX_UNFINISHED_CHUNKS,
+    SpeechWord,
     UnfinishedChunk,
     unfinished_chunk_warning,
 )
 from capture_runtime.speech.domain.window.models import WindowTranscript, WindowTranscriptSegment
+from capture_runtime.speech.domain.window.overlap import Sentence, join_overlap
 
 DEFAULT_CHECKPOINT_MS = 300_000
 DEFAULT_HEARTBEAT_MS = 5_000
@@ -83,12 +85,13 @@ class ProgressiveAudioSession:
         self.overlap_ms = overlap_ms
         self.checkpoint_ms = checkpoint_ms
         self._covered_until_ms = 0
+        self._last_window_text_end_ms = 0
         self._next_checkpoint_ms = checkpoint_ms
         self._partial_revision = 0
         self._segments: list[RawCaptureSegment] = []
-        # Text heard in the last half overlap of the latest window, sealed
-        # or dropped once the next window arrives (see _release_held_tail).
-        self._held_tail: list[tuple[int, int, str]] = []
+        # Sentences that reach into the last half overlap of the latest window, until the
+        # next window arrives (see _release_held_tail).
+        self._held_tail: list[Sentence] = []
         self._engine: CaptureEngine | None = None
         self._warnings: dict[str, None] = {}
         self._unfinished_chunks: set[UnfinishedChunk] = set()
@@ -144,8 +147,12 @@ class ProgressiveAudioSession:
         self._engine = result.extraction_engine
         self._warnings.update(dict.fromkeys(result.warnings))
         self._collect_unfinished_chunks(window, result.unfinished_chunks)
-        boundary_ms = self._release_held_tail(window)
-        self._merge_segments(window, result.segments, from_ms=boundary_ms)
+        heard = _sentences(window, result.segments)
+        self._merge_sentences(window, self._release_held_tail(window, heard))
+        self._last_window_text_end_ms = max(
+            (max(word.end_ms, word.start_ms + 1) for sentence in heard for word in sentence),
+            default=0,
+        )
         self._covered_until_ms = max(self._covered_until_ms, window.end_ms)
         self._emit_due_checkpoints()
 
@@ -163,55 +170,53 @@ class ProgressiveAudioSession:
                 )
             )
 
-    def _release_held_tail(self, window: DecodedAudioWindow) -> int:
-        """Split the overlap with the previous window at its middle.
+    def _release_held_tail(
+        self, window: DecodedAudioWindow, heard: list[Sentence]
+    ) -> list[Sentence]:
+        """Seal what the previous window keeps of the overlap; return what is left of this one.
 
-        Consecutive windows both hear the overlap, and speech recognition writes the same
-        speech differently in each (other words, Simplified or Traditional
-        script), so text matching cannot tell the copies apart. Each moment is
-        kept from one window: the earlier window up to the middle of the
-        overlap, this one from there. Returns where this window's text starts.
+        Consecutive windows both hear the overlap, and speech recognition writes it
+        differently in each: other words, Simplified or Traditional script, and above all
+        other sentences. A window that starts inside a turn often has no punctuation for its
+        first 30 seconds, so whole sentences must not decide which window keeps the text.
         """
-        overlap_ms = self._covered_until_ms - window.start_ms
-        boundary_ms = window.start_ms + max(0, overlap_ms) // 2
-        held, self._held_tail = self._held_tail, []
-        self._seal([segment for segment in held if _midpoint(segment) < boundary_ms])
-        return boundary_ms
+        overlap_ms = max(0, self._covered_until_ms - window.start_ms)
+        held, rest = self._held_tail, heard
+        # Include words already sealed before the midpoint when checking for silence.
+        if self._last_window_text_end_ms > window.start_ms:
+            held, rest = join_overlap(
+                held,
+                rest,
+                middle_ms=window.start_ms + overlap_ms // 2,
+                overlap_end_ms=self._covered_until_ms,
+                later_end_ms=window.end_ms,
+            )
+        self._held_tail = []
+        self._seal(held)
+        return rest
 
     def _seal_held_tail(self) -> None:
         held, self._held_tail = self._held_tail, []
         self._seal(held)
 
-    def _merge_segments(
-        self,
-        window: DecodedAudioWindow,
-        segments: Iterable[WindowTranscriptSegment],
-        *,
-        from_ms: int,
-    ) -> None:
-        # Text in the last half overlap is held until the next window shows
-        # whether it, rather than this one, keeps that stretch.
+    def _merge_sentences(self, window: DecodedAudioWindow, heard: list[Sentence]) -> None:
+        # Sentences in the last half overlap are held until the next window shows how much of
+        # them this one keeps.
         tail_from_ms = window.end_ms - self.overlap_ms // 2
-        heard: list[tuple[int, int, str]] = []
-        for segment in segments:
-            if not segment.text.strip():
-                continue
-            start_ms = window.start_ms + max(0, segment.start_ms)
-            end_ms = min(window.end_ms, window.start_ms + segment.end_ms)
-            if end_ms <= start_ms:
-                continue
-            timed = (start_ms, end_ms, segment.text)
-            if _midpoint(timed) < from_ms:
-                continue
-            if _midpoint(timed) >= tail_from_ms:
-                self._held_tail.append(timed)
-            else:
-                heard.append(timed)
-        self._seal(heard)
+        sealed: list[Sentence] = []
+        for sentence in heard:
+            reaches_tail = any(word.end_ms > tail_from_ms for word in sentence)
+            (self._held_tail if reaches_tail else sealed).append(sentence)
+        self._seal(sealed)
 
-    def _seal(self, heard: list[tuple[int, int, str]]) -> None:
+    def _seal(self, heard: list[Sentence]) -> None:
         newly_sealed: list[RawCaptureSegment] = []
-        for start_ms, end_ms, text in heard:
+        for sentence in heard:
+            text = "".join(word.text for word in sentence)
+            if not text.strip():
+                continue
+            start_ms = sentence[0].start_ms
+            end_ms = max(start_ms + 1, *(word.end_ms for word in sentence))
             normalized = _normalize_text(text)
             duplicate = next(
                 (
@@ -286,8 +291,25 @@ class ProgressiveAudioSession:
             raise ProgressiveSessionClosedError("progressive audio session is closed")
 
 
-def _midpoint(timed: tuple[int, int, str]) -> int:
-    return (timed[0] + timed[1]) // 2
+def _sentences(
+    window: DecodedAudioWindow, segments: Iterable[WindowTranscriptSegment]
+) -> list[Sentence]:
+    """The sentences of a window, in the time of the recording."""
+
+    def in_recording(word: SpeechWord) -> SpeechWord:
+        start_ms = min(window.start_ms + max(0, word.start_ms), window.end_ms - 1)
+        end_ms = min(window.start_ms + word.end_ms, window.end_ms)
+        return SpeechWord(start_ms, max(start_ms, end_ms), word.text)
+
+    return [
+        tuple(
+            in_recording(word)
+            for word in segment.words
+            or (SpeechWord(segment.start_ms, segment.end_ms, segment.text),)
+        )
+        for segment in segments
+        if segment.text.strip()
+    ]
 
 
 def _normalize_text(value: str) -> str:

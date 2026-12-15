@@ -39,35 +39,65 @@ def normalize(text: str) -> str:
 
 
 def matched_positions(reference: str, hypothesis: str) -> list[bool]:
-    """Mark each reference character an edit alignment keeps."""
-    rows, columns = len(reference) + 1, len(hypothesis) + 1
-    cost = [[0] * columns for _ in range(rows)]
-    for row in range(rows):
-        cost[row][0] = row
-    for column in range(columns):
-        cost[0][column] = column
-    for row in range(1, rows):
-        for column in range(1, columns):
-            substitute = reference[row - 1] != hypothesis[column - 1]
-            cost[row][column] = min(
-                cost[row - 1][column - 1] + substitute,
-                cost[row - 1][column] + 1,
-                cost[row][column - 1] + 1,
-            )
+    """Mark exact matches in the minimum-edit alignment, using linear memory."""
     kept = [False] * len(reference)
-    row, column = len(reference), len(hypothesis)
-    while row or column:
-        if row and column:
-            substitute = reference[row - 1] != hypothesis[column - 1]
-            if cost[row][column] == cost[row - 1][column - 1] + substitute:
-                kept[row - 1] = not substitute
-                row, column = row - 1, column - 1
-                continue
-        if row and cost[row][column] == cost[row - 1][column] + 1:
-            row -= 1
-        else:
-            column -= 1
+
+    def mark(ref_start: int, ref_end: int, hyp_start: int, hyp_end: int) -> None:
+        # Equal final characters always take the preferred diagonal step.
+        while ref_end > ref_start and hyp_end > hyp_start:
+            if reference[ref_end - 1] != hypothesis[hyp_end - 1]:
+                break
+            ref_end -= 1
+            hyp_end -= 1
+            kept[ref_end] = True
+        if ref_start == ref_end or hyp_start == hyp_end:
+            return
+        if ref_end - ref_start == 1:
+            kept[ref_start] = reference[ref_start] in hypothesis[hyp_start:hyp_end]
+            return
+
+        middle = (ref_start + ref_end) // 2
+        column = hyp_start + _split_column(
+            reference[ref_start:ref_end], hypothesis[hyp_start:hyp_end], middle - ref_start
+        )
+        mark(ref_start, middle, hyp_start, column)
+        mark(middle, ref_end, column, hyp_end)
+
+    mark(0, len(reference), 0, len(hypothesis))
     return kept
+
+
+def _split_column(reference: str, hypothesis: str, middle: int) -> int:
+    """Find where the preferred traceback first reaches the middle reference row.
+
+    Each cell below that row inherits the crossing of its preferred predecessor.
+    This preserves the diagonal, deletion, insertion tie order of the score.
+    """
+    width = len(hypothesis) + 1
+    costs = list(range(width))
+    crossings: list[int] = []
+    for row, expected in enumerate(reference, 1):
+        next_costs = [row] + [0] * (width - 1)
+        next_crossings = [0] * width
+        for column, actual in enumerate(hypothesis, 1):
+            diagonal = costs[column - 1] + (expected != actual)
+            deletion = costs[column] + 1
+            insertion = next_costs[column - 1] + 1
+            best = min(diagonal, deletion, insertion)
+            next_costs[column] = best
+            if row > middle:
+                if best == diagonal:
+                    next_crossings[column] = crossings[column - 1]
+                elif best == deletion:
+                    next_crossings[column] = crossings[column]
+                else:
+                    next_crossings[column] = next_crossings[column - 1]
+        costs = next_costs
+        if row == middle:
+            crossings = list(range(width))
+        elif row > middle:
+            crossings = next_crossings
+    return crossings[-1]
 
 
 def character_recall(reference: str, hypothesis: str) -> float:

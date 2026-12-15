@@ -517,6 +517,7 @@ source_modules = [
   "capture_runtime.speech.domain.transcript.models",
   "capture_runtime.speech.domain.transcript",
   "capture_runtime.speech.domain.window.models",
+  "capture_runtime.speech.domain.window.overlap",
   "capture_runtime.speech.domain.window",
   "capture_runtime.speech.domain",
   "capture_runtime.speech.application.use_cases",

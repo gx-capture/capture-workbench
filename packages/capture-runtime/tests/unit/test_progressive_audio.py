@@ -8,7 +8,7 @@ from capture_runtime.contracts import (
     CaptureEventType,
     TimeLocator,
 )
-from capture_runtime.speech.domain.transcript.models import UnfinishedChunk
+from capture_runtime.speech.domain.transcript.models import SpeechWord, UnfinishedChunk
 from capture_runtime.speech.domain.window.models import (
     WindowTranscript,
     WindowTranscriptSegment,
@@ -125,7 +125,7 @@ def test_progressive_session_merges_overlap_and_emits_checkpoint() -> None:
             330_000: WindowTranscript((), _engine()),
             450_000: WindowTranscript((), _engine()),
             510_000: WindowTranscript(
-                (WindowTranscriptSegment(90_000, 110_000, "five minute words"),), _engine()
+                (WindowTranscriptSegment(80_000, 100_000, "five minute words"),), _engine()
             ),
         }
     )
@@ -306,3 +306,214 @@ def test_progressive_whitespace_is_not_published_as_a_raw_segment() -> None:
     events = session.consume_window(DecodedAudioWindow(0, 2000, b"silence")) + session.finish()
     assert events[-1].event_type is CaptureEventType.COMPLETED
     assert not any(event.segments for event in events)
+
+
+def _spoken(start_s: float, text: str, *, word_ms: int = 200) -> WindowTranscriptSegment:
+    """A sentence with one word for each character; punctuation stays on the word before it."""
+    words: list[SpeechWord] = []
+    at_ms = round(start_s * 1000)
+    for character in text:
+        if character.isalnum():
+            words.append(SpeechWord(at_ms, at_ms + word_ms, character))
+            at_ms += word_ms
+        else:
+            last = words.pop()
+            words.append(SpeechWord(last.start_ms, last.end_ms, last.text + character))
+    return WindowTranscriptSegment(words[0].start_ms, words[-1].end_ms, text, tuple(words))
+
+
+def _published(
+    *windows: tuple[float, float, list[WindowTranscriptSegment]],
+) -> list[tuple[int, int, str]]:
+    """The rows of (start s, end s, sentences) windows. Sentence times count from the window."""
+    session = ProgressiveAudioSession(
+        transcriber=FakeTranscriber(
+            {
+                round(start * 1000): WindowTranscript(tuple(heard), _engine())
+                for start, _, heard in windows
+            }
+        )
+    )
+    events: list[ProgressiveSessionEvent] = []
+    for start, end, _ in windows:
+        window = DecodedAudioWindow(round(start * 1000), round(end * 1000), b"a")
+        events.extend(session.consume_window(window))
+    events.extend(session.finish())
+    rows = []
+    for row in (row for event in events for row in event.segments):
+        assert row.order == len(rows)
+        assert isinstance(row.locator, TimeLocator)
+        rows.append((row.locator.start_ms, row.locator.end_ms, row.text))
+    return rows
+
+
+def test_two_short_turns_at_the_border_are_published_once_however_they_are_grouped() -> None:
+    # The border lies at 105 s. One of the windows hears both turns as one sentence.
+    def apart(start: int) -> list[WindowTranscriptSegment]:
+        return [_spoken(101 - start, "請坐。"), _spoken(106.9 - start, "謝謝。")]
+
+    def together(start: int) -> list[WindowTranscriptSegment]:
+        first, second = apart(start)
+        return [
+            WindowTranscriptSegment(
+                first.start_ms, second.end_ms, "請坐。謝謝。", first.words + second.words
+            )
+        ]
+
+    expected = [(101_000, 101_400, "請坐。"), (106_900, 107_300, "謝謝。")]
+    assert _published((0, 120, together(0)), (90, 210, apart(90))) == expected
+    assert _published((0, 120, apart(0)), (90, 210, together(90))) == expected
+
+
+def test_a_window_without_punctuation_at_its_start_loses_no_text_at_the_border() -> None:
+    # As measured with real speech (#575): the second window starts inside a turn and writes
+    # its first 30 seconds as one sentence. The middle of that sentence lies before the
+    # border, so neither window published what was said in the 25 seconds after it.
+    unpunctuated = (
+        "日以前就匯款了這個月的款項我有收到可是陽台從那時候開始漏水"
+        "她拍了照片也寫了紀錄對她是跟我同住的室友"
+    )
+    rows = _published(
+        (
+            0,
+            120,
+            [
+                _spoken(88, "租金我在五日以前就匯款了。"),
+                _spoken(103.4, "這個月的款項我有收到，可是陽台從那時候開始漏水。"),
+                _spoken(112.8, "她拍了照片，也寫了紀錄。"),
+                _spoken(116.7, "對，她是跟我同住的"),
+            ],
+        ),
+        (
+            90,
+            210,
+            [_spoken(0, unpunctuated, word_ms=600), _spoken(32, "我請人去看過，他說要估價。")],
+        ),
+    )
+    assert [text for _, _, text in rows] == [
+        "租金我在五日以前就匯款了。",
+        "這個月的款項我有收到，可是陽台從那時候開始漏水。",
+        "她拍了照片，也寫了紀錄。",
+        "對，她是跟我同住的室友",
+        "我請人去看過，他說要估價。",
+    ]
+
+
+def test_a_turn_across_the_border_is_published_once_and_whole() -> None:
+    # The first window ends inside the turn, and the windows write one word differently.
+    rows = _published(
+        (0, 120, [_spoken(111, "線我放在櫃子裡，遙控器的電池昨天換過，畫面偏藍就換另一條")]),
+        (90, 210, [_spoken(21, "線我放在貴子裡，遙控器的電池昨天換過，畫面偏藍就換另一條線。")]),
+    )
+    assert rows == [
+        (111_000, 116_400, "線我放在櫃子裡，遙控器的電池昨天換過，畫面偏藍就換另一條線。")
+    ]
+
+
+def test_words_join_the_windows_when_one_of_them_places_its_words_too_early() -> None:
+    # The second window left out a stretch, so its first sentences are placed 20 s early.
+    rows = _published(
+        (
+            0,
+            120,
+            [
+                _spoken(102, "茶水和杯子放在桌下。"),
+                _spoken(110, "投影機的線我週一放在櫃子裡。"),
+                _spoken(114, "測試時把窗簾"),
+            ],
+        ),
+        (
+            90,
+            210,
+            [
+                _spoken(0, "投影機的線我週一放在櫃子裡。"),
+                _spoken(4, "測試時把窗簾拉上。"),
+                _spoken(10, "電腦密碼貼在主機旁邊。"),
+                _spoken(40, "講義印八十份就好。"),
+            ],
+        ),
+    )
+    assert rows == [
+        (102_000, 103_800, "茶水和杯子放在桌下。"),
+        (110_000, 112_600, "投影機的線我週一放在櫃子裡。"),
+        (114_000, 115_202, "測試時把窗簾拉上。"),
+        (115_202, 115_212, "電腦密碼貼在主機旁邊。"),
+        (130_000, 131_600, "講義印八十份就好。"),
+    ]
+
+
+def test_a_repeated_phrase_at_a_different_time_does_not_anchor_the_join() -> None:
+    phrase = "甲乙丙丁戊己庚辛"
+    opening = _spoken(82, phrase, word_ms=875)
+    clause = SpeechWord(102_000, 107_000, "請記得。")
+    first = WindowTranscriptSegment(
+        opening.start_ms, clause.end_ms, phrase + clause.text, (*opening.words, clause)
+    )
+    second = _spoken(20, phrase + "。", word_ms=1000)
+    assert _published((0, 120, [first]), (90, 210, [second])) == [
+        (82_000, 107_000, phrase + clause.text),
+        (110_000, 118_000, phrase + "。"),
+    ]
+
+
+def test_a_later_window_with_speech_only_after_the_overlap_keeps_the_earlier_text() -> None:
+    rows = _published(
+        (0, 120, [_spoken(111, "回電。")]),
+        (90, 210, [_spoken(36, "再見。")]),
+    )
+    assert rows == [(111_000, 111_400, "回電。"), (126_000, 126_400, "再見。")]
+
+
+def test_a_sentence_join_preserves_the_space_before_the_continuation() -> None:
+    phrase = "one two three four five six seven eight"
+
+    def sentence(start_ms: int, text: str) -> WindowTranscriptSegment:
+        parts = text.split()
+        words = tuple(
+            SpeechWord(
+                start_ms + index * 200,
+                start_ms + (index + 1) * 200,
+                part + (" " if index < len(parts) - 1 else ""),
+            )
+            for index, part in enumerate(parts)
+        )
+        return WindowTranscriptSegment(start_ms, words[-1].end_ms, text, words)
+
+    rows = _published(
+        (0, 120, [sentence(110_000, phrase)]),
+        (90, 210, [sentence(20_000, phrase + " nine.")]),
+    )
+    assert rows == [(110_000, 111_800, phrase + " nine.")]
+
+
+def test_silence_at_the_border_keeps_the_other_windows_speech() -> None:
+    assert _published((0, 120, []), (90, 210, [_spoken(8, "請坐。")])) == [
+        (98_000, 98_400, "請坐。")
+    ]
+    assert _published((0, 120, [_spoken(111, "謝謝。")]), (90, 210, [])) == [
+        (111_000, 111_400, "謝謝。")
+    ]
+
+
+def test_the_last_window_publishes_the_joined_text_without_ending_past_eof() -> None:
+    phrase = "甲乙丙丁戊己庚辛"
+    rows = _published(
+        (0, 120, [_spoken(118.4, phrase)]),
+        (90, 120.001, [_spoken(27.8, phrase + "壬癸子。")]),
+    )
+    assert rows == [(118_400, 120_001, phrase + "壬癸子。")]
+
+
+def test_a_short_reply_without_a_length_is_published() -> None:
+    # The aligner can give a word the same start and end.
+    assert _published((0, 20, [_spoken(3, "好。", word_ms=0)])) == [(3_000, 3_001, "好。")]
+
+
+def test_two_parts_of_a_sentence_stay_apart_when_together_they_are_too_long() -> None:
+    # Neither window wrote punctuation for 30 seconds. One row for both would last 55 s.
+    common = "這一段話兩個視窗都寫得一樣而且沒有標點"
+    rows = _published(
+        (0, 120, [_spoken(88, "甲" * 125 + common)]),
+        (90, 210, [_spoken(23, common + "乙" * 125)]),
+    )
+    assert rows == [(88_000, 116_800, "甲" * 125 + common), (116_800, 141_800, "乙" * 125)]
