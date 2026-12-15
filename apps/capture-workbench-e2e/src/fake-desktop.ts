@@ -166,15 +166,31 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
   let nextModelInstallSeq = 1;
   /** The model option a completed model installation made active. */
   let activeModelOptionId = 'qwen3.5-0.8b-v1';
+  const installedBytes: Record<string, number> = {
+    'text-recognition': 296_000_000,
+    'speech-recognition': 10_500_000_000,
+    'speaker-diarization': 714_000_000,
+  };
+  function installByteTotal(
+    installation: Record<string, unknown> | undefined,
+    requirement: Record<string, unknown> | undefined,
+  ): number | null {
+    const value = installation?.['downloadBytes'] === undefined
+      ? requirement?.['downloadBytes']
+      : installation['downloadBytes'];
+    if (value === undefined) return 10_500_000_000;
+    return typeof value === 'number' && value > 0 ? value : null;
+  }
   const installStartedAtMs = new Map<string, number>();
-  const installDownloadBytes = new Map<string, number>();
+  const installDownloadBytes = new Map<string, number | null>();
   const syncTimelineInstallation = (record: Record<string, unknown>): void => {
     const timeline = installOptions.installTimeline;
     if (!timeline || record['status'] !== 'running') return;
     const id = String(record['installationId'] ?? '');
     const startedAt = installStartedAtMs.get(id) ?? Date.now();
     const elapsed = Math.max(0, Date.now() - startedAt);
-    const totalBytes = installDownloadBytes.get(id) ?? 10_500_000_000;
+    const totalBytes = installDownloadBytes.get(id) ?? null;
+    const doneAt = timeline.preparingMs + timeline.downloadMs + timeline.installingMs;
     if (elapsed < timeline.preparingMs) {
       record['status'] = 'running';
       record['progress'] = 0.05;
@@ -182,7 +198,14 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       record['downloadBytes'] = null;
       return;
     }
-    if (elapsed < timeline.preparingMs + timeline.downloadMs) {
+    if (totalBytes == null && elapsed < doneAt) {
+      const span = doneAt - timeline.preparingMs;
+      record['progress'] = 0.05 + 0.94 * ((elapsed - timeline.preparingMs) / span);
+      record['downloadBytes'] = null;
+      record['downloadedBytes'] = null;
+      return;
+    }
+    if (totalBytes != null && elapsed < timeline.preparingMs + timeline.downloadMs) {
       const downloadElapsed = elapsed - timeline.preparingMs;
       const share = timeline.downloadMs > 0
         ? Math.min(1, Math.max(0, downloadElapsed / timeline.downloadMs))
@@ -196,7 +219,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       record['progress'] = totalBytes > 0 ? (downloadedBytes / totalBytes) * 0.9 : 0;
       return;
     }
-    if (elapsed < timeline.preparingMs + timeline.downloadMs + timeline.installingMs) {
+    if (elapsed < doneAt) {
       record['status'] = 'running';
       record['downloadBytes'] = totalBytes;
       record['downloadedBytes'] = totalBytes;
@@ -212,6 +235,9 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     );
     if (req) {
       req['status'] = 'ready';
+      if (req['downloadBytes'] === null && req['installStrategy'] === 'runtime-catalog') {
+        req['downloadBytes'] = installedBytes[String(req['requirementId'])] ?? 1_000_000;
+      }
     }
   };
   let cancelledOnce = false;
@@ -858,12 +884,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
       const req = mutableRequirements.find(
         (item) => item['requirementId'] === initial['requirementId'],
       );
-      const targetBytes =
-        typeof initial['downloadBytes'] === 'number'
-          ? (initial['downloadBytes'] as number)
-          : typeof req?.['downloadBytes'] === 'number'
-            ? (req['downloadBytes'] as number)
-            : 10_500_000_000;
+      const targetBytes = installByteTotal(initial, req);
       installDownloadBytes.set(id, targetBytes);
       syncTimelineInstallation(record);
     }
@@ -1010,14 +1031,13 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
         const startInstallation = (): Record<string, unknown> => {
           const installationId = `inst-${nextInstallSeq++}`;
           const req = mutableRequirements.find((item) => item['requirementId'] === requirementId);
-          const downloadBytes =
-            typeof req?.['downloadBytes'] === 'number' ? (req['downloadBytes'] as number) : 10_500_000_000;
+          const downloadBytes = installByteTotal(undefined, req);
           const record: Record<string, unknown> = {
             installationId,
             requirementId,
             status: 'running',
             progress: 0.5,
-            downloadedBytes: Math.round(downloadBytes / 2),
+            downloadedBytes: downloadBytes == null ? null : Math.round(downloadBytes / 2),
             downloadBytes,
             createdAt: '2026-11-03T00:00:00Z',
             updatedAt: '2026-11-03T00:00:00Z',
@@ -1069,6 +1089,9 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
           );
           if (req) {
             req['status'] = 'ready';
+            if (req['downloadBytes'] === null && req['installStrategy'] === 'runtime-catalog') {
+              req['downloadBytes'] = installedBytes[String(req['requirementId'])] ?? 1_000_000;
+            }
           }
         }
         return Promise.resolve({ ...record });
@@ -1522,7 +1545,7 @@ export function fakeRequirement(
   requirementId: string,
   displayName: string,
   status: string,
-  downloadBytes?: number,
+  downloadBytes?: number | null,
 ): Record<string, unknown> {
   return {
     requirementId,

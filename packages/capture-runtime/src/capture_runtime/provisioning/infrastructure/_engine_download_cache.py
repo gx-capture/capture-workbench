@@ -20,13 +20,15 @@ import errno
 import hashlib
 import os
 import re
+import stat
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
 
 from capture_runtime.file_lock import lock_descriptor, replace_with_retry
+from capture_runtime.install_progress import DownloadedBytes, DownloadProgress, NetworkDownload
 
 from ._install_stop import InstallStop
 
@@ -85,6 +87,20 @@ def _link(source: Path, target: Path) -> bool:
     return True
 
 
+def _regular_size(entry: Path) -> int | None:
+    """Size of a regular file, or None when it cannot count as a cache hit.
+
+    A symlink, a missing path, or a stat failure is a miss. Hashing is left
+    to restore; a listing must stay cheap and must not fail the request.
+    """
+
+    try:
+        details = entry.lstat()
+        return details.st_size if stat.S_ISREG(details.st_mode) else None
+    except OSError:
+        return None
+
+
 class VerifiedDownloadCache:
     def __init__(
         self, root: Path, *, max_idle_seconds: float = CACHE_ENTRY_MAX_IDLE_SECONDS
@@ -96,6 +112,19 @@ class VerifiedDownloadCache:
         if not _SHA256.fullmatch(sha256):
             return None
         return self._root / sha256[:2] / sha256
+
+    def held_bytes(self, sha256: str, size: int) -> int:
+        """Bytes a listing can count without hashing or deleting.
+
+        The same check restore uses before it hashes: the digest name is a
+        regular file of the expected size. A wrong size is left in place.
+        A resume sidecar is not this entry, so it is not counted.
+        """
+
+        entry = self._entry(sha256)
+        if entry is None or _regular_size(entry) != size:
+            return 0
+        return size
 
     def restore(
         self,
@@ -109,11 +138,16 @@ class VerifiedDownloadCache:
         """Link or copy a matching entry to `destination`; return False on any miss."""
 
         entry = self._entry(sha256)
-        if entry is None or not entry.is_file() or entry.is_symlink():
+        if entry is None:
             return False
+        # Same name-and-size check a listing uses, then the digest.
+        known = _regular_size(entry)
         try:
-            if entry.stat().st_size != size:
-                entry.unlink(missing_ok=True)
+            if known != size:
+                # A same-named file of the wrong length cannot be restored.
+                # A missing path or a symlink is left alone.
+                if known is not None:
+                    entry.unlink(missing_ok=True)
                 return False
             digest = hashlib.sha256()
             copied = 0
@@ -126,7 +160,6 @@ class VerifiedDownloadCache:
                             raise asyncio.CancelledError
                         digest.update(chunk)
                         copied += len(chunk)
-                        progress(copied)
             else:
                 with entry.open("rb") as reader, destination.open("xb") as writer:
                     while chunk := reader.read(_CHUNK_BYTES):
@@ -135,7 +168,6 @@ class VerifiedDownloadCache:
                         writer.write(chunk)
                         digest.update(chunk)
                         copied += len(chunk)
-                        progress(copied)
                     writer.flush()
                     os.fsync(writer.fileno())
             if copied != size or digest.hexdigest() != sha256:
@@ -148,13 +180,15 @@ class VerifiedDownloadCache:
             if not linked:
                 os.utime(entry)
             self._evict_idle(keep=entry)
-            return True
         except asyncio.CancelledError:
             destination.unlink(missing_ok=True)
             raise
         except OSError:
             destination.unlink(missing_ok=True)
             return False
+        # A failed digest must leave progress untouched for the retry.
+        progress(copied)
+        return True
 
     def publish(
         self,
@@ -334,6 +368,37 @@ class CachingDownloader[Descriptor: _VerifiedDescriptor]:
             yield
         finally:
             os.close(descriptor)
+
+
+def download_cache_of(downloader: object) -> VerifiedDownloadCache | None:
+    """The shared cache a downloader reads, when it is one of ours."""
+
+    if isinstance(downloader, CachingDownloader):
+        return downloader._cache
+    return None
+
+
+def network_download(
+    files: Iterable[tuple[str, _VerifiedDescriptor, object]],
+    report: DownloadProgress | None,
+) -> NetworkDownload:
+    """Freeze the total before any file moves, once per shared cache entry."""
+
+    on_network: dict[str, int] = {}
+    seen: set[Path] = set()
+    for key, item, downloader in files:
+        cache = download_cache_of(downloader)
+        if cache is not None and (entry := cache._entry(item.sha256)) is not None:
+            if entry in seen:
+                continue
+            seen.add(entry)
+            if cache.held_bytes(item.sha256, item.bytes) == item.bytes:
+                continue
+        on_network[key] = item.bytes
+    total = sum(on_network.values()) or None
+    if total is not None and report is not None:
+        report(DownloadedBytes(0, total))
+    return NetworkDownload(total, on_network, {}, report)
 
 
 def with_shared_cache[Descriptor: _VerifiedDescriptor](

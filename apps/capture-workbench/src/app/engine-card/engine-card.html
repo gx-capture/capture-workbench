@@ -10,7 +10,7 @@
       <h3 hlmCardTitle>
         {{ guide()?.name ?? requirement().displayName }}{{ optional() ? m().optionalSuffix : '' }}
       </h3>
-      @if (sizeLabel(); as size) {
+      @if (sizeText(); as size) {
         <span class="text-muted-foreground text-xs" data-testid="engine-card-size">
           {{ size }}
         </span>

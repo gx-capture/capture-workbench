@@ -37,7 +37,7 @@ export class InstallProgress {
     installationProgressLabel(this.progress(), desktopMessages()),
   );
   protected readonly determinate = computed(
-    () => this.progress().phase === 'downloading',
+    () => this.progress().phase === 'downloading' || this.progress().phase === 'overall',
   );
   /** A short stub before the download starts, the full bar once it is done. */
   protected readonly fill = computed(() => {

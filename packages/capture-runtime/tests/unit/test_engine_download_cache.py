@@ -17,6 +17,7 @@ from capture_runtime.provisioning.infrastructure._engine_download_cache import (
     CachingDownloader,
     VerifiedDownloadCache,
     default_cache_root,
+    network_download,
     with_shared_cache,
 )
 
@@ -97,8 +98,9 @@ def test_a_tampered_entry_is_discarded_and_downloaded_again(tmp_path: Path) -> N
     entry = cache_root / descriptor().sha256[:2] / descriptor().sha256
     entry.write_bytes(b"x" * len(PAYLOAD))
 
-    fetch(downloader, tmp_path / "second.zip")
+    reported = fetch(downloader, tmp_path / "second.zip")
 
+    assert reported == [len(PAYLOAD)]
     assert inner.calls == 2
     assert (tmp_path / "second.zip").read_bytes() == PAYLOAD
     assert entry.read_bytes() == PAYLOAD
@@ -444,3 +446,108 @@ def test_cancelled_holder_drains_file_work_before_unlocking(
             await asyncio.gather(holder, *([waiter] if waiter else []), return_exceptions=True)
 
     asyncio.run(run())
+
+
+def _entry(root: Path, sha256: str) -> Path:
+    return root / sha256[:2] / sha256
+
+
+def test_equal_digests_share_one_download_only_in_the_same_cache(tmp_path: Path) -> None:
+    item = descriptor()
+    inner = CountingDownloader()
+    first = CachingDownloader(inner, VerifiedDownloadCache(tmp_path))
+    second = CachingDownloader(inner, VerifiedDownloadCache(tmp_path))
+    other = CachingDownloader(inner, VerifiedDownloadCache(tmp_path / "other"))
+    files = [("one", item, first), ("two", item, second)]
+    assert network_download(files, None).total == item.bytes
+    assert network_download([*files, ("three", item, other)], None).total == 2 * item.bytes
+    assert network_download([*files, ("three", item, inner)], None).total == 2 * item.bytes
+
+
+def test_cache_lookup_reads_metadata_once_without_following_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = descriptor()
+    entry = _entry(tmp_path, item.sha256)
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(PAYLOAD)
+    calls: list[bool] = []
+    original = Path.stat
+
+    def record(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == entry:
+            calls.append(follow_symlinks)
+        return original(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", record)
+    assert VerifiedDownloadCache(tmp_path).held_bytes(item.sha256, item.bytes) == item.bytes
+    assert calls == [False]
+
+
+def test_held_bytes_counts_a_regular_file_of_the_expected_size_without_hashing(
+    tmp_path: Path,
+) -> None:
+    cache = VerifiedDownloadCache(tmp_path)
+    item = descriptor()
+    entry = _entry(tmp_path, item.sha256)
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(bytes([PAYLOAD[0] ^ 0xFF]) + PAYLOAD[1:])
+    assert len(entry.read_bytes()) == item.bytes
+    assert cache.held_bytes(item.sha256, item.bytes) == item.bytes
+    entry.write_bytes(PAYLOAD)
+    assert cache.held_bytes(item.sha256, item.bytes) == item.bytes
+
+
+def test_held_bytes_ignores_a_wrong_size_without_deleting_it(tmp_path: Path) -> None:
+    cache = VerifiedDownloadCache(tmp_path)
+    item = descriptor()
+    entry = _entry(tmp_path, item.sha256)
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(PAYLOAD + b"x")
+    assert cache.held_bytes(item.sha256, item.bytes) == 0
+    assert entry.read_bytes() == PAYLOAD + b"x"
+
+
+def test_held_bytes_is_zero_when_the_cache_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = VerifiedDownloadCache(tmp_path)
+    item = descriptor()
+    entry = _entry(tmp_path, item.sha256)
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(PAYLOAD)
+
+    real_stat = Path.stat
+
+    def guarded_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == tmp_path or tmp_path in self.parents:
+            raise OSError("unreadable")
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", guarded_stat)
+    assert cache.held_bytes(item.sha256, item.bytes) == 0
+
+
+def test_held_bytes_ignores_a_symlink(tmp_path: Path) -> None:
+    cache = VerifiedDownloadCache(tmp_path)
+    item = descriptor()
+    entry = _entry(tmp_path, item.sha256)
+    entry.parent.mkdir(parents=True)
+    target = tmp_path / "real-file"
+    target.write_bytes(PAYLOAD)
+    try:
+        entry.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks are not available")
+    assert cache.held_bytes(item.sha256, item.bytes) == 0
+
+
+def test_held_bytes_ignores_a_resume_sidecar(tmp_path: Path) -> None:
+    cache = VerifiedDownloadCache(tmp_path)
+    item = descriptor()
+    entry = _entry(tmp_path, item.sha256)
+    entry.parent.mkdir(parents=True)
+    sidecar = entry.with_name(entry.name + ".part")
+    sidecar.write_bytes(PAYLOAD[:10])
+    entry.with_name(entry.name + ".part.json").write_text('{"received": 10}', encoding="utf-8")
+    assert cache.held_bytes(item.sha256, item.bytes) == 0

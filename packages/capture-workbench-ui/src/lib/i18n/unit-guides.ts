@@ -21,7 +21,8 @@ export interface CaptureUnitGuide {
 // them with the lock. Speech recognition ships as two packs, the `cuda` and
 // `cpu` contents of `speech-recognition`, and the runtime picks one for the
 // machine; the guide is shown before that choice, so it describes both. Sizes
-// come from the runtime's downloadBytes, which is the pack this machine gets.
+// come from the runtime's downloadBytes: what this computer will still
+// download of the pack it gets.
 const ZH_TW: Readonly<Record<string, CaptureUnitGuide>> = {
   'speech-recognition': {
     name: '台灣語音轉文字（TEA-ASR 1.1）',

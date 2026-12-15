@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -15,7 +15,7 @@ from uuid import uuid4
 from capture_runtime._worker_payloads import WorkerProbeResult
 from capture_runtime.constants.requirements import TEXT_RECOGNITION_REQUIREMENT_ID
 from capture_runtime.contracts import OcrComputePreflight
-from capture_runtime.install_progress import DownloadedBytes, DownloadProgress
+from capture_runtime.install_progress import DownloadProgress
 from capture_runtime.ocr.infrastructure.ocr_preflight import OcrComputeSelection
 from capture_runtime.provisioning.infrastructure.engine_catalog import (
     ENGINE_CONTENT_STATE_VERSION,
@@ -27,6 +27,7 @@ from capture_runtime.provisioning.infrastructure.engine_catalog import (
     EngineCatalogError,
     EngineContentDescriptor,
     EngineModelDeliveryDescriptor,
+    EngineModelFileDescriptor,
     EngineRequirementDescriptor,
 )
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
@@ -37,7 +38,12 @@ from capture_runtime.worker_client import InstalledEngine, WorkerClient
 from capture_runtime.worker_process import WorkerExecutionError
 
 from . import _engine_installation_limits as _installation_limits
-from ._engine_download_cache import VerifiedDownloadCache, default_cache_root, with_shared_cache
+from ._engine_download_cache import (
+    VerifiedDownloadCache,
+    default_cache_root,
+    network_download,
+    with_shared_cache,
+)
 from ._engine_installation_activation import (
     VERIFICATION_RECORD_NAME,
     discard_verification_record,
@@ -371,7 +377,7 @@ class EngineInstallationManager:
         self._active_engine_resolution_timeout_seconds = active_engine_resolution_timeout_seconds
 
     def _model_downloader_for(
-        self, requirement: EngineRequirementDescriptor
+        self, requirement: EngineRequirementDescriptor | EngineContentDescriptor
     ) -> ModelFileDownloader:
         if (
             requirement.requirement_id == TEXT_RECOGNITION_REQUIREMENT_ID
@@ -471,6 +477,29 @@ class EngineInstallationManager:
         with self._verified_active_engines_lock:
             self._verified_model_units[requirement_id] = (snapshot, model_unit_state(root))
         return directory
+
+    def _delivery_files(
+        self, delivery: EngineRequirementDescriptor | EngineContentDescriptor
+    ) -> Iterator[tuple[str, EngineArtifactDescriptor | EngineModelFileDescriptor, object]]:
+        if not delivery.model_only:
+            yield "worker", delivery.worker_artifact(), self.downloader
+        downloader = self._model_downloader_for(delivery)
+        for item in delivery.model_delivery().files:
+            yield item.path, item, downloader
+
+    def pending_download_bytes(
+        self, delivery: EngineRequirementDescriptor | EngineContentDescriptor
+    ) -> int | None:
+        """Bytes still to download for a requirement that is not installed.
+
+        None when every file is already in the shared cache, or the delivery
+        is incomplete. An unreadable cache counts as empty, so the full size
+        remains.
+        """
+
+        if not delivery.complete:
+            return None
+        return network_download(self._delivery_files(delivery), None).total
 
     def is_installed(self, requirement_id: str) -> bool:
         requirement = self.requirement(requirement_id)
@@ -808,15 +837,11 @@ class EngineInstallationManager:
             worker_descriptor = delivery.worker_artifact()
             model_descriptor = delivery.model_delivery()
             worker_archive = staging / worker_descriptor.file_name
-            download_bytes = worker_descriptor.bytes + model_descriptor.extracted_bytes
-
-            def downloaded(done: int) -> None:
-                if report_download is not None:
-                    report_download(DownloadedBytes(min(done, download_bytes), download_bytes))
+            network = network_download(self._delivery_files(delivery), report_download)
 
             def worker_progress(copied: int) -> None:
                 report_progress(0.25 * (copied / worker_descriptor.bytes))
-                downloaded(copied)
+                network.observe("worker", copied, size=worker_descriptor.bytes)
 
             # Keep the catalog descriptor (and therefore all integrity checks)
             # untouched. The PDF OCR local-package E2E maps one exact OCR worker
@@ -916,11 +941,13 @@ class EngineInstallationManager:
                     copied: int,
                     *,
                     completed: int = completed_model_bytes,
+                    key: str = file_descriptor.path,
+                    size: int = file_descriptor.bytes,
                 ) -> None:
                     report_progress(
                         0.35 + 0.5 * ((completed + copied) / model_descriptor.extracted_bytes)
                     )
-                    downloaded(worker_descriptor.bytes + completed + copied)
+                    network.observe(key, copied, size=size)
 
                 await model_downloader.download(
                     file_descriptor,

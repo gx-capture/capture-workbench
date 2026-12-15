@@ -48,7 +48,12 @@ def test_installation_job_progress_and_download_clamping() -> None:
     job.update_progress(1.5, now)
     assert job.progress == 1.0
     job.update_progress(-0.5, now)
-    assert job.progress == 0.0
+    assert job.progress == 1.0
+
+    for total in (0, -1):
+        job.update_download(downloaded=0, total=total, now=now)
+        assert job.download_bytes is None
+        assert job.downloaded_bytes is None
 
     # Download bytes clamping
     job.update_download(downloaded=150, total=100, now=now)
@@ -56,7 +61,10 @@ def test_installation_job_progress_and_download_clamping() -> None:
     assert job.downloaded_bytes == 100
 
     job.update_download(downloaded=-10, total=100, now=now)
-    assert job.downloaded_bytes == 0
+    assert job.downloaded_bytes == 100
+    job.update_download(downloaded=50, total=250, now=now)
+    assert job.download_bytes == 100
+    assert job.downloaded_bytes == 100
 
 
 def test_installation_job_completion_locks_state() -> None:
