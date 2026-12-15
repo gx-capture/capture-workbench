@@ -22,6 +22,42 @@ describe('EnginesPage removal', () => {
     });
   });
 
+  it('says an installable engine is already on this computer when nothing will be downloaded', async () => {
+    const { fixture } = await renderEngines({
+      requirements: [
+        requirement('text-recognition', 'ready', 144_000_000),
+        requirement('speech-recognition', 'installable', null),
+        requirement('speaker-diarization', 'unavailable', null),
+      ],
+    });
+    const page = fixture.nativeElement as HTMLElement;
+    const speech = engineRow(page, 'speech-recognition');
+    expect(speech.querySelector('[data-testid="engine-row-size"]')?.textContent).toContain(
+      '已在這台電腦上，不需下載',
+    );
+    const install = speech.querySelector('[data-testid="engine-row-install"]') as HTMLButtonElement;
+    expect(install.disabled).toBe(false);
+    expect(install.textContent?.trim()).toBe('安裝');
+    expect(speech.textContent).not.toContain('GB');
+    expect(speech.textContent).not.toContain('NaN');
+    expect(engineRow(page, 'text-recognition').querySelector('[data-testid="engine-row-size"]')?.textContent)
+      .toContain('144');
+    const unavailable = engineRow(page, 'speaker-diarization');
+    expect(unavailable.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe('—');
+    expect(unavailable.querySelector('[data-testid="engine-row-install"]')).toBeNull();
+  });
+
+  it('keeps the placeholder for an unknown installable size', async () => {
+    const { fixture } = await renderEngines({
+      requirements: [{
+        ...requirement('text-recognition', 'installable', null),
+        installStrategy: 'winget',
+      }],
+    });
+    const row = engineRow(fixture.nativeElement, 'text-recognition');
+    expect(row.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe('—');
+  });
+
   it('asks for confirmation with the size, and cancel leaves the engine installed', async () => {
     const { fixture, removeRequirement } = await renderEngines();
     const row = engineRow(fixture.nativeElement, 'text-recognition');
@@ -167,12 +203,15 @@ async function renderEngines(
     readonly removingId?: CaptureRequirementId;
     readonly removalError?: string | null;
     readonly progressUnavailable?: CaptureRequirementId;
+    readonly requirements?: readonly RuntimeRequirement[];
   } = {},
 ) {
-  const requirements = signal<readonly RuntimeRequirement[]>([
-    requirement('text-recognition', 'ready', 144_000_000),
-    requirement('speech-recognition', 'installable', 2_800_000_000),
-  ]);
+  const requirements = signal<readonly RuntimeRequirement[]>(
+    options.requirements ?? [
+      requirement('text-recognition', 'ready', 144_000_000),
+      requirement('speech-recognition', 'installable', 2_800_000_000),
+    ],
+  );
   const removeRequirement = vi.fn();
   await TestBed.configureTestingModule({
     imports: [EnginesPage],
@@ -232,7 +271,7 @@ function removeDialog(): HTMLElement {
 function requirement(
   requirementId: RuntimeRequirement['requirementId'],
   status: RuntimeRequirement['status'],
-  downloadBytes: number,
+  downloadBytes: number | null,
 ): RuntimeRequirement {
   return {
     requirementId,

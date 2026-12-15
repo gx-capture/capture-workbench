@@ -69,6 +69,17 @@ export const PREVIEW_SCENARIOS: Readonly<Record<string, PreviewScenario>> = {
       installTimeline: DEFAULT_INSTALL_TIMELINE,
     },
   },
+  'cached-speech': {
+    label: '從快取安裝語音辨識',
+    description: '語音辨識檔案已在這台電腦上，安裝時只顯示安裝進度。',
+    path: '/asr',
+    requirements: scenarioRequirements('ready').map((item) =>
+      item['requirementId'] === 'speech-recognition'
+        ? { ...item, status: 'installable', downloadBytes: null }
+        : item,
+    ),
+    options: { cudaAvailable: true, installTimeline: DEFAULT_INSTALL_TIMELINE },
+  },
   'first-run': {
     label: '首次啟動（尚未安裝）',
     description: '三個辨識功能皆尚未安裝，可檢視首次安裝卡片與模擬準備、下載、安裝階段進度。',

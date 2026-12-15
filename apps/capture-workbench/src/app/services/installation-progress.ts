@@ -5,11 +5,12 @@ import { desktopMessages, type DesktopMessages } from '../i18n/desktop-messages'
 export type InstallationProgressPhase =
   | 'preparing'
   | 'downloading'
+  | 'overall'
   | 'installing';
 
 export interface InstallationProgress {
   readonly phase: InstallationProgressPhase;
-  /** Share of the download, 0 to 100. Only a figure to show while downloading. */
+  /** Share of the download or, without byte counts, of the whole installation. */
   readonly percent: number;
 }
 
@@ -51,10 +52,11 @@ export function installationProgress(
   if (!(installation.progress > PREPARING_PROGRESS)) {
     return { phase: 'preparing', percent: 0 };
   }
-  if (installation.progress >= 1) return { phase: 'installing', percent: 100 };
   return {
-    phase: 'downloading',
-    percent: clampBelowComplete(Math.round(installation.progress * 100)),
+    phase: 'overall',
+    percent: installation.progress >= 1
+      ? 100
+      : clampBelowComplete(Math.round(installation.progress * 100)),
   };
 }
 
@@ -63,11 +65,12 @@ export function installationProgressLabel(
   progress: InstallationProgress,
   messages: Pick<
     DesktopMessages,
-    'installProgressPreparing' | 'downloadingProgress' | 'installProgressInstalling'
+    'installProgressPreparing' | 'downloadingProgress' | 'installingProgress' | 'installProgressInstalling'
   >,
 ): string {
   if (progress.phase === 'preparing') return messages.installProgressPreparing;
   if (progress.phase === 'installing') return messages.installProgressInstalling;
+  if (progress.phase === 'overall') return messages.installingProgress(progress.percent);
   return messages.downloadingProgress(progress.percent);
 }
 

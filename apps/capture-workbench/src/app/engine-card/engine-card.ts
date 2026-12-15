@@ -52,6 +52,16 @@ export class EngineCard {
   protected readonly sizeLabel = computed(() =>
     formatApproximateBytes(this.requirement().downloadBytes),
   );
+  /** Where the size was. Nothing left to fetch would otherwise leave a hole. */
+  protected readonly sizeText = computed(() => {
+    const size = this.sizeLabel();
+    if (size) return size;
+    const requirement = this.requirement();
+    if (requirement.status !== 'installable' || requirement.installStrategy !== 'runtime-catalog') {
+      return null;
+    }
+    return this.m().alreadyOnThisComputer;
+  });
   protected readonly installLabel = computed(() =>
     this.m().installWithSize(this.sizeLabel()),
   );

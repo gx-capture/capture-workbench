@@ -1,4 +1,5 @@
 import { computed, signal } from '@angular/core';
+import { INSTALLATION_MESSAGES, type InstallationMessages } from './installation-messages';
 import { RECORDING_OPTION_MESSAGES, type RecordingOptionMessages } from './recording-option-messages';
 
 /** Languages the desktop app ships text for. */
@@ -12,7 +13,7 @@ const DEFAULT_DESKTOP_LOCALE: DesktopLocale = 'zh-TW';
 export type ShellRoute = 'ocr' | 'asr' | 'history' | 'settings';
 
 /** Every piece of text the desktop app shows. */
-export interface DesktopMessages extends RecordingOptionMessages {
+export interface DesktopMessages extends InstallationMessages, RecordingOptionMessages {
   readonly historyType: string;
   readonly historyKindOcr: string;
   readonly historyRecording: string;
@@ -91,10 +92,6 @@ export interface DesktopMessages extends RecordingOptionMessages {
   readonly status: Readonly<Record<string, string | undefined>>;
   readonly installWithSize: (size?: string | null) => string;
   readonly installSelectedWithSize: (size?: string | null) => string;
-  readonly downloadingProgress: (percent: number) => string;
-  readonly installProgressPreparing: string;
-  readonly installProgressRetrying: string;
-  readonly installProgressInstalling: string;
   readonly cancel: string;
   readonly cancelInstall: string;
   readonly retryInstall: string;
@@ -277,6 +274,7 @@ export interface DesktopMessages extends RecordingOptionMessages {
 }
 
 const ZH_TW: DesktopMessages = {
+  ...INSTALLATION_MESSAGES['zh-TW'],
   ...RECORDING_OPTION_MESSAGES['zh-TW'],
   sourceRejections: {
     unsupported: (count) => `不支援的檔案格式 (${count})`,
@@ -310,7 +308,7 @@ const ZH_TW: DesktopMessages = {
   mainNavigation: '主要功能',
   nav: { ocr: '文件轉文字', asr: '錄音轉逐字稿', history: '紀錄', settings: '設定' },
   noModel: '未選擇模型',
-  needsSetup: '處理文件前，需要先下載必要元件。',
+  needsSetup: '處理文件前，需要先安裝必要元件。',
   model: '模型',
   downloadingModel: '下載模型中…',
   agreeAndDownloadModel: '同意並下載模型',
@@ -328,7 +326,7 @@ const ZH_TW: DesktopMessages = {
   startTimeout: (detail) => `啟動逾時：${detail}`,
   canceled: '處理已取消。',
   desktopOnly: 'Capture Workbench 僅能在 Windows 桌面 App 中使用。',
-  speechRequirementNeeded: '處理錄音需要先下載台灣語音轉文字（TEA-ASR 1.1）。',
+  speechRequirementNeeded: '處理錄音需要先安裝台灣語音轉文字（TEA-ASR 1.1）。',
   offerInstall: '安裝',
   requirementReady: '已安裝',
   requirementUnavailable: '無法下載',
@@ -386,10 +384,6 @@ const ZH_TW: DesktopMessages = {
   },
   installWithSize: (size) => (size ? `安裝（${size}）` : '安裝'),
   installSelectedWithSize: (size) => (size ? `安裝所選（${size}）` : '安裝所選'),
-  downloadingProgress: (percent) => `正在下載 ${percent}%`,
-  installProgressPreparing: '正在準備安裝…',
-  installProgressRetrying: '暫時無法取得安裝進度，持續重試中。',
-  installProgressInstalling: '下載完成，正在安裝…',
   cancel: '取消',
   cancelInstall: '取消',
   retryInstall: '再試一次',
@@ -410,7 +404,7 @@ const ZH_TW: DesktopMessages = {
   later: '稍後再說',
   optionalSuffix: '（選用）',
   firstRunTitle: '要安裝哪些辨識功能？',
-  firstRunHint: '只下載你勾選的項目，之後也可以在「設定」裡加裝或移除。',
+  firstRunHint: '只安裝你勾選的項目，之後也可以在「設定」裡加裝或移除。',
   firstRunOcrLabel: '文字辨識',
   firstRunOcrSummary: '讀出掃描檔與照片的文字',
   firstRunAsrLabel: '錄音轉文字',
@@ -478,7 +472,7 @@ const ZH_TW: DesktopMessages = {
   ocrExportNamed: (name) => `匯出 ${name} 的文字`,
   asrSubtitle: '把錄音轉成有時間標記的逐字稿。錄音不會離開這台電腦。',
   asrInstallTitle: '先安裝語音辨識',
-  asrInstallHint: '下載期間其他功能照常可用。',
+  asrInstallHint: '安裝期間其他功能照常可用。',
   asrEmptyTitle: '還沒有錄音',
   asrEmptyHintInstall: '安裝完成後，拖曳錄音或影片到這裡，或按「選擇檔案」。',
   asrEmptyHintReady: '拖曳錄音或影片到這裡，或按「選擇檔案」。',
@@ -486,7 +480,7 @@ const ZH_TW: DesktopMessages = {
   asrDropHint: '拖曳錄音或影片到這裡',
   asrDropFormats: 'MP3、M4A、WAV、MP4 等，每個檔案最長 90 分鐘、最大 2 GiB',
   asrInstallSpeakers: (size) => `安裝說話者辨識${size ? `（${size}）` : ''}`,
-  asrInstallingSpeakers: (percent) => `正在安裝說話者辨識 ${percent}%`,
+  asrInstallingSpeakers: (percent) => percent === 100 ? '正在安裝說話者辨識…' : `正在安裝說話者辨識 ${percent}%`,
   asrPreparingSpeakers: '正在準備安裝說話者辨識…',
   asrFinishingSpeakers: '說話者辨識下載完成，正在安裝…',
   asrHeardOf: (heard, total) => `已聽到 ${heard}／${total}`,
@@ -595,6 +589,7 @@ const ZH_TW: DesktopMessages = {
 };
 
 const EN: DesktopMessages = {
+  ...INSTALLATION_MESSAGES.en,
   ...RECORDING_OPTION_MESSAGES.en,
   sourceRejections: {
     unsupported: (count) => `Unsupported source format (${count})`,
@@ -628,7 +623,7 @@ const EN: DesktopMessages = {
   mainNavigation: 'Main',
   nav: { ocr: 'Document to text', asr: 'Recording to transcript', history: 'History', settings: 'Settings' },
   noModel: 'No model selected',
-  needsSetup: 'Required components must be downloaded before processing.',
+  needsSetup: 'Required components must be installed before processing.',
   model: 'Model',
   downloadingModel: 'Downloading model…',
   agreeAndDownloadModel: 'Agree and download model',
@@ -646,7 +641,7 @@ const EN: DesktopMessages = {
   startTimeout: (detail) => `Start-up timed out: ${detail}`,
   canceled: 'Processing was canceled.',
   desktopOnly: 'Capture Workbench runs only in the Windows desktop app.',
-  speechRequirementNeeded: 'Recordings need Taiwan speech-to-text (TEA-ASR 1.1) downloaded first.',
+  speechRequirementNeeded: 'Recordings need Taiwan speech-to-text (TEA-ASR 1.1) installed first.',
   offerInstall: 'Install',
   requirementReady: 'Installed',
   requirementUnavailable: 'Not downloadable',
@@ -705,10 +700,6 @@ const EN: DesktopMessages = {
   installWithSize: (size) => (size ? `Install (${size})` : 'Install'),
   installSelectedWithSize: (size) =>
     size ? `Install selected (${size})` : 'Install selected',
-  downloadingProgress: (percent) => `Downloading ${percent}%`,
-  installProgressPreparing: 'Preparing installation…',
-  installProgressRetrying: 'Installation progress is temporarily unavailable. Still trying.',
-  installProgressInstalling: 'Download complete, installing…',
   cancel: 'Cancel',
   cancelInstall: 'Cancel',
   retryInstall: 'Try again',
@@ -730,7 +721,7 @@ const EN: DesktopMessages = {
   later: 'Maybe later',
   optionalSuffix: ' (optional)',
   firstRunTitle: 'Which recognition features do you want to install?',
-  firstRunHint: 'Only checked items will be downloaded. You can add or remove them later in Settings.',
+  firstRunHint: 'Only checked items will be installed. You can add or remove them later in Settings.',
   firstRunOcrLabel: 'Text recognition',
   firstRunOcrSummary: 'Read text from scans and photos',
   firstRunAsrLabel: 'Speech to text',
@@ -799,7 +790,7 @@ const EN: DesktopMessages = {
   ocrExportNamed: (name) => `Export text for ${name}`,
   asrSubtitle: 'Turn recordings into timed transcripts. Audio stays on this computer.',
   asrInstallTitle: 'Install speech recognition first',
-  asrInstallHint: 'Other features stay usable during the download.',
+  asrInstallHint: 'Other features stay usable during installation.',
   asrEmptyTitle: 'No recordings yet',
   asrEmptyHintInstall: 'Once installed, drag recordings or videos here or click Choose files.',
   asrEmptyHintReady: 'Drag recordings or videos here or click Choose files.',
@@ -807,7 +798,7 @@ const EN: DesktopMessages = {
   asrDropHint: 'Drag recordings or videos here',
   asrDropFormats: 'MP3, M4A, WAV, MP4 and more — up to 90 minutes and 2 GiB per file',
   asrInstallSpeakers: (size) => `Install speaker identification${size ? ` (${size})` : ''}`,
-  asrInstallingSpeakers: (percent) => `Installing speaker identification ${percent}%`,
+  asrInstallingSpeakers: (percent) => percent === 100 ? 'Installing speaker identification…' : `Installing speaker identification ${percent}%`,
   asrPreparingSpeakers: 'Preparing speaker identification…',
   asrFinishingSpeakers: 'Speaker identification downloaded, installing…',
   asrHeardOf: (heard, total) => `Heard ${heard} / ${total}`,
