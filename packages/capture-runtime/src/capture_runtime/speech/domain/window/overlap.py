@@ -20,11 +20,15 @@ Sentence = tuple[SpeechWord, ...]
 MIN_COMMON_WORDS = 8
 # The recognizer's longest chunk, and so the longest sentence a single window writes.
 MAX_SENTENCE_MS = 35_000
-# After a stretch the recognizer left out, the aligner places the next words of the chunk too
-# early: the two copies of a word were up to 24 s apart at the borders of the measured
-# recordings (#590), and a 5 s limit lost text there. The limit is the shortest full chunk
-# (30 s, cut up to 5 s early). Equal words further apart are another utterance.
-MATCH_START_TOLERANCE_MS = (ASR_CHUNK_SECONDS - CHUNK_CUT_MARGIN_SECONDS) * 1000
+# How much earlier the later window may place a word than the earlier window did. After a
+# stretch the recognizer left out, the aligner places the next words of that chunk too early,
+# up to 24 s in the measured recordings (#590); it places words within their chunk, so never
+# by more than the longest chunk (30 s, cut up to 5 s late).
+LATER_COPY_MAX_EARLY_MS = (ASR_CHUNK_SECONDS + CHUNK_CUT_MARGIN_SECONDS) * 1000
+# How much later the later window may place a word. Copies of the same speech were at most a
+# few seconds later in the measured recordings (#590); a later copy more than one chunk-cut
+# margin later is a separate utterance that repeats the words.
+LATER_COPY_MAX_LATE_MS = CHUNK_CUT_MARGIN_SECONDS * 1000
 
 
 def join_overlap(
@@ -40,9 +44,9 @@ def join_overlap(
     The windows meet at the end of the longest run of words that both of them wrote. The
     text places the join, not the times: when the recognizer leaves out a stretch, the
     aligner can place the words after it many seconds too early, so times only rule out
-    equal words too far apart to be the same speech. If both windows heard the overlap but
-    share no such run, it is divided at its middle. A silent later overlap leaves both
-    transcripts intact.
+    equal words that cannot be the same speech. If both windows heard the overlap but share
+    no such run, it is divided at its middle. A silent later overlap leaves both transcripts
+    intact.
     """
     heard = list(takewhile(lambda word: word.start_ms < overlap_end_ms, chain.from_iterable(later)))
     if not heard:
@@ -82,7 +86,8 @@ def _longest_match(earlier: list[SpeechWord], later: list[SpeechWord]) -> tuple[
     for index, word in enumerate(earlier):
         current: dict[int, int] = {}
         for other_index in by_text.get(_spoken(word), ()):
-            if abs(word.start_ms - later[other_index].start_ms) > MATCH_START_TOLERANCE_MS:
+            shift_ms = later[other_index].start_ms - word.start_ms
+            if not -LATER_COPY_MAX_EARLY_MS <= shift_ms <= LATER_COPY_MAX_LATE_MS:
                 continue
             length = previous.get(other_index - 1, 0) + 1
             current[other_index] = length
