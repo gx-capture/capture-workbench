@@ -1,0 +1,58 @@
+"""Local screenshot evaluation. Keep manifests, images and runs private.
+Manifest JSON: {"cases":[{"id":"sample","kind":"spans","images":["one.png",
+"two.png"],"spans":["expected excerpt"],"language":"en","template":"pane-chat"}]}.
+Use opaque unique IDs. Relative paths resolve beside the manifest. For full
+truth see synthesize. Required pairs are zero-based line index pairs.
+Run a private manifest with this script directly, not through Nx: Nx prints
+the forwarded arguments, and with them the paths, to the terminal.
+"""
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+from ocr_screenshot_report import score_cases
+from ocr_screenshot_runner import CANDIDATES, run
+from ocr_screenshot_synthesis import synthesize
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    synth = sub.add_parser("synthesize")
+    synth.add_argument("--quick", action="store_true")
+    synth.add_argument("--seed", type=int, default=578)
+    runner = sub.add_parser("run")
+    runner.add_argument("--device", required=True, choices=["cpu", "directml"])
+    runner.add_argument("--model-dir", type=Path, required=True)
+    runner.add_argument("--candidate", choices=CANDIDATES, required=True, action="append")
+    score = sub.add_parser("score")
+    score.add_argument("--runs", type=Path, required=True)
+    score.add_argument("--markdown", type=Path)
+    score.add_argument("--baseline", default="baseline", choices=CANDIDATES)
+    for p in (synth, runner, score):
+        p.add_argument("--out", type=Path, required=True)
+    for p in (runner, score):
+        p.add_argument("--manifest", type=Path, required=True)
+    args = parser.parse_args()
+    if args.command == "synthesize":
+        return synthesize(args.out, args.seed, args.quick)
+    cases = json.loads(args.manifest.read_text(encoding="utf-8-sig"))["cases"]
+    ids = set()
+    for c in cases:
+        if (
+            not re.fullmatch(r"[a-zA-Z0-9_-]+", c["id"])
+            or c["id"].lower() in ids
+            or not c["images"]
+        ):
+            raise ValueError("Invalid case")
+        ids.add(c["id"].lower())
+    if args.command == "run":
+        return run(args, cases)
+
+    score_cases(args, cases)
+
+
+if __name__ == "__main__":
+    main()

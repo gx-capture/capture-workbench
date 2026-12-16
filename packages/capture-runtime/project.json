@@ -87,6 +87,17 @@
         "command": "uv run --python 3.13 pytest tests/unit/test_ocr_benchmark.py"
       }
     },
+    "ocr-screenshot-eval": {
+      "cache": false,
+      "executor": "nx:run-commands",
+      "metadata": {
+        "description": "Opt-in local research runner against real engines for chat screenshots and documents. Changes no product setting."
+      },
+      "options": {
+        "cwd": "packages/capture-runtime",
+        "command": "uv run --no-sync --python 3.13 python scripts/ocr_screenshot_eval.py"
+      }
+    },
     "ocr-benchmark": {
       "cache": false,
       "executor": "nx:run-commands",
