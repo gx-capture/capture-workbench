@@ -30,6 +30,20 @@ def groups(case):
 
 
 def evaluate(case, truth, images):
+    counts, hits = score_text(case, truth, images)
+    for values in counts.values():
+        if "replacements" in images[0]:
+            values["replaced"] = sum(len(im["replacements"]) for im in images)
+            values["changed"] = sum(
+                r["candidate"] != r["original"] for im in images for r in im["replacements"]
+            )
+        if "spotting" in images[0]:
+            values["unboxed"] = sum(not r["polygon"] for im in images for r in im["regions"])
+            values["parse_failures"] = sum(im["spotting"]["parse_failed"] is True for im in images)
+    return counts, hits
+
+
+def score_text(case, truth, images):
     if case["kind"] == "spans":
         text = "".join(r["text"] for im in images for r in im["regions"])
         counts, hits = spans(case["spans"], text)
@@ -62,13 +76,19 @@ def comparison(base, row):
 def observations(args, case):
     key = case["id"]
     reference = None
+    product_devices = None
     for name in dict.fromkeys([args.baseline, *CANDIDATES]):
         path = args.runs / f"{key}.{name}.json"
         if not path.exists() and name != args.baseline:
             continue
         record = read(path)
         images = record["images"]
-        identity = [(v["sha256"], v["device"]) for v in images]
+        identity = [v["sha256"] for v in images]
+        if "spotting" not in CANDIDATES[name]:
+            devices = [v["device"] for v in images]
+            if product_devices is not None and devices != product_devices:
+                raise ValueError("Unpaired inputs")
+            product_devices = devices
         if record["id"] != key or record["candidate"] != name or len(images) != len(case["images"]):
             raise ValueError("Invalid run")
         if reference is not None and reference != identity:
@@ -79,7 +99,7 @@ def observations(args, case):
                 region["source_index"] = index
         cold = record.get("cold_start_seconds")
         yield name, images, float(cold) if cold is not None else None
-        if name == args.baseline:
+        if name == args.baseline and "spotting" not in CANDIDATES[name]:
             for alt in ("order-rows", "order-columns", "order-parallel"):
                 yield (
                     alt,
@@ -141,8 +161,9 @@ def markdown(report):
         "# OCR evaluation",
         "",
         "| Candidate | Group | Truth / IoU | F1 | Page CER | Coverage | Inverted |"
-        " Interruptions | Extra switches | Span accuracy | Concordance |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        " Interruptions | Extra switches | Span accuracy | Concordance |"
+        " Replaced | Unboxed | Parse failures |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for name, groups_data in report["summary"].items():
         for group, data in groups_data.items():
@@ -158,6 +179,9 @@ def markdown(report):
                         "extra_panel_switches",
                         "mean_accuracy",
                         "concordance",
+                        "replaced",
+                        "unboxed",
+                        "parse_failures",
                     )
                 ]
                 lines.append(
