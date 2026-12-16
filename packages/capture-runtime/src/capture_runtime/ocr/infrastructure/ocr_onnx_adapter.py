@@ -22,6 +22,7 @@ from uuid import uuid4
 from capture_runtime.contracts import OcrProvenance
 from capture_runtime.ocr.application.use_cases import OrderPageRegions, VerifyExecutionEvidence
 from capture_runtime.ocr.domain.page.reading_order import ReadingPlan
+from capture_runtime.ocr.infrastructure.native_error_text import native_error_text
 from capture_runtime.ocr.infrastructure.ocr_alignment import (
     AlignmentCollector,
     AlignmentContractError,
@@ -669,7 +670,7 @@ class OnnxOcrAdapter:
         return EngineRuntimeUnavailableError(
             "DirectML OCR execution failed while a GPU provider was available; "
             "a separate CPU-only pipeline retry is disabled: "
-            f"{type(error).__name__}: {error}"
+            f"{native_error_text(error)}"
         )
 
     def _extract_png_locked(self, image_png: bytes) -> OcrTextResult:
