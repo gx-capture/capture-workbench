@@ -1,0 +1,154 @@
+"""Count first, then pool denominators across images. Undefined rates are null."""
+
+import unicodedata
+from collections import defaultdict
+from itertools import pairwise
+
+from ocr_screenshot_geometry import bounds, iou, match
+
+
+def graphemes(text):
+    text = unicodedata.normalize("NFC", text)
+    try:
+        from wcwidth import iter_graphemes
+    except ImportError:
+        # A dev-only installation lacks the OCR extra. Use the workspace Node ICU.
+        import json
+        import subprocess
+
+        script = """const s = new Intl.Segmenter(undefined, {granularity:'grapheme'});
+    process.stdout.write(JSON.stringify(Array.from(s.segment(require('fs').readFileSync(0,
+    'utf8')), x=>x.segment)))"""
+        return json.loads(subprocess.check_output(["node", "-e", script], input=text.encode()))
+    return list(iter_graphemes(text))
+
+
+def compact(text):
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
+def distance(pattern, text, substring=False):
+    """Myers bit-vector Levenshtein. A zero top row makes leading text free
+    (Sellers). Keep the earliest end on equal minimum distances."""
+    if not pattern:
+        return (0, 0) if substring else (len(text), len(text))
+    masks = defaultdict(int)
+    for i, char in enumerate(pattern):
+        masks[char] |= 1 << i
+    last = 1 << (len(pattern) - 1)
+    mask = (last << 1) - 1
+    positive, negative = -1, 0
+    score = len(pattern)
+    best = (score, 0)
+    for end, char in enumerate(text, 1):
+        equal = masks[char]
+        vertical = equal | negative
+        horizontal = (((equal & positive) + positive) ^ positive) | equal
+        up = negative | ~(horizontal | positive)
+        down = positive & horizontal
+        score += bool(up & last) - bool(down & last)
+        up = (up << 1) | int(not substring)
+        down <<= 1
+        positive = (down | ~(vertical | up)) & mask
+        negative = up & vertical & mask
+        if score < best[0]:
+            best = score, end
+    return best if substring else (score, len(text))
+
+
+def spans(excerpts, transcript):
+    """Find each excerpt on its own, at its earliest best match. Known limit:
+    an excerpt that occurs twice in the manifest matches the same place twice.
+    Both then count as found when the text was recognised once, and the pair
+    counts as out of order."""
+    text = compact(transcript)
+    hits = []
+    for raw in excerpts:
+        span = compact(raw)
+        if len(span) < 4:
+            continue
+        errors, end = distance(span, text, True)
+        hits.append(dict(accuracy=1 - errors / len(span), end=end))
+    pairs = [(a, b) for a, b in pairwise(hits) if min(a["accuracy"], b["accuracy"]) >= 0.8]
+    return dict(
+        scored=len(hits),
+        skipped=len(excerpts) - len(hits),
+        accuracy_sum=sum(h["accuracy"] for h in hits),
+        found90=sum(h["accuracy"] >= 0.9 for h in hits),
+        found80=sum(h["accuracy"] >= 0.8 for h in hits),
+        concordant=sum(a["end"] < b["end"] for a, b in pairs),
+        eligible=len(pairs),
+    ), hits
+
+
+def order(lines, pairs, matched):
+    covered = [(matched[a], matched[b]) for a, b in pairs if a in matched and b in matched]
+    messages = defaultdict(list)
+    panels = []
+    for i, pos in sorted(matched.items(), key=lambda p: p[1]):
+        line = lines[i]
+        panels.append(line["panel"])
+        if line["role"] == "body":
+            messages[line["panel"], line["message"]].append(pos)
+    return dict(
+        required=len(pairs),
+        covered=len(covered),
+        inverted=sum(a > b for a, b in covered),
+        interruptions=sum(p[-1] - p[0] + 1 != len(p) for p in messages.values()),
+        extra_panel_switches=sum(a != b for a, b in pairwise(panels))
+        - max(0, len(set(panels)) - 1),
+    )
+
+
+def line_counts(truth, regions, threshold):
+    lines = truth["lines"]
+    boxes = [bounds(r["polygon"]) for r in regions]
+    targets = [t["box"] for t in lines]
+    # Keep the baseline tie-break even when replay swaps coincident detections.
+    indices = sorted(range(len(regions)), key=lambda j: regions[j].get("source_index", j))
+    assignment = match(targets, [boxes[j] for j in indices], threshold)
+    matched = {i: indices[j] for i, j in assignment.items()}
+    counts = order(lines, truth["pairs"], matched)
+    total = errors = 0
+    for i, j in matched.items():
+        expected = graphemes(lines[i]["text"])
+        total += len(expected)
+        errors += distance(expected, graphemes(regions[j]["text"]))[0]
+    page = compact("".join(t["text"] for t in lines))
+    actual = compact("".join(r["text"] for r in regions))
+    return dict(
+        counts,
+        matched=len(matched),
+        extra=len(boxes) - len(matched),
+        missed=len(lines) - len(matched),
+        iou_sum=sum(iou(targets[i], boxes[j]) for i, j in matched.items()),
+        line_errors=errors,
+        line_length=total,
+        page_errors=distance(page, actual)[0],
+        page_length=len(page),
+    )
+
+
+def ratio(a, b):
+    return a / b if b else None
+
+
+def metrics(c):
+    if "scored" in c:
+        return dict(
+            c,
+            mean_accuracy=ratio(c["accuracy_sum"], c["scored"]),
+            concordance=ratio(c["concordant"], c["eligible"]),
+        )
+    m = c["matched"]
+    return dict(
+        c,
+        precision=ratio(m, m + c["extra"]),
+        recall=ratio(m, m + c["missed"]),
+        f1=ratio(2 * m, 2 * m + c["extra"] + c["missed"]),
+        mean_iou=ratio(c["iou_sum"], m),
+        line_cer=ratio(c["line_errors"], c["line_length"]),
+        page_cer=ratio(c["page_errors"], c["page_length"]),
+        coverage=ratio(c["covered"], c["required"]),
+        inversion_rate=ratio(c["inverted"], c["covered"]),
+    )
