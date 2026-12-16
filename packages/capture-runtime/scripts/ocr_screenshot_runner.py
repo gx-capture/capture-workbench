@@ -7,6 +7,7 @@ import time
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from dataclasses import asdict, replace
 
+import ocr_screenshot_vlm as vlm
 from ocr_screenshot_geometry import bounds, match
 from PIL import Image, ImageOps, ImageStat
 
@@ -29,6 +30,12 @@ from capture_runtime.ocr.infrastructure.ocr_preflight import (
 
 CANDIDATES = {
     "baseline": {},
+    **{
+        f"vlm-reread-low-{n}": dict(percent=n, margin=3, selection="lowest-confidence")
+        for n in (5, 10, 20)
+    },
+    "vlm-reread-random-10": dict(percent=10, margin=3, selection="random", seed=578),
+    "vlm-spotting": dict(spotting=True, coordinates="normalized"),
     "invert-dark": {"invert_below": 128},
     "contrast-stretch": {"percentiles": [1, 99]},
     "upscale-1.5x": {"scale": 1.5},
@@ -162,24 +169,39 @@ def tiled(adapter, im, params, device):
     return [merged[i] for i in order]
 
 
-def recognize(adapter, data, params, device):
+def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL):
     start = time.perf_counter()
     with Image.open(io.BytesIO(data)) as raw:
         im, changed = preprocess(ImageOps.exif_transpose(raw), params)
         tiles = "height_ratio" in params and im.height > im.width * params["height_ratio"]
-        if tiles:
-            regions = tiled(adapter, im, params, device)
+        if "spotting" in params:
+            result = vlm.spotting(url, im, params["coordinates"])
+            device = "vlm-server"
         else:
-            regions = extract(
-                adapter, encode(im) if changed else data, im.size, 0, params.get("scale", 2), device
+            regions = (
+                tiled(adapter, im, params, device)
+                if tiles
+                else extract(
+                    adapter,
+                    encode(im) if changed else data,
+                    im.size,
+                    0,
+                    params.get("scale", 2),
+                    device,
+                )
             )
+            result = dict(regions=[asdict(r) for r in regions])
+            if "selection" in params:
+                result["replacements"] = vlm.reread(url, im, result["regions"], params)
     return dict(
+        result,
         size=im.size,
         seconds=time.perf_counter() - start,
         device=device,
-        preprocessed_or_tiled=changed or tiles,
+        preprocessed_or_tiled=changed
+        or tiles
+        or ("spotting" in params and result["spotting"]["sent_size"] != im.size),
         sha256=hashlib.sha256(data).hexdigest(),
-        regions=[asdict(r) for r in regions],
     )
 
 
@@ -187,6 +209,12 @@ def run(args, cases):
     args.out.mkdir(exist_ok=True, parents=True)
     for name in dict.fromkeys(args.candidate):
         params = CANDIDATES[name]
+        if "spotting" in params:
+            run_cases(args, cases, name, None)
+            continue
+        if "selection" in params and getattr(args, "regions_from", None):
+            reread_stored(args, cases, name)
+            continue
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), ExitStack() as stack:
             adapter = engine(args, params, stack)
             try:
@@ -210,15 +238,20 @@ def run_cases(args, cases, name, adapter):
     if not cases:
         return
     params = CANDIDATES[name]
+    if "spotting" in params:
+        params = dict(params, coordinates=args.vlm_coordinates)
     execution = Execution(adapter)
-    first = (args.manifest.parent / cases[0]["images"][0]).read_bytes()
-    cold = recognize(execution, first, params, args.device)["seconds"]
+
+    def measure(path):
+        data = (args.manifest.parent / path).read_bytes()
+        return recognize(
+            execution, data, params, args.device, getattr(args, "vlm_url", vlm.DEFAULT_URL)
+        )
+
+    cold = measure(cases[0]["images"][0])["seconds"]
     pending = []
     for case in cases:
-        images = [
-            recognize(execution, (args.manifest.parent / p).read_bytes(), params, args.device)
-            for p in case["images"]
-        ]
+        images = [measure(p) for p in case["images"]]
         result = dict(
             id=case["id"], candidate=name, parameters=params, images=images, cold_start_seconds=cold
         )
@@ -231,3 +264,44 @@ def run_cases(args, cases, name, adapter):
         for path, record in pending:
             path.write_text(json.dumps(record), encoding="utf8")
         pending.clear()
+
+
+def reread_stored(args, cases, name):
+    """Reread regions of stored baseline runs, so no OCR session shares the GPU with the server.
+
+    The stored run is the product path's output for the same bytes; the image hash is checked.
+    Seconds are the reread time only, added on top of the stored run's own time.
+    """
+    params = CANDIDATES[name]
+    url = getattr(args, "vlm_url", vlm.DEFAULT_URL)
+    for case in cases:
+        stored = json.loads(
+            (args.regions_from / f"{case['id']}.baseline.json").read_text(encoding="utf8")
+        )
+        if stored["id"] != case["id"] or len(stored["images"]) != len(case["images"]):
+            raise ValueError("Stored run does not match the case")
+        if any(base["device"] != args.device for base in stored["images"]):
+            raise ValueError("Stored run used another device")
+        images = []
+        for path, base in zip(case["images"], stored["images"], strict=True):
+            data = (args.manifest.parent / path).read_bytes()
+            if hashlib.sha256(data).hexdigest() != base["sha256"]:
+                raise ValueError("Stored run is for other image bytes")
+            start = time.perf_counter()
+            with Image.open(io.BytesIO(data)) as raw:
+                im = ImageOps.exif_transpose(raw).convert("RGB")
+                regions = [dict(r) for r in base["regions"]]
+                replacements = vlm.reread(url, im, regions, params)
+            images.append(
+                dict(
+                    regions=regions,
+                    replacements=replacements,
+                    size=base["size"],
+                    seconds=time.perf_counter() - start,
+                    device=base["device"],
+                    preprocessed_or_tiled=False,
+                    sha256=base["sha256"],
+                )
+            )
+        result = dict(id=case["id"], candidate=name, parameters=params, images=images)
+        (args.out / f"{case['id']}.{name}.json").write_text(json.dumps(result), encoding="utf8")

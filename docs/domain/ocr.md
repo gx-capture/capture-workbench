@@ -61,4 +61,4 @@ sequenceDiagram
 
 ## 品質評測
 
-`capture-runtime:ocr-screenshot-eval`（`packages/capture-runtime/scripts/ocr_screenshot_eval.py`）是選用的本機研究工具，不改變任何產品設定。`synthesize` 產生含真值的合成截圖與文件（繁中、英文、日文；多種對話與郵件版面、文件、深淺色、倍率、長截圖）；`run` 以產品的影像正規化與 OCR adapter 執行，每個候選只改一項處理，並檢查實際執行的裝置；`score` 計算偵測、辨識、閱讀順序與片段比對的指標，逐件與基準比較，並重播其他閱讀順序。報表只含數字與案例代號。私人影像的清單直接以 Python 執行該腳本，不經 Nx，且不提交。結論與數字見 [對話截圖的研究](../../.agents/RESEARCH/text-recognition-chat-screenshots-2026-12-16.md)。
+`capture-runtime:ocr-screenshot-eval`（`packages/capture-runtime/scripts/ocr_screenshot_eval.py`）是選用的本機研究工具，不改變任何產品設定。`synthesize` 產生含真值的合成截圖與文件（繁中、英文、日文；多種對話與郵件版面、文件、深淺色、倍率、長截圖）；`run` 以產品的影像正規化與 OCR adapter 執行，每個候選只改一項處理，並檢查實際執行的裝置；`score` 計算偵測、辨識、閱讀順序與片段比對的指標，逐件與基準比較，並重播其他閱讀順序。報表只含數字與案例代號。私人影像的清單直接以 Python 執行該腳本，不經 Nx，且不提交。語言模型的候選方案另需在本機啟動 `llama-server`，只接受本機位址。結論與數字見 [對話截圖的研究](../../.agents/RESEARCH/text-recognition-chat-screenshots-2026-12-16.md)。

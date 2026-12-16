@@ -102,10 +102,13 @@ def order(lines, pairs, matched):
 
 def line_counts(truth, regions, threshold):
     lines = truth["lines"]
-    boxes = [bounds(r["polygon"]) for r in regions]
+    boxes = [bounds(r["polygon"]) if r["polygon"] else None for r in regions]
     targets = [t["box"] for t in lines]
     # Keep the baseline tie-break even when replay swaps coincident detections.
-    indices = sorted(range(len(regions)), key=lambda j: regions[j].get("source_index", j))
+    indices = sorted(
+        (j for j, b in enumerate(boxes) if b is not None),
+        key=lambda j: regions[j].get("source_index", j),
+    )
     assignment = match(targets, [boxes[j] for j in indices], threshold)
     matched = {i: indices[j] for i, j in assignment.items()}
     counts = order(lines, truth["pairs"], matched)

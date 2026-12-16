@@ -15,6 +15,7 @@ from pathlib import Path
 from ocr_screenshot_report import score_cases
 from ocr_screenshot_runner import CANDIDATES, run
 from ocr_screenshot_synthesis import synthesize
+from ocr_screenshot_vlm import DEFAULT_URL, endpoint
 
 
 def main():
@@ -27,6 +28,18 @@ def main():
     runner.add_argument("--device", required=True, choices=["cpu", "directml"])
     runner.add_argument("--model-dir", type=Path, required=True)
     runner.add_argument("--candidate", choices=CANDIDATES, required=True, action="append")
+    runner.add_argument("--vlm-url", default=DEFAULT_URL)
+    runner.add_argument(
+        "--regions-from",
+        type=Path,
+        help="Reread candidates read regions from these stored baseline runs; no OCR runs",
+    )
+    runner.add_argument(
+        "--vlm-coordinates",
+        choices=["normalized", "pixels"],
+        default="normalized",
+        help="Spotting coordinates: 0-1000 or pixels of the sent image",
+    )
     score = sub.add_parser("score")
     score.add_argument("--runs", type=Path, required=True)
     score.add_argument("--markdown", type=Path)
@@ -49,6 +62,7 @@ def main():
             raise ValueError("Invalid case")
         ids.add(c["id"].lower())
     if args.command == "run":
+        endpoint(args.vlm_url)
         return run(args, cases)
 
     score_cases(args, cases)
