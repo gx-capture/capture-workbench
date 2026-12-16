@@ -2872,7 +2872,7 @@ class _StaticOcrEvidenceAdapter:
         return self.evidence
 
 
-def _warm_ocr_adapters(tmp_path: Path):
+def _warm_ocr_adapters(tmp_path: Path, events=None):
     model_dir = tmp_path / "ocr"
     _write_ocr_models(model_dir)
     plan = _gpu_plan_kwargs()["execution_plan"]
@@ -2885,10 +2885,16 @@ def _warm_ocr_adapters(tmp_path: Path):
         json = {"res": {"rec_texts": ["Warm"], "rec_scores": [0.9], "rec_boxes": [[0, 0, 9, 9]]}}
 
     class Pipeline:
+        def close(self) -> None:
+            if events is not None:
+                events.append("close")
+
         def predict(self, _source: str) -> list[Result]:
             return [Result()]
 
     def factory(**_kwargs: object) -> Pipeline:
+        if events is not None:
+            events.append("construct")
         built.append(Pipeline())
         return built[-1]
 
@@ -2938,12 +2944,92 @@ def test_a_warm_ocr_worker_reuses_the_evidenced_pipeline_and_still_checks_the_ad
     assert len(built) == 1
 
 
+@pytest.mark.parametrize("failure", [None, "factory", "prepare"])
+def test_worker_releases_incompatible_pipeline_before_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    from threading import Event
+    from weakref import ref
+
+    from capture_runtime.worker_contracts import WorkerRequest
+    from capture_runtime.workers import ocr_main
+
+    events: list[str] = []
+    make, built, _, _ = _warm_ocr_adapters(tmp_path, events)
+    source = tmp_path / "source.png"
+    Image.new("RGB", (10, 10), "white").save(source)
+    plan = _gpu_plan_kwargs()["execution_plan"]
+    assert isinstance(plan, OcrExecutionPlan)
+    payload = {
+        "requirementId": "text-recognition",
+        "artifactVersion": "test",
+        "modelPath": str(tmp_path / "ocr"),
+        "sourcePath": str(source),
+        "mediaType": "image/png",
+        "options": {
+            "computePlan": plan.to_dict(),
+            "maxImagePixels": 100,
+            "pageManifest": [
+                {
+                    "page": 1,
+                    "raster": {"width": 10, "height": 10, "scale": 1, "coordinateSystem": "pixel"},
+                }
+            ],
+        },
+    }
+
+    def adapter(_model, **kwargs):
+        instance = make(vertical_reader_dir=kwargs["vertical_reader_dir"])
+        if kwargs["vertical_reader_dir"] is not None:
+            factory = instance._pipeline_factory
+
+            def replacement(**options):
+                assert previous() is None
+                if failure == "factory":
+                    events.append("failed")
+                    raise RuntimeError("construction failed")
+                return factory(**options)
+
+            instance._pipeline_factory = replacement
+            if failure == "prepare":
+                instance._provider_evidence_adapter.prepare = fail_prepare
+        return instance
+
+    def fail_prepare(*_args, **_kwargs):
+        raise RuntimeError("preparation failed")
+
+    monkeypatch.setattr(ocr_main, "_reusable_session", None)
+    monkeypatch.setattr(ocr_main, "OnnxOcrAdapter", adapter)
+
+    def run():
+        return ocr_main.handle(
+            WorkerRequest(request_id="warm", operation="run", payload=payload), Event()
+        )
+
+    assert run() == run()
+    assert events == ["construct"]
+    previous = ref(built.pop())
+    payload["verticalReaderPath"] = str(tmp_path)
+    if failure is None:
+        run()
+        assert events == ["construct", "close", "construct"]
+        assert ocr_main._reusable_session is not None
+    else:
+        with pytest.raises(EngineRuntimeUnavailableError, match="failed"):
+            run()
+        assert ocr_main._reusable_session is None
+        expected = ["failed"] if failure == "factory" else ["construct", "close"]
+        assert events == ["construct", "close", *expected]
+
+
 def test_an_ocr_run_with_an_execution_proof_never_reuses_a_pipeline(tmp_path: Path) -> None:
-    make, built, _adapter_map, _map_checks = _warm_ocr_adapters(tmp_path)
+    events: list[str] = []
+    make, built, _adapter_map, _map_checks = _warm_ocr_adapters(tmp_path, events)
     first = make()
     first.extract_png(b"page")
     proof_run = make(first.reusable_session(), runtime_sha256="c" * 64, source_sha256="d" * 64)
 
+    assert events == ["construct", "close"]
     assert proof_run._reusable is None
     assert proof_run.reusable_session() is None
     assert len(built) == 1
