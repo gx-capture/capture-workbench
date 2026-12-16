@@ -98,6 +98,7 @@
 | 運算候選 | `ComputeCandidate` | 已排名且帶有證據 assessment 的裝置候選。 |
 | 區域介面 | `RegionLike` | 閱讀計畫所需的文字與幾何欄位。 |
 | 頁面偏斜估計 | `SkewEstimate` | 閱讀順序分析的角度及一致性。 |
+| 版面分析框 | `AnalysisBox` | 校正偏斜後用於判斷閱讀順序的文字框，保留來源位置。 |
 | 文章計畫 | `ArticlePlan` | 多欄文章的來源區域與角色。 |
 | 前置署名計畫 | `FrontMatterSignaturePlan` | 頁面前置署名的來源關係。 |
 | 閱讀計畫 | `ReadingPlan` | 順序、振假名、來源位置與版面診斷。 |

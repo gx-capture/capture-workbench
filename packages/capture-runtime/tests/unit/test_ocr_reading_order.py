@@ -170,6 +170,16 @@ def test_horizontal_page_keeps_input_order_and_embedded_text_exactly(columns: in
     assert plan.text == "\n".join(item.text for item in items)
 
 
+def test_horizontal_panes_use_deskewed_line_heights() -> None:
+    # Rotation inflates the raw height enough to hide the 18-pixel gutter.
+    items = tuple(
+        rotate(region("line", x, y, 180, 10), 3) for y in (0, 30, 60, 90) for x in (0, 198)
+    )
+    plan = plan_reading_order(items)
+    assert plan.skew_degrees == pytest.approx(3, abs=0.1)
+    assert plan.order == (0, 2, 4, 6, 1, 3, 5, 7)
+
+
 def furigana_page() -> tuple[Region, ...]:
     return (
         region("header", 600, 0, 120, 20),

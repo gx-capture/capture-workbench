@@ -931,6 +931,7 @@
       "{projectRoot}/src/capture_runtime/ocr/domain/evidence/models.py",
       "{projectRoot}/src/capture_runtime/ocr/domain/page/__init__.py",
       "{projectRoot}/src/capture_runtime/ocr/domain/page/models.py",
+      "{projectRoot}/src/capture_runtime/ocr/domain/page/pane_order.py",
       "{projectRoot}/src/capture_runtime/ocr/domain/page/reading_order.py",
       "{projectRoot}/src/capture_runtime/ocr/infrastructure/__init__.py",
       "{projectRoot}/src/capture_runtime/ocr/infrastructure/ocr_preflight.py",

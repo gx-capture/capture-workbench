@@ -15,6 +15,8 @@ from dataclasses import dataclass, field, replace
 from statistics import median
 from typing import Protocol
 
+from capture_runtime.ocr.domain.page.pane_order import AnalysisBox, pane_order
+
 ORIENTATION_RATIO = 1.5
 LONG_LINE_RATIO = 4.0
 MIN_LONG_VERTICAL_LINES = 2
@@ -120,21 +122,7 @@ class ReadingPlan:
 
 
 @dataclass(frozen=True, slots=True)
-class _Box:
-    slot: int
-    x0: float
-    y0: float
-    x1: float
-    y1: float
-
-    @property
-    def w(self) -> float:
-        return self.x1 - self.x0
-
-    @property
-    def h(self) -> float:
-        return self.y1 - self.y0
-
+class _Box(AnalysisBox):
     @property
     def cx(self) -> float:
         return (self.x0 + self.x1) / 2
@@ -941,6 +929,20 @@ def _horizontal_ruby(
     return tuple(order), owners
 
 
+def _horizontal_order(
+    regions: Sequence[RegionLike], boxes: list[_Box]
+) -> tuple[tuple[int, ...], dict[int, int], str] | None:
+    ruby = _horizontal_ruby(regions, boxes)
+    if ruby is not None:
+        return *ruby, "horizontal_ruby"
+    # Page dimensions are unavailable here. Use the deskewed text extent.
+    order, splits = pane_order(boxes, min(b.y0 for b in boxes), max(b.y1 for b in boxes))
+    # Panes that already follow one another leave the page as it is.
+    if order == tuple(b.slot for b in boxes):
+        return None
+    return order, {}, f"pane_split:{splits}"
+
+
 def plan_reading_order(
     regions: Sequence[RegionLike], *, raw_source_slots: Sequence[tuple[int, int]] | None = None
 ) -> ReadingPlan:
@@ -978,10 +980,10 @@ def plan_reading_order(
         )
 
     def horizontal(reason: str, skew: float, boxes: list[_Box]) -> ReadingPlan:
-        found = _horizontal_ruby(regions, boxes)
+        found = _horizontal_order(regions, boxes)
         if found is None:
             return unchanged(reason, skew)
-        order, owners = found
+        order, owners, diagnostic = found
         ruby = frozenset(owners)
         pieces: list[str] = []
         for position, slot in enumerate(order):
@@ -995,7 +997,7 @@ def plan_reading_order(
             "".join(pieces),
             skew,
             True,
-            diagnostics=(reason, "horizontal_ruby"),
+            diagnostics=(reason, diagnostic),
             source_slots=order,
             raw_source_slots=tuple(raw_slots[i] for i in order) if raw_slots else (),
             horizontal_ruby_owners=tuple(sorted(owners.items())),

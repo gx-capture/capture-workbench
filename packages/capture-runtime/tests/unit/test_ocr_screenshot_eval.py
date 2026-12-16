@@ -165,7 +165,8 @@ def test_parallel_keeps_alternating_bubbles_with_timestamps():
         [text_line(90, y) for y in (8, 208)],
         [text_line(90, y) for y in (8, 33, 58)],
         [text_line(90, y) for y in range(12, 400, 25)],
-        [text_line(90, y) for y in range(8, 400, 25)] + [text_line(30, 200, 100)],
+        [text_line(90, y) for y in range(8, 400, 25)] + [text_line(30, 194, 100)],
+        [text_line(x, y) for y in range(5, 400, 25) for x in (90, 170)],
     ],
     ids=[
         "short-labels",
@@ -174,6 +175,7 @@ def test_parallel_keeps_alternating_bubbles_with_timestamps():
         "facing-rows-close-together",
         "rows-that-barely-touch",
         "crossed-mid-height",
+        "rows-of-level-cells",
     ],
 )
 def test_parallel_keeps_one_flow_in_product_order(right):
