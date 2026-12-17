@@ -227,19 +227,19 @@
   {
     "name": "CAPTURE_PHASE15_",
     "match": "substring",
-    "replacement": "CAPTURE_WEB_COMPONENT_",
+    "replacement": "clean-consumer-smoke",
     "allowed": []
   },
   {
     "name": ".cw-phase15",
     "match": "substring",
-    "replacement": ".cw-wc-e2e",
+    "replacement": "clean-consumer-smoke",
     "allowed": []
   },
   {
     "name": "phase-1-5",
     "match": "substring",
-    "replacement": "wc-e2e",
+    "replacement": "clean-consumer-smoke",
     "allowed": []
   },
   {
@@ -2472,5 +2472,65 @@
         "reason": "Keeps the retired worker-stage concept; concepts are retired, never deleted."
       }
     ]
+  },
+  {
+    "name": "runtime-web-component-e2e",
+    "match": "substring",
+    "replacement": "clean-consumer-smoke",
+    "allowed": []
+  },
+  {
+    "name": "CAPTURE_WEB_COMPONENT_E2E_",
+    "match": "substring",
+    "replacement": "clean-consumer-smoke",
+    "allowed": []
+  },
+  {
+    "name": ".cw-wc-e2e",
+    "match": "substring",
+    "replacement": "clean-consumer-smoke",
+    "allowed": []
+  },
+  {
+    "name": "e2e-local-package-pdf-ocr",
+    "match": "substring",
+    "replacement": "smoke-real-media",
+    "allowed": []
+  },
+  {
+    "name": "e2e-online-package-pdf-ocr",
+    "match": "substring",
+    "replacement": "smoke-real-media",
+    "allowed": []
+  },
+  {
+    "name": "CAPTURE_PDF_OCR_E2E_LOCAL_WORKER_",
+    "match": "substring",
+    "replacement": "smoke-real-media",
+    "allowed": []
+  },
+  {
+    "name": "CAPTURE_PDF_OCR_E2E_ONLINE_",
+    "match": "substring",
+    "replacement": "smoke-real-media",
+    "allowed": []
+  },
+  {
+    "name": "CAPTURE_PDF_OCR_E2E_EXPECTED_",
+    "match": "substring",
+    "replacement": "smoke-real-media",
+    "allowed": []
+  },
+  {
+    "name": "CAPTURE_PDF_OCR_E2E_PDF",
+    "match": "substring",
+    "replacement": "smoke-real-media",
+    "allowed": []
+  },
+  {
+    "name": "CAPTURE_PDF_OCR_E2E_RELEASE_DIR",
+    "match": "substring",
+    "replacement": "smoke-real-media",
+    "allowed": []
   }
 ]

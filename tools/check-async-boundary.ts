@@ -134,9 +134,6 @@ function exceptionReason(relativePath) {
   if (/^apps[\\/]capture-workbench-e2e[\\/]/u.test(relativePath)) {
     return 'Playwright test API boundary';
   }
-  if (/^packages[\\/]capture-runtime[\\/]tests[\\/]e2e[\\/]/u.test(relativePath)) {
-    return 'Capture Runtime local/online package E2E boundary';
-  }
   if (relativePath === 'apps/capture-workbench/src/app/app.config.ts') {
     return 'Angular bootstrap provider boundary';
   }
@@ -297,9 +294,6 @@ function exceptionReason(relativePath) {
   }
   if (relativePath === 'tools/local-release-consumer-smoke.ts') {
     return 'local release consumer process boundary';
-  }
-  if (relativePath === 'tools/runtime-web-component-e2e.ts') {
-    return 'packaged runtime Web Component E2E process boundary';
   }
   if (relativePath === 'tools/verify-release-candidate.ts') {
     return 'release candidate verification CLI process boundary';

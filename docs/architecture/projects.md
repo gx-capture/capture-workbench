@@ -15,7 +15,6 @@ flowchart LR
   n_capture_workbench_desktop["capture-workbench-desktop<br/>type:desktop"]
   n_capture_workbench_e2e["capture-workbench-e2e<br/>type:e2e"]
   n_capture_workbench_ui["capture-workbench-ui<br/>type:ui"]
-  n_capture_runtime --> n_capture_tools
   n_capture_workbench --> n_capture_runtime_client
   n_capture_workbench --> n_capture_workbench_ui
   n_capture_workbench_desktop --> n_capture_tools
