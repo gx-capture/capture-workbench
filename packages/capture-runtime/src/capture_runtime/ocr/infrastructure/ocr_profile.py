@@ -13,9 +13,11 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NotRequired, TypedDict, Unpack, cast
 
 from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.contracts import OcrAdapterClass
+from capture_runtime.ocr.infrastructure.ocr_detector_input_limit import detector_input_limit
 from capture_runtime.ocr.infrastructure.ocr_vertical_routing import vertical_reader_declaration
 from capture_runtime.worker_probe import EngineRuntimeUnavailableError
 
@@ -34,6 +36,14 @@ TEXT_RECOGNITION_REQUIRED_MODEL_FILES = (*MODEL_ARTIFACT_PATHS, "pipeline.json")
 EXPECTED_DET_REVISION = "61323801669c338b7891481ec7bac61ce31b576a"
 EXPECTED_REC_REVISION = "50c7eacafc52fa7bcf4194e8cd08e46f8558504b"
 EXPECTED_DICTIONARY_REVISION = "b03f46425e8ff4442b268ce449e3eef758146cd4"
+
+
+class PaddlePipelineOptions(TypedDict):
+    model_dir: Path
+    device_id: int | None
+    use_dml: bool
+    profile_file_prefix: str | None
+    detector_limit: NotRequired[int]
 
 
 def canonical_json_bytes(value: object) -> bytes:
@@ -89,6 +99,7 @@ class OcrProfileSpec:
         device_id: int | None = None,
         use_dml: bool = True,
         profile_file_prefix: str | None = None,
+        detector_limit: int | None = None,
     ) -> dict[str, Any]:
         """Return exactly the PaddleOCR/PaddleX accepted constructor kwargs.
 
@@ -124,7 +135,10 @@ class OcrProfileSpec:
                 "enable_profiling": True,
                 "profile_file_prefix": profile_file_prefix,
             }
+        if detector_limit is None:
+            detector_limit, _ = detector_input_limit(use_dml, OcrAdapterClass.UNKNOWN, None)
         return {
+            "paddlex_config": {"SubModules": {"TextDetection": {"max_side_limit": detector_limit}}},
             "text_detection_model_name": models["det"]["modelName"],
             "text_detection_model_dir": str(base / models["det"]["modelDir"]),
             "text_recognition_model_name": models["rec"]["modelName"],
@@ -139,20 +153,11 @@ class OcrProfileSpec:
     def verify_paddle_kwargs(
         self,
         kwargs: dict[str, Any],
-        *,
-        model_dir: Path,
-        device_id: int | None,
-        use_dml: bool,
-        profile_file_prefix: str | None,
+        **options: Unpack[PaddlePipelineOptions],
     ) -> None:
         """Check the exact constructor payload immediately before Paddle sees it."""
 
-        expected = self.paddle_kwargs(
-            model_dir=model_dir,
-            device_id=device_id,
-            use_dml=use_dml,
-            profile_file_prefix=profile_file_prefix,
-        )
+        expected = self.paddle_kwargs(**options)
         if kwargs != expected:
             raise EngineRuntimeUnavailableError(
                 "PaddleOCR constructor configuration does not match canonical profile."

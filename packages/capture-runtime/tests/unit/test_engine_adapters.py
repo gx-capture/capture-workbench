@@ -35,6 +35,7 @@ from capture_runtime.contracts import (
     PageLocator,
     TimeLocator,
 )
+from capture_runtime.gpu_inventory import GpuAdapter, GpuAdapterClass
 from capture_runtime.ocr.infrastructure.image_normalization import normalize_image_png
 from capture_runtime.ocr.infrastructure.ocr_execution_evidence import OcrExecutionEvidence
 from capture_runtime.ocr.infrastructure.ocr_offline_stubs import install_offline_huggingface_stubs
@@ -44,6 +45,7 @@ from capture_runtime.ocr.infrastructure.ocr_paddle_normalization import (
 )
 from capture_runtime.ocr.infrastructure.ocr_page_result import OcrRegion, OcrTextResult
 from capture_runtime.ocr.infrastructure.ocr_preflight import (
+    NativeOcrAdapterMapLease,
     OcrComputePlan,
     OcrExecutionPlan,
     OcrGpuAdapter,
@@ -2937,6 +2939,7 @@ def test_a_warm_ocr_worker_reuses_the_evidenced_pipeline_and_still_checks_the_ad
     assert (evidence.prepare_calls, evidence.finalize_calls) == (0, 0)
     assert len(map_checks) == checks + 1
     assert second.provenance().device == "directml"
+    assert first.detector_input_limit == second.detector_input_limit == 2048
 
     adapter_map[0] = ("0" * 64, adapter_map[0][1], True)
     with pytest.raises(EngineRuntimeUnavailableError, match="identity drifted"):
@@ -5870,3 +5873,136 @@ def test_worker_backed_ocr_uses_the_reader_unit_and_reports_when_it_is_missed(
 
     assert received == [unit_dir / "vertical" if installed else None]
     assert raw.suggested_requirement_ids == ([] if installed else ["vertical-japanese-reader"])
+
+
+@pytest.mark.parametrize(("matching", "expected"), [(True, 2560), (False, 2048)])
+def test_detector_limit_uses_selected_luid_from_native_map(
+    tmp_path: Path, matching: bool, expected: int
+) -> None:
+    _write_ocr_models(tmp_path)
+    plan = _gpu_plan_kwargs()["execution_plan"]
+    assert isinstance(plan, OcrExecutionPlan) and plan.identity is not None
+    selected = plan.identity.luid
+    calls = []
+    received = {}
+
+    class Lease(NativeOcrAdapterMapLease):
+        def __init__(self) -> None:
+            pass
+
+        def is_current(self) -> bool:
+            return True
+
+        def enumerate_adapters(self, *, high_performance: bool = False) -> tuple[GpuAdapter, ...]:
+            calls.append(high_performance)
+            return (
+                GpuAdapter("other", 1, 2, "00000000000000bb", GpuAdapterClass.DEDICATED, 1, 1, 1),
+                GpuAdapter(
+                    "large",
+                    1,
+                    2,
+                    selected if matching else "00000000000000cc",
+                    GpuAdapterClass.DEDICATED,
+                    1,
+                    1,
+                    8 * 1024**3,
+                ),
+            )
+
+        def adapter_map(self):
+            self.enumerate_tables()
+            return plan.adapter_map_sha256, (
+                SimpleNamespace(index=plan.dml_device_id, luid=selected),
+            )
+
+        def close(self) -> None:
+            pass
+
+    def factory(**kwargs):
+        received.update(kwargs)
+        return SimpleNamespace(paddlex_pipeline=SimpleNamespace(text_det_max_side_limit=expected))
+
+    adapter = OnnxOcrAdapter(
+        tmp_path,
+        execution_plan=plan,
+        adapter_map_lease_factory=Lease,
+        pipeline_factory=factory,
+        provider_resolver=lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+        provider_evidence_adapter=_StaticOcrEvidenceAdapter(
+            OcrExecutionEvidence(dml_node_count=1, cpu_node_count=0)
+        ),
+    )
+    adapter._get_pipeline()
+    assert calls == [False, True, False, True]
+    assert adapter.detector_input_limit == expected
+    assert received["paddlex_config"]["SubModules"]["TextDetection"] == {"max_side_limit": expected}
+
+
+@pytest.mark.parametrize("effective", [2560, 4000, None])
+def test_cpu_fallback_detector_limit_readback(tmp_path: Path, effective: int | None) -> None:
+    _write_ocr_models(tmp_path)
+    received = {}
+    stages = []
+    closed = []
+    inner = SimpleNamespace()
+    if effective is not None:
+        inner.text_det_max_side_limit = effective
+    pipeline = SimpleNamespace(
+        paddlex_pipeline=SimpleNamespace(_pipeline=inner), close=lambda: closed.append(True)
+    )
+
+    def factory(**kwargs):
+        received.update(kwargs)
+        return pipeline
+
+    adapter = OnnxOcrAdapter(
+        tmp_path,
+        execution_plan=_cpu_plan(),
+        pipeline_factory=factory,
+        provider_resolver=lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+        stage_reporter=stages.append,
+    )
+    if effective == 4000:
+        with pytest.raises(EngineRuntimeUnavailableError, match="detector input limit mismatch"):
+            adapter.extract_png(b"page")
+        assert any(stage.startswith("ocr-pipeline-create-failed-") for stage in stages)
+        assert closed == [True]
+        assert adapter.reusable_session() is None
+    else:
+        assert adapter._get_pipeline() is pipeline
+        assert adapter.detector_input_limit == 2560
+    assert received["paddlex_config"]["SubModules"]["TextDetection"] == {"max_side_limit": 2560}
+    assert received["engine_config"]["providers"] == ["CPUExecutionProvider"]
+
+
+@pytest.mark.parametrize("use_dml", [False, True])
+def test_detector_limit_preserves_paddlex_config(
+    monkeypatch: pytest.MonkeyPatch, use_dml: bool
+) -> None:
+    base = {
+        "text_type": "general",
+        "SubModules": {
+            "TextDetection": {"limit_type": "min"},
+            "TextRecognition": {"batch_size": 6},
+        },
+    }
+    monkeypatch.setitem(onnx_adapter.sys.modules, "paddleocr", SimpleNamespace(PaddleOCR=dict))
+    monkeypatch.setitem(
+        onnx_adapter.sys.modules,
+        "paddlex.inference",
+        SimpleNamespace(load_pipeline_config=lambda name: base),
+    )
+    kwargs = load_profile_spec(CANONICAL_PROFILE_PATH).paddle_kwargs(
+        use_dml=use_dml, device_id=0, profile_file_prefix="test", detector_limit=2560
+    )
+    result = onnx_adapter._default_paddle_pipeline(**kwargs)
+    config = result["paddlex_config"]
+    assert config["text_type"] == "general"
+    detection = config["SubModules"]["TextDetection"]
+    assert detection["limit_type"] == "min"
+    assert detection["max_side_limit"] == 2560
+    assert config["SubModules"]["TextRecognition"]["batch_size"] == 6
+    assert result["engine_config"] == kwargs["engine_config"]
+    assert "max_side_limit" not in base["SubModules"]["TextDetection"]
+    if use_dml:
+        assert detection["engine_config"]["session_options"]["profile_file_prefix"] == "test_det"
