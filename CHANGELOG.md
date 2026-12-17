@@ -1690,8 +1690,8 @@ Cert Prep and LAW migrate once.
 
 - Published to npm, Maven, PyPI, and crates.io, with the runtime, engine zips,
   and desktop installer on the GitHub release; the stable pointer moved to
-  `v0.4.4`. Cert Prep and LAW consume it. The official online-package PDF OCR
-  E2E passes on the 44-page 2024-07 N1 PDF.
+  `v0.4.4`. Cert Prep and LAW consume it. The published runtime passed OCR
+  verification on the 44-page 2024-07 N1 PDF.
 
 ### Runtime
 

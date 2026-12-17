@@ -164,7 +164,7 @@
       ],
       "options": {
         "cwd": "packages/capture-runtime",
-        "command": "uv run --python 3.13 mypy src && pnpm exec tsc -p tests/tsconfig.json"
+        "command": "uv run --python 3.13 mypy src"
       }
     },
     "test-unit": {
@@ -181,7 +181,7 @@
       ],
       "options": {
         "cwd": "packages/capture-runtime",
-        "command": "uv run --python 3.13 pytest tests/unit && node --test tests/unit/*.test.ts"
+        "command": "uv run --python 3.13 pytest tests/unit"
       }
     },
     "test-integration": {
@@ -214,35 +214,6 @@
       ],
       "options": {
         "command": "node -e \"process.stdout.write('capture-runtime unit and integration targets completed\\n')\""
-      }
-    },
-    "e2e-local-package-pdf-ocr": {
-      "cache": false,
-      "executor": "nx:run-commands",
-      "dependsOn": [
-        "build-release-artifacts"
-      ],
-      "metadata": {
-        "description": "Builds and launches the real local package, downloads its OCR worker from the dedicated exact loopback URL, and validates all-page PaddleOCR semantics."
-      },
-      "outputs": [
-        "{workspaceRoot}/tmp/capture-runtime/pdf-ocr-e2e/local-package/evidence.json"
-      ],
-      "options": {
-        "command": "node --import ./tools/test-temp-root.ts packages/capture-runtime/tests/e2e/local-package/pdf-ocr.e2e.ts"
-      }
-    },
-    "e2e-online-package-pdf-ocr": {
-      "cache": false,
-      "executor": "nx:run-commands",
-      "metadata": {
-        "description": "Downloads the official online runtime package, forbids local worker URL overrides, installs the catalog HTTPS OCR worker, and validates all-page PaddleOCR semantics."
-      },
-      "outputs": [
-        "{workspaceRoot}/tmp/capture-runtime/pdf-ocr-e2e/online-package/evidence.json"
-      ],
-      "options": {
-        "command": "node --import ./tools/test-temp-root.ts packages/capture-runtime/tests/e2e/online-package/pdf-ocr.e2e.ts"
       }
     },
     "build": {

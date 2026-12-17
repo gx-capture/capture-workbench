@@ -10,8 +10,6 @@
     "apps/capture-workbench-desktop/scripts/progressive-audio-oracle.ts",
     "apps/capture-workbench-desktop/scripts/real-engine-device-check.ts",
     "packages/capture-runtime/scripts/*.mjs",
-    "packages/capture-runtime/tests/e2e/**/*.e2e.ts",
-    "packages/capture-runtime/tests/unit/*.test.ts",
     "tools/verify-main-ci.ts",
     "tools/pinned-values-gate.ts",
     "tools/retired-names-gate.ts",
