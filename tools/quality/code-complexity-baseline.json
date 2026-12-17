@@ -963,7 +963,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/workers/ocr_main.py",
     "symbol": "_run",
-    "value": 26
+    "value": 25
   },
   {
     "tool": "ruff",

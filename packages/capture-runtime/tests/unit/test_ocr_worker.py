@@ -1172,6 +1172,7 @@ def test_ocr_worker_round_trips_reading_plan_without_changing_region_contract(
 ) -> None:
     model_path = tmp_path / "model"
     model_path.mkdir()
+    monkeypatch.setattr(ocr_main, "_reusable_session", None)
     source = tmp_path / "reading-order.png"
     Image.new("RGB", (320, 320), "white").save(source)
     regions = tuple(
@@ -2420,7 +2421,10 @@ def test_a_warm_ocr_worker_hands_each_runs_session_to_the_next(
 
     class Adapter:
         def __init__(self, *_args: object, **kwargs: object) -> None:
-            received.append(kwargs.get("reusable_session"))
+            received.append(None)
+
+        def adopt_session(self, session: object) -> None:
+            received[-1] = session
 
         def extract_png(self, _image: bytes) -> OcrTextResult:
             return OcrTextResult(

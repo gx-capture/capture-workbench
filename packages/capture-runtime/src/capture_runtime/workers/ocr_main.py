@@ -1,4 +1,8 @@
-"""Separately packaged Text recognition worker."""
+"""Separately packaged Text recognition worker.
+
+A worker holds at most one OCR pipeline. It releases an incompatible retained
+pipeline before constructing its replacement.
+"""
 
 # Imports are deliberately staged below so the packaged worker can report the
 # exact failing import boundary before loading heavyweight model dependencies.
@@ -653,8 +657,6 @@ def _run(
         raise ValueError("OCR runtime SHA-256 is invalid")
     runtime_sha256 = runtime_sha256_value if isinstance(runtime_sha256_value, str) else None
     requested_page_scope = page_numbers
-    global _reusable_session
-    reusable, _reusable_session = _reusable_session, None
     adapter = OnnxOcrAdapter(
         model_path,
         execution_plan=compute_plan,
@@ -663,7 +665,6 @@ def _run(
         requested_page_scope=requested_page_scope,
         runtime_sha256=runtime_sha256,
         vertical_reader_dir=vertical_reader_dir,
-        reusable_session=reusable,
     )
     ocr_request = OcrRequest(
         capture_id=source_sha256,
@@ -680,6 +681,26 @@ def _run(
         is_cancelled=cancellation.is_set,
         progress=progress,
     )
+    global _reusable_session
+    if _reusable_session is not None:
+        retained, _reusable_session = _reusable_session, None
+        adapter.adopt_session(retained)
+        del retained
+    try:
+        final_payload = _run_adapter(adapter, images, ocr_request)
+        reusable_session = getattr(adapter, "reusable_session", None)
+        _reusable_session = reusable_session() if callable(reusable_session) else None
+        return final_payload
+    finally:
+        if _reusable_session is None:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                close()
+
+
+def _run_adapter(
+    adapter: OnnxOcrAdapter, images: Iterable[tuple[int, bytes]], ocr_request: OcrRequest
+) -> dict[str, Any]:
     worker_engine = _PaddlePageOcrEngine(adapter, images)
     outcome = _extract_pages(ocr_request, worker_engine)
     if isinstance(outcome, OcrTerminalOutcome):
@@ -696,8 +717,6 @@ def _run(
         final_payload["executionProof"] = worker_engine.execution_proof.to_dict()
     if getattr(adapter, "vertical_reader_wanted", False):
         final_payload["suggestedRequirementIds"] = [VERTICAL_READER_REQUIREMENT_ID]
-    reusable_session = getattr(adapter, "reusable_session", None)
-    _reusable_session = reusable_session() if callable(reusable_session) else None
     return final_payload
 
 

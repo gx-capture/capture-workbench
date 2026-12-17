@@ -8,6 +8,7 @@ asset instead of substituting deterministic content.
 from __future__ import annotations
 
 import copy
+import gc
 import importlib.util
 import sys
 import tempfile
@@ -226,6 +227,12 @@ class ReusableOcrSession:
     vertical_reader: VerticalReader | None
 
 
+def _close_pipeline(pipeline: Any | None) -> None:
+    close = getattr(pipeline, "close", None)
+    if callable(close):
+        close()
+
+
 class OnnxOcrAdapter:
     """PaddleOCR 3.7 DML-first session with no separate CPU-only retry."""
 
@@ -326,19 +333,37 @@ class OnnxOcrAdapter:
         self._last_map_current = False
         self._cleanup_pending = False
         self._lock = Lock()
-        # An execution proof binds this run's own sessions, so a proof run never reuses one.
-        self._reusable = (
-            reusable_session
-            if reusable_session is not None
-            and execution_proof_context is None
-            and reusable_session.model_dir == model_dir
-            and reusable_session.execution_plan == execution_plan
-            and reusable_session.vertical_reader_dir == vertical_reader_dir
-            else None
-        )
+        self._reusable: ReusableOcrSession | None = None
+        if reusable_session is not None:
+            self.adopt_session(reusable_session)
+
+    def adopt_session(self, session: ReusableOcrSession) -> None:
+        """Take ownership before extraction. A proof binds this run's own sessions.
+
+        Whatever this adapter held before is released, so it never owns two pipelines.
+        """
+        self.close()
+        if (
+            self._execution_proof_context is not None
+            or session.model_dir != self.model_dir
+            or session.execution_plan != self.execution_plan
+            or session.vertical_reader_dir != self._vertical_reader_dir
+        ):
+            _close_pipeline(session.pipeline)
+            return
+        self._reusable = session
+        self._model_digest = session.model_digest
+        self._vertical_reader = session.vertical_reader
+
+    def close(self) -> None:
+        """Release even a retained pipeline whose adapter check never completed."""
+        pipeline = self._pipeline
         if self._reusable is not None:
-            self._model_digest = self._reusable.model_digest
-            self._vertical_reader = self._reusable.vertical_reader
+            pipeline = self._reusable.pipeline
+        self._pipeline = None
+        self._reusable = None
+        self._vertical_reader = None
+        _close_pipeline(pipeline)
 
     def reusable_session(self) -> ReusableOcrSession | None:
         """This run's pipeline for the worker's next run, once its execution is evidenced."""
@@ -513,7 +538,7 @@ class OnnxOcrAdapter:
         return None
 
     def _reset_after_abort(self) -> None:
-        self._pipeline = None
+        self.close()
         self._execution_evidence = None
         self._execution_evidence_finalized = False
         self._execution_proof = None
@@ -1021,7 +1046,10 @@ class OnnxOcrAdapter:
             self._map_current_before = self._last_map_current
             if use_dml:
                 self._report_stage("ocr-paddle-factory")
+            # Paddle predictors can retain native sessions in reference cycles.
+            gc.collect()
             pipeline = factory(**kwargs)
+            self._pipeline = pipeline
             after_map: tuple[str, str] | None
             if use_dml:
                 self._report_stage("ocr-native-map-after")
@@ -1059,7 +1087,6 @@ class OnnxOcrAdapter:
                     raise EngineRuntimeUnavailableError(
                         "OCR evidence adapter cannot validate the retained device plan"
                     ) from error
-            self._pipeline = pipeline
             return pipeline
         finally:
             if lease is not None:
