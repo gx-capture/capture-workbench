@@ -1050,8 +1050,11 @@ class NativeOcrAdapterMapLease(DxgiAdapterLease):
     def __init__(self) -> None:
         super().__init__(include_high_performance=True)
 
+    ordinary_adapters: tuple[GpuAdapter, ...] = ()
+
     def enumerate_tables(self) -> tuple[tuple[OcrGpuAdapter, ...], tuple[OcrGpuAdapter, ...]]:
         ordinary = self.enumerate_adapters()
+        self.ordinary_adapters = ordinary
         high = self.enumerate_adapters(high_performance=True)
         return (
             _ocr_adapter_table(high, high_performance=True),

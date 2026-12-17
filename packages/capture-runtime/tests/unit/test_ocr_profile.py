@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from capture_runtime.contracts import OcrAdapterClass
+from capture_runtime.ocr.infrastructure.ocr_detector_input_limit import detector_input_limit
 from capture_runtime.ocr.infrastructure.ocr_profile import (
     CANONICAL_PROFILE_PATH,
     canonical_profile_bytes,
@@ -124,3 +126,33 @@ def test_model_artifact_identity_is_verified_from_loaded_bytes(tmp_path: Path) -
 
     with pytest.raises(EngineRuntimeUnavailableError, match="artifact"):
         validate_model_artifacts(tmp_path, profile)
+
+
+@pytest.mark.parametrize(
+    ("use_dml", "kind", "memory", "expected"),
+    [
+        (False, OcrAdapterClass.UNKNOWN, None, 2560),
+        (True, OcrAdapterClass.DEDICATED, 8 * 1024**3, 2560),
+        (True, OcrAdapterClass.DEDICATED, 7 * 1024**3, 2560),
+        (True, OcrAdapterClass.DEDICATED, 7 * 1024**3 - 1, 2048),
+        (True, OcrAdapterClass.DEDICATED, None, 2048),
+        (True, OcrAdapterClass.INTEGRATED, 8 * 1024**3, 2048),
+        (True, OcrAdapterClass.UNKNOWN, 8 * 1024**3, 2048),
+    ],
+)
+def test_detector_input_limit(
+    use_dml: bool, kind: OcrAdapterClass, memory: int | None, expected: int
+) -> None:
+    limit, reason = detector_input_limit(use_dml, kind, memory)
+    assert limit == expected
+    assert reason
+
+
+def test_detector_config_rejects_unexpected_kwargs() -> None:
+    profile = load_profile_spec(CANONICAL_PROFILE_PATH)
+    kwargs = profile.paddle_kwargs(use_dml=False)
+    kwargs["extra"] = True
+    with pytest.raises(EngineRuntimeUnavailableError, match="constructor configuration"):
+        profile.verify_paddle_kwargs(
+            kwargs, model_dir=Path("."), device_id=None, use_dml=False, profile_file_prefix=None
+        )
