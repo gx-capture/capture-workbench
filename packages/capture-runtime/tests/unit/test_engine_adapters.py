@@ -2993,10 +2993,15 @@ def test_worker_releases_incompatible_pipeline_before_replacement(
             instance._pipeline_factory = replacement
             if failure == "prepare":
                 instance._provider_evidence_adapter.prepare = fail_prepare
+                instance._provider_evidence_adapter.abort = abort
         return instance
 
     def fail_prepare(*_args, **_kwargs):
         raise RuntimeError("preparation failed")
+
+    def abort(_pipeline=None):
+        # Profile cleanup runs while the rejected pipeline is still open.
+        events.append("abort")
 
     monkeypatch.setattr(ocr_main, "_reusable_session", None)
     monkeypatch.setattr(ocr_main, "OnnxOcrAdapter", adapter)
@@ -3018,8 +3023,75 @@ def test_worker_releases_incompatible_pipeline_before_replacement(
         with pytest.raises(EngineRuntimeUnavailableError, match="failed"):
             run()
         assert ocr_main._reusable_session is None
-        expected = ["failed"] if failure == "factory" else ["construct", "close"]
+        expected = ["failed"] if failure == "factory" else ["construct", "abort", "close"]
         assert events == ["construct", "close", *expected]
+
+
+def test_adopting_a_session_releases_what_the_adapter_held(tmp_path: Path) -> None:
+    events: list[str] = []
+    make, _built, _, _ = _warm_ocr_adapters(tmp_path, events)
+    first = make()
+    first.extract_png(b"page")
+    session = first.reusable_session()
+    assert session is not None
+    second = make()
+    second.extract_png(b"page")
+
+    second.adopt_session(session)
+
+    assert events == ["construct", "construct", "close"]
+    proof_run = make(runtime_sha256="c" * 64, source_sha256="d" * 64)
+    # A rejected session whose pipeline offers no close() is dropped without error.
+    proof_run.adopt_session(replace(session, pipeline=object()))
+    assert proof_run.reusable_session() is None
+
+
+def test_worker_closes_a_pipeline_it_does_not_retain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from threading import Event
+
+    from capture_runtime.worker_contracts import WorkerRequest
+    from capture_runtime.workers import ocr_main
+
+    events: list[str] = []
+    make, _built, _, _ = _warm_ocr_adapters(tmp_path, events)
+    source = tmp_path / "source.png"
+    Image.new("RGB", (10, 10), "white").save(source)
+    plan = _gpu_plan_kwargs()["execution_plan"]
+    assert isinstance(plan, OcrExecutionPlan)
+    payload = {
+        "requirementId": "text-recognition",
+        "artifactVersion": "test",
+        "modelPath": str(tmp_path / "ocr"),
+        "sourcePath": str(source),
+        "mediaType": "image/png",
+        "options": {
+            "computePlan": plan.to_dict(),
+            "maxImagePixels": 100,
+            "pageManifest": [
+                {
+                    "page": 1,
+                    "raster": {"width": 10, "height": 10, "scale": 1, "coordinateSystem": "pixel"},
+                }
+            ],
+        },
+    }
+
+    def adapter(_model, **kwargs):
+        instance = make(vertical_reader_dir=kwargs["vertical_reader_dir"])
+        # Like a proof run or a run whose evidence stays pending: nothing to hand on.
+        instance.reusable_session = lambda: None
+        return instance
+
+    monkeypatch.setattr(ocr_main, "_reusable_session", None)
+    monkeypatch.setattr(ocr_main, "OnnxOcrAdapter", adapter)
+
+    for _ in range(2):
+        ocr_main.handle(WorkerRequest(request_id="once", operation="run", payload=payload), Event())
+
+    assert events == ["construct", "close", "construct", "close"]
+    assert ocr_main._reusable_session is None
 
 
 def test_an_ocr_run_with_an_execution_proof_never_reuses_a_pipeline(tmp_path: Path) -> None:

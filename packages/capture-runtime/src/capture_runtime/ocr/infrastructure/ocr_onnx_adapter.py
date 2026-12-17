@@ -227,6 +227,12 @@ class ReusableOcrSession:
     vertical_reader: VerticalReader | None
 
 
+def _close_pipeline(pipeline: Any | None) -> None:
+    close = getattr(pipeline, "close", None)
+    if callable(close):
+        close()
+
+
 class OnnxOcrAdapter:
     """PaddleOCR 3.7 DML-first session with no separate CPU-only retry."""
 
@@ -332,14 +338,18 @@ class OnnxOcrAdapter:
             self.adopt_session(reusable_session)
 
     def adopt_session(self, session: ReusableOcrSession) -> None:
-        """Take ownership before extraction. A proof binds this run's own sessions."""
+        """Take ownership before extraction. A proof binds this run's own sessions.
+
+        Whatever this adapter held before is released, so it never owns two pipelines.
+        """
+        self.close()
         if (
             self._execution_proof_context is not None
             or session.model_dir != self.model_dir
             or session.execution_plan != self.execution_plan
             or session.vertical_reader_dir != self._vertical_reader_dir
         ):
-            session.pipeline.close()
+            _close_pipeline(session.pipeline)
             return
         self._reusable = session
         self._model_digest = session.model_digest
@@ -353,9 +363,7 @@ class OnnxOcrAdapter:
         self._pipeline = None
         self._reusable = None
         self._vertical_reader = None
-        close = getattr(pipeline, "close", None)
-        if callable(close):
-            close()
+        _close_pipeline(pipeline)
 
     def reusable_session(self) -> ReusableOcrSession | None:
         """This run's pipeline for the worker's next run, once its execution is evidenced."""
