@@ -62,6 +62,16 @@ A development test that transcribes real audio uses TEA-ASR 1.1 mini on CUDA and
 - Calibrate screens and discuss screen behaviour on the dev server first: `pnpm nx run capture-workbench-e2e:preview` serves the Workbench at `http://localhost:4300` with the simulated desktop backend (`apps/capture-workbench-e2e/src/fake-desktop.ts`); scenarios are listed at `/__preview` with the query parameters that change the simulated timing (`speed`, `startDelay`). Record a run with headless Playwright against that URL. A new screen state that people need to look at becomes a scenario in `apps/capture-workbench-e2e/src/preview-scenarios.ts` or an option of the simulated backend, not a one-off script.
 - Real engines do not by themselves need the Desktop App. See [verification-evidence.md](.agents/GUIDES/verification-evidence.md) and `.agents/DECISIONS/dev-host.md` for choosing between the runtime API smokes, the deterministic dev-host E2E (`capture-workbench-e2e:e2e-dev-host`), and the localhost real-engine journeys (`capture-workbench-e2e:smoke-real-engines-installation` and `capture-workbench-e2e:smoke-real-engines-execution`).
 
+# Verification stages
+
+- **Pre-commit.** `.husky/pre-commit` runs `pnpm exec lint-staged` on the staged files. The hook runs only checks CI already enforces, with the same configuration and the same file scope, so it never rejects a staged file a repository lint target accepts. ESLint uses each project's `eslint.config.mjs` (or the root `eslint.config.mjs` for `capture-runtime-client`) with `--no-warn-ignored` on staged `*.ts`, `*.mts`, `*.js`, and `*.mjs`, and on `*.html` where that project's config lints Angular templates. Ruff runs through `uv run` the way that Python project's `lint` target does (`ruff check --force-exclude`, and `ruff format --check --force-exclude` for `capture-runtime`). `rustfmt --check --edition` reads the edition from the `Cargo.toml` of each crate whose `cargo-fmt-check` target runs in CI, and skips other `*.rs` files. The commands are check-only. Bypass with `git commit --no-verify` only when necessary.
+- **Local pre-PR.** `pnpm run verify:affected`.
+- **Pull-request CI.** A code change runs the `checks` job. A change of only Markdown or `.agents/` runs `document-checks.yml`.
+- **`main` and scheduled CI.** A push to `main` runs the full verification and is release evidence. The scheduled workflow regenerates the wiki overview.
+- **Release.** A candidate is cut from a `main` commit whose push CI succeeded. The publish procedure is `.agents/GUIDES/release-runbook.md`.
+
+Claude Code Stop hooks in `.claude/settings.json` run the workspace gates for an agent session.
+
 # Release and CI guidance
 
 - Before opening an issue about a runtime core, search open and closed issues with its `core:` label. Link related issues to each other and add them to the core's epic. Create the epic with the second issue if none exists. The epic says whether its members block the release. “Measure first” is still open.

@@ -24,6 +24,8 @@ on:
       - 'nx.json'
       - 'tsconfig*.json'
       - 'eslint.config.*'
+      - 'lint-staged.config.*'
+      - '.husky/**'
       - '.prettierrc*'
       - '.prettierignore'
       - '.editorconfig'

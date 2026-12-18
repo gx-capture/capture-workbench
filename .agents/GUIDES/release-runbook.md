@@ -97,7 +97,8 @@ source of truth for inputs.
   by hand (the workflows' change to open an issue with the pull-request link
   instead is `WodenWang820118/cert-prep#171` and
   `WodenWang820118/gx.law-prep#469`).
-- The workspace runs Nx 24 with task-based affected. The pull request `checks`
+- The workspace runs Nx 24 with task-based affected. The pre-commit hook checks
+  staged files (Prettier, ESLint, Ruff, and rustfmt). The pull request `checks`
   job and `pnpm run verify:affected` lint, type-check, and unit-test only the
   projects a change affects. Push CI on `main` still verifies every project.
 - The contract set no longer carries the release version: a patch release keeps
