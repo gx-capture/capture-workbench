@@ -4,6 +4,8 @@
 
 Choose the cheapest check that can observe a claim across `apps/capture-workbench-e2e/`, `apps/capture-workbench-desktop/scripts/`, and runtime engine/device checks. Layer 1 (dev server, headless dev host, runtime API) proves everything that does not require the installed Windows shell; Layer 2 (the Desktop App) is reserved for what Layer 1 cannot prove (see [dev-host.md](../DECISIONS/dev-host.md)).
 
+Commit, local, pull-request, `main`, and release stages are in [AGENTS.md](../../AGENTS.md#verification-stages).
+
 ## Traps
 
 - **Browser preview reload:** `capture-workbench-e2e:preview` (`apps/capture-workbench-e2e/src/fake-desktop.ts`) recreates its simulated runtime on reload; it cannot prove what the real host and a runtime that outlives a reload do.
