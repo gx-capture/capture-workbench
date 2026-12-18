@@ -8,6 +8,8 @@
     "./pinned-values-gate.test.ts",
     "./retired-names-gate.ts",
     "./retired-names-gate.test.ts",
+    "./text-only-test-report.ts",
+    "./text-only-test-report.test.ts",
     "./capture-boundary-doctor.ts",
     "./capture-boundary-doctor.test.ts",
     "./three-project-acceptance.ts",
@@ -22,6 +24,8 @@
     "./code-complexity-gate.ts",
     "./code-complexity-findings.ts",
     "./code-complexity-rust.ts",
-    "./code-complexity-gate.test.ts"
+    "./code-complexity-gate.test.ts",
+    "./workflow-structure.ts",
+    "./workflow-structure.test.ts"
   ]
 }
