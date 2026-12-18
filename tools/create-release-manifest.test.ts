@@ -206,10 +206,12 @@ test('release manifest is immutable, candidate-bound, and records registry and g
       /^[0-9a-f]{64} {2}capture-release-manifest-v2\.json\n$/u,
     );
     assert.deepEqual(
+      // text-contract: byte-for-byte immutability of the temp candidate manifest
       await readFile(join(candidate, 'candidate-manifest.json')),
       candidateManifest,
     );
     assert.deepEqual(
+      // text-contract: byte-for-byte immutability of the temp contract snapshot
       await readFile(join(candidate, 'contracts', 'contract-snapshot.json')),
       snapshot,
     );

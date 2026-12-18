@@ -30,6 +30,7 @@ import {
   readClippyFindings,
 } from './code-complexity-rust.ts';
 
+// text-contract: live complexity policy is parsed by parseComplexityConfig
 const policy = readFileSync(new URL('./quality/code-complexity.json', import.meta.url), 'utf8');
 const config = parseComplexityConfig(policy);
 const root = tmpdir();

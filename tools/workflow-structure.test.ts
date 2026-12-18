@@ -81,6 +81,7 @@ test('separators split outside quotes and stay intact inside quotes, substitutio
   );
   assert.equal(commandsIn('echo "a; b || c | d && e"')[0]?.tokens[1], 'a; b || c | d && e');
   const substituted = commandsIn(
+    // text-contract: shell-parser fixture string, not a repository file read
     `manifest="$(node -e "readFile('promotion-input/promotion-evidence.json','utf8'); if(!ok) throw new Error('x');")" && echo after`,
   );
   assert.equal(substituted.length, 2);
