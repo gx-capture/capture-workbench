@@ -1,11 +1,17 @@
 # Capture Workbench release runbook
 
-Current as of 2026-12-14. This is the operational procedure for publishing a
+Current as of 2026-12-18. This is the operational procedure for publishing a
 Capture Workbench release and moving its consumers. Workflow files remain the
 source of truth for inputs.
 
 ## Current state
 
+- **0.14.1** (patch, contract unchanged) is being prepared (release tracking
+  issue #581): speech recognition windows without speaker identification join
+  at matching words (#575), the OCR fixes of #592 and the download size of
+  #587. The model-source snapshot is tagged
+  `capture-runtime-model-sources-v0.14.1`. Run ids follow when it is
+  published; see the 0.14.1 entry of `CHANGELOG.md`.
 - **0.14.0** (minor, changes the contract) is published through the full
   route on 2026-12-14: Route A (npm on GitHub Packages, PyPI, crates.io and
   the `v0.14.0` runtime release), the release candidate (run 49222662108,
