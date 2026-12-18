@@ -52,6 +52,7 @@ test('packed package finalization is exact, idempotent, and fail-closed', async 
     assert.equal(manifest.exports['.'].default, './loader.mjs');
     assert.deepEqual(manifest.sideEffects, ['./loader.mjs']);
     assert.equal(
+      // text-contract: exact generated loader.mjs text is the contract
       await readFile(join(packageDirectory, 'loader.mjs'), 'utf8'),
       expectedLoader,
     );

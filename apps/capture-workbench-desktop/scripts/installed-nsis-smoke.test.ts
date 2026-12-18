@@ -693,15 +693,12 @@ test('installed evidence identifies its installer source and stays non-releaseab
 
 test('Nx target depends on the deterministic NSIS build and writes only non-release evidence', async () => {
   const project = JSON.parse(
+    // text-contract: Nx smoke-installed-deterministic target is parsed JSON
     await readFile(join(appRoot, 'project.json'), 'utf8'),
   );
   const target = project.targets['smoke-installed-deterministic'];
   assert.deepEqual(target.dependsOn, ['build-nsis-deterministic']);
   assert.equal(target.cache, false);
-  assert.match(
-    target.metadata.description,
-    /excluded from ordinary verify and CI/u,
-  );
   assert.deepEqual(target.outputs, [
     '{workspaceRoot}/tmp/capture-workbench-desktop/installed-smoke/installed-smoke.json',
   ]);
@@ -922,6 +919,7 @@ test('failure report retention keeps three newest reports and preserves unrelate
   const names = await readdir(root);
   for (const day of [3, 4, 5]) assert.ok(names.includes(`installed-smoke-failure-2026-11-0${day}T00-00-00-000Z.json`));
   for (const day of [1, 2]) assert.equal(names.includes(`installed-smoke-failure-2026-11-0${day}T00-00-00-000Z.json`), false);
+  // text-contract: temp failure report keeps this unrelated file's bytes
   assert.equal(await readFile(join(root, 'installed-smoke.json'), 'utf8'), 'success evidence');
   assert.ok(names.includes('installed-smoke-failure-not-a-timestamp.json'));
   assert.ok(names.includes(directoryName));

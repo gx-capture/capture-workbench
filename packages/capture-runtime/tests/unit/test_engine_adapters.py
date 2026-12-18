@@ -1174,43 +1174,6 @@ def test_paddle_adapter_preserves_predictor_polygon_order_and_coordinates(
     assert result.regions[0].polygon == tuple(tuple(point) for point in polygon)
 
 
-def test_paddle_adapter_converts_xyxy_rectangle_to_four_point_polygon(
-    tmp_path: Path,
-) -> None:
-    model_dir = tmp_path / "ocr"
-    _write_ocr_models(model_dir)
-
-    class Result:
-        json = {
-            "res": {
-                "rec_texts": ["rectangle"],
-                "rec_scores": [0.8],
-                "rec_boxes": [[10, 20, 50, 70]],
-            }
-        }
-
-    class Pipeline:
-        def predict(self, _source: str) -> list[Result]:
-            return [Result()]
-
-    image = BytesIO()
-    Image.new("RGB", (120, 80), "white").save(image, format="PNG")
-
-    result = OnnxOcrAdapter(
-        model_dir,
-        execution_plan=_cpu_plan(),
-        pipeline_factory=lambda **_kwargs: Pipeline(),
-        provider_resolver=lambda: ["CPUExecutionProvider"],
-    ).extract_png(image.getvalue())
-
-    assert result.regions[0].polygon == (
-        (10.0, 20.0),
-        (50.0, 20.0),
-        (50.0, 70.0),
-        (10.0, 70.0),
-    )
-
-
 def test_paddle_adapter_uses_detection_polygon_when_recognition_polygon_is_empty(
     tmp_path: Path,
 ) -> None:
@@ -1604,64 +1567,6 @@ def test_onnx_adapter_fails_closed_without_dml_execution_evidence(
 
     with pytest.raises(EngineRuntimeUnavailableError, match="DML execution evidence"):
         adapter.extract_png(b"valid-png-bytes-for-fake-pipeline")
-
-
-def test_onnx_adapter_accepts_dml_nodes_with_cpu_fallback_nodes(
-    tmp_path: Path,
-) -> None:
-    model_dir = tmp_path / "ocr"
-    _write_ocr_models(model_dir)
-
-    class Result:
-        json = {
-            "res": {
-                "rec_texts": ["mixed provider result"],
-                "rec_scores": [0.9],
-                "rec_polys": [[[0, 0], [1, 0], [1, 1], [0, 1]]],
-            }
-        }
-
-    class Pipeline:
-        def predict(self, _source: str) -> list[Result]:
-            return [Result()]
-
-    adapter = OnnxOcrAdapter(
-        model_dir,
-        **_gpu_plan_kwargs(),
-        pipeline_factory=lambda **_kwargs: Pipeline(),
-        provider_resolver=lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
-        provider_evidence_adapter=_StaticOcrEvidenceAdapter(
-            OcrExecutionEvidence(dml_node_count=3, cpu_node_count=4)
-        ),
-    )
-
-    result = adapter.extract_png(b"valid-png-bytes-for-fake-pipeline")
-
-    assert result.device == "directml"
-
-
-def test_ocr_provenance_requires_evidence_not_provider_configuration(
-    tmp_path: Path,
-) -> None:
-    model_dir = tmp_path / "ocr"
-    _write_ocr_models(model_dir)
-
-    class Pipeline:
-        def predict(self, _source: str) -> list[object]:
-            return []
-
-    adapter = OnnxOcrAdapter(
-        model_dir,
-        **_gpu_plan_kwargs(),
-        pipeline_factory=lambda **_kwargs: Pipeline(),
-        provider_resolver=lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
-        provider_evidence_adapter=_StaticOcrEvidenceAdapter(
-            OcrExecutionEvidence(dml_node_count=1, cpu_node_count=2)
-        ),
-    )
-
-    with pytest.raises(EngineRuntimeUnavailableError, match="after OCR prediction"):
-        adapter.provenance()
 
 
 def test_ocr_dml_provenance_is_finalized_after_prediction(

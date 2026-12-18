@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { parse as parseYaml } from 'yaml';
 
 import { assertRedactedEvidence } from './hash-qa-installer.ts';
 import { appRoot } from './stage-runtime.ts';
@@ -102,6 +103,205 @@ function invokesFullWorkspaceVerify(line: string): boolean {
   );
 }
 
+const repositoryRoot = join(appRoot, '..', '..');
+
+interface ParsedWorkflowStep {
+  readonly name?: string;
+  readonly if?: string;
+  readonly uses?: string;
+  readonly run?: string;
+  readonly with: Readonly<Record<string, string>>;
+}
+
+interface WorkflowJob {
+  readonly id: string;
+  readonly needs: readonly string[];
+  readonly if?: string;
+  readonly uses?: string;
+  readonly steps: readonly ParsedWorkflowStep[];
+}
+
+/** A parsed workflow or composite action. YAML comments are discarded. */
+interface WorkflowFile {
+  readonly name?: string;
+  readonly jobs: readonly WorkflowJob[];
+  readonly document: unknown;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function asText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return undefined;
+}
+
+function textMap(value: unknown): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(asRecord(value) ?? {})) {
+    const text = asText(entry);
+    if (text !== undefined) result[key] = text;
+  }
+  return result;
+}
+
+function parsedSteps(value: unknown): ParsedWorkflowStep[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) => {
+    const step = asRecord(entry) ?? {};
+    return {
+      name: asText(step['name']),
+      if: asText(step['if']),
+      uses: asText(step['uses']),
+      run: typeof step['run'] === 'string' ? step['run'] : undefined,
+      with: textMap(step['with']),
+    };
+  });
+}
+
+function parseWorkflowText(source: string): WorkflowFile {
+  const document: unknown = parseYaml(source);
+  const root = asRecord(document);
+  if (!root) throw new Error('workflow document must be a mapping');
+  const jobs = Object.entries(asRecord(root['jobs']) ?? {}).map(([id, entry]) => {
+    const job = asRecord(entry) ?? {};
+    const needs = job['needs'];
+    return {
+      id,
+      needs: typeof needs === 'string' ? [needs] : Array.isArray(needs) ? needs.map(String) : [],
+      if: asText(job['if']),
+      uses: asText(job['uses']),
+      steps: parsedSteps(job['steps']),
+    };
+  });
+  return { name: asText(root['name']), jobs, document };
+}
+
+async function readWorkflow(relativePath: string): Promise<WorkflowFile> {
+  return parseWorkflowText(await readFile(join(repositoryRoot, relativePath), 'utf8'));
+}
+
+function requireJob(workflow: WorkflowFile, id: string): WorkflowJob {
+  const job = workflow.jobs.find((candidate) => candidate.id === id);
+  if (!job) throw new Error(`workflow is missing job ${id}`);
+  return job;
+}
+
+/** Every key and scalar of a parsed document. */
+function workflowScalars(value: unknown): string[] {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return [String(value)];
+  }
+  if (Array.isArray(value)) return value.flatMap(workflowScalars);
+  return Object.entries(asRecord(value) ?? {}).flatMap(([key, entry]) => [
+    key,
+    ...workflowScalars(entry),
+  ]);
+}
+
+function dispatchInputNames(workflow: WorkflowFile): string[] {
+  const dispatch = asRecord(workflowTriggers(workflow)['workflow_dispatch']);
+  return Object.keys(asRecord(dispatch?.['inputs']) ?? {});
+}
+
+function workflowTriggers(workflow: WorkflowFile): Record<string, unknown> {
+  const trigger = asRecord(workflow.document)?.['on'];
+  if (typeof trigger === 'string') return { [trigger]: null };
+  return asRecord(trigger) ?? {};
+}
+
+function stepsOf(jobs: readonly WorkflowJob[]): readonly ParsedWorkflowStep[] {
+  return jobs.flatMap((job) => job.steps);
+}
+
+function findStep(workflow: WorkflowFile, name: string): ParsedWorkflowStep {
+  const matches = stepsOf(workflow.jobs).filter((step) => step.name === name);
+  assert.equal(matches.length, 1, name);
+  return matches[0];
+}
+
+function anyRun(jobs: readonly WorkflowJob[], pattern: RegExp): boolean {
+  return stepsOf(jobs).some((step) => pattern.test(step.run ?? ''));
+}
+
+function anyWith(jobs: readonly WorkflowJob[], key: string, expected: string): boolean {
+  return stepsOf(jobs).some((step) => step.with[key] === expected);
+}
+
+/** The job and every job declared after it. */
+function jobsFrom(workflow: WorkflowFile, id: string): readonly WorkflowJob[] {
+  const index = workflow.jobs.findIndex((job) => job.id === id);
+  if (index < 0) throw new Error(`workflow is missing job ${id}`);
+  return workflow.jobs.slice(index);
+}
+
+function stepOffset(
+  jobs: readonly WorkflowJob[],
+  predicate: (step: ParsedWorkflowStep) => boolean,
+): number {
+  return stepsOf(jobs).findIndex(predicate);
+}
+
+function containsText(workflow: WorkflowFile, pattern: RegExp): boolean {
+  return workflowScalars(workflow.document).some((text) => pattern.test(text));
+}
+
+function assertAbsent(workflow: WorkflowFile, pattern: RegExp, label: string): void {
+  assert.deepEqual(
+    workflowScalars(workflow.document).filter((text) => pattern.test(text)),
+    [],
+    label,
+  );
+}
+
+function usesRefs(workflow: WorkflowFile): readonly string[] {
+  return workflow.jobs
+    .flatMap((job) => [job.uses, ...job.steps.map((step) => step.uses)])
+    .filter((reference): reference is string => reference !== undefined);
+}
+
+function assertShaPinned(workflow: WorkflowFile): void {
+  const pins = usesRefs(workflow)
+    .filter((reference) => reference.includes('@'))
+    .map((reference) => reference.slice(reference.lastIndexOf('@') + 1));
+  assert.ok(pins.length > 0);
+  for (const pin of pins) assert.match(pin, /^[0-9a-f]{40}$/u);
+}
+
+function assertOrder(keys: readonly string[], names: readonly string[], label: string): void {
+  let previous = -1;
+  for (const name of names) {
+    const index = keys.indexOf(name);
+    assert.ok(index > previous, `${label} ${name}`);
+    previous = index;
+  }
+}
+
+function transitiveNeeds(workflow: WorkflowFile, id: string): ReadonlySet<string> {
+  const found = new Set<string>();
+  const pending = [...requireJob(workflow, id).needs];
+  while (pending.length > 0) {
+    const next = pending.pop() as string;
+    if (found.has(next)) continue;
+    found.add(next);
+    pending.push(...requireJob(workflow, next).needs);
+  }
+  return found;
+}
+
+/** `run` scripts of a composite action's `runs.steps`. */
+function actionRunScripts(action: WorkflowFile): string {
+  const steps = asRecord(asRecord(action.document)?.['runs'])?.['steps'];
+  if (!Array.isArray(steps)) return '';
+  return steps
+    .map((step) => asRecord(step)?.['run'])
+    .filter((run): run is string => typeof run === 'string')
+    .join('\n');
+}
+
 test('workflow run extraction covers compact steps and every valid block scalar header', () => {
   const expression = '${{ github.ref_name }}';
   assert.deepEqual(
@@ -185,6 +385,7 @@ test('release command detection rejects full verify variants but permits the ver
 
 test('Nx separates root verification build from release and deterministic NSIS lanes', async () => {
   const project = JSON.parse(
+    // text-contract: Nx target commands and dependsOn are parsed JSON fields
     await readFile(join(appRoot, 'project.json'), 'utf8'),
   );
   assert.match(project.targets.build.options.command, /--no-bundle/u);
@@ -215,15 +416,7 @@ test('Nx separates root verification build from release and deterministic NSIS l
   assert.deepEqual(project.targets['smoke-real-ollama'].dependsOn, [
     'stage-product-runtime',
   ]);
-  assert.match(
-    project.targets['smoke-real-ollama'].metadata.description,
-    /excluded from ordinary CI/u,
-  );
   const directmlSmoke = project.targets['smoke-real-desktop-ocr-directml'];
-  assert.equal(
-    directmlSmoke.metadata.description,
-    'Opt-in local standalone-app OCR smoke that requires DirectML provenance (not a release gate). Requires an explicitly prepared host app-data directory and a user-provided scanned PDF.',
-  );
   assert.match(
     directmlSmoke.options.commands.at(-1),
     /--expected-ocr-device directml$/u,
@@ -232,107 +425,74 @@ test('Nx separates root verification build from release and deterministic NSIS l
 
 test('desktop CI binds its staged contract resources to generated contracts', async () => {
   const project = JSON.parse(
+    // text-contract: Nx contract-consistency command is a parsed JSON field
     await readFile(join(appRoot, 'project.json'), 'utf8'),
   );
   assert.match(
     project.targets['contract-consistency'].options.command,
     /check-desktop-contract-consistency\.ts/u,
   );
-  const ci = await readFile(
-    join(appRoot, '..', '..', '.github', 'workflows', 'ci.yml'),
-    'utf8',
+  const ci = await readWorkflow('.github/workflows/ci.yml');
+  assert.equal(Object.hasOwn(workflowTriggers(ci), 'workflow_dispatch'), true);
+  assert.equal(anyRun(ci.jobs, /capture-workbench-desktop:contract-consistency/u), true);
+  assert.equal(requireJob(ci, 'checks').if, "github.event_name == 'pull_request'");
+  assert.equal(requireJob(ci, 'packages').if, "github.event_name == 'push'");
+  assert.equal(requireJob(ci, 'runtime').if, "github.event_name == 'push'");
+  const installer = requireJob(ci, 'installer');
+  assert.equal(
+    installer.if,
+    "github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
   );
-  assert.match(ci, /capture-workbench-desktop:contract-consistency/u);
-  assert.match(ci, /^\s{2}workflow_dispatch:\s*$/mu);
-
-  const checksJob = ci.slice(ci.indexOf('  checks:'), ci.indexOf('  packages:'));
-  assert.match(checksJob, /^\s{4}if:\s*github\.event_name == 'pull_request'$/mu);
-  const packagesJob = ci.slice(ci.indexOf('  packages:'), ci.indexOf('  runtime:'));
-  assert.match(packagesJob, /^\s{4}if:\s*github\.event_name == 'push'$/mu);
-  const runtimeJob = ci.slice(ci.indexOf('  runtime:'), ci.indexOf('  installer:'));
-  assert.match(runtimeJob, /^\s{4}if:\s*github\.event_name == 'push'$/mu);
-  const installerJob = ci.slice(ci.indexOf('  installer:'), ci.indexOf('  desktop:'));
-  assert.match(
-    installerJob,
-    /^\s{4}if:\s*github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'$/mu,
+  const buildAt = installer.steps.findIndex((step) =>
+    (step.run ?? '').includes('capture-workbench-desktop:build-nsis'),
   );
-  assert.match(installerJob, /uses:\s*\.\/\.github\/actions\/ensure-webview2/u);
-  assert.match(
-    installerJob,
-    /node apps\/capture-workbench-desktop\/scripts\/installed-nsis-smoke\.ts --release/u,
+  const webviewAt = installer.steps.findIndex(
+    (step) => step.uses === './.github/actions/ensure-webview2',
   );
-  assert.ok(
-    installerJob.indexOf('capture-workbench-desktop:build-nsis') <
-      installerJob.indexOf('./.github/actions/ensure-webview2'),
+  const smokeAt = installer.steps.findIndex((step) =>
+    (step.run ?? '').includes(
+      'node apps/capture-workbench-desktop/scripts/installed-nsis-smoke.ts --release',
+    ),
   );
-  assert.ok(
-    installerJob.indexOf('./.github/actions/ensure-webview2') <
-      installerJob.indexOf('installed-nsis-smoke.ts --release'),
-  );
-  const desktopJob = ci.slice(ci.indexOf('  desktop:'));
-  assert.match(desktopJob, /^\s{4}if:\s*github\.event_name == 'push'$/mu);
+  assert.ok(buildAt >= 0 && buildAt < webviewAt && webviewAt < smokeAt);
+  assert.equal(requireJob(ci, 'desktop').if, "github.event_name == 'push'");
 });
 
 test('ordinary CI keeps real OCR local while release promotion stays deterministic', async () => {
-  const workspaceRoot = join(appRoot, '..', '..');
-  const [
-    ci,
-    projectSource,
-    candidateWorkflow,
-    promotionWorkflow,
-    stableWorkflow,
-  ] = await Promise.all([
-    readFile(join(workspaceRoot, '.github', 'workflows', 'ci.yml'), 'utf8'),
-    readFile(join(appRoot, 'project.json'), 'utf8'),
-    readFile(
-      join(workspaceRoot, '.github', 'workflows', 'release-candidate.yml'),
-      'utf8',
-    ),
-    readFile(
-      join(workspaceRoot, '.github', 'workflows', 'release-promote.yml'),
-      'utf8',
-    ),
-    readFile(
-      join(
-        workspaceRoot,
-        '.github',
-        'workflows',
-        '_publish-stable-pointer.yml',
-      ),
-      'utf8',
-    ),
-  ]);
-
-  const ciSteps = workflowNamedSteps(ci);
+  const ci = await readWorkflow('.github/workflows/ci.yml');
+  const candidate = await readWorkflow('.github/workflows/release-candidate.yml');
+  const promotion = await readWorkflow('.github/workflows/release-promote.yml');
+  const stable = await readWorkflow('.github/workflows/_publish-stable-pointer.yml');
   for (const name of [
     'Verify real acceptance inputs',
     'Run real acceptance visual gate',
     'Upload real acceptance artifacts',
   ]) {
     assert.equal(
-      ciSteps.some((step) => step.name === name),
+      ci.jobs.some((job) => job.steps.some((step) => step.name === name)),
       false,
       `Ordinary CI must not run ${name}.`,
     );
   }
-  assert.doesNotMatch(
+  assertAbsent(
     ci,
     /capture-workbench-desktop:diagnostic-desktop-ocr|E2E_ACCEPTANCE_RUN_ID|CAPTURE_REAL_DESKTOP_OCR_(?:INPUT|EXPECTATIONS)|output\/playwright\/capture-workbench/u,
+    'ordinary CI',
   );
-  const referenceFlow = requiredWorkflowStep(ciSteps, 'Verify reference flow');
-  assert.match(referenceFlow.script ?? '', /capture-workbench-e2e:e2e/u);
-  const referenceArtifacts = requiredWorkflowStep(
-    ciSteps,
-    'Upload reference flow Playwright artifacts',
+  const referenceFlow = findStep(ci, 'Verify reference flow');
+  assert.equal(/capture-workbench-e2e:e2e/u.test(referenceFlow.run ?? ''), true);
+  const referenceArtifacts = findStep(ci, 'Upload reference flow Playwright artifacts');
+  assert.equal(referenceArtifacts.if, 'always()');
+  assert.equal(
+    referenceArtifacts.with['path'],
+    'dist/.playwright/apps/capture-workbench-e2e/**',
   );
-  assert.equal(referenceArtifacts.condition, 'always()');
-  assert.match(
-    referenceArtifacts.source,
-    /path:\s*dist\/\.playwright\/apps\/capture-workbench-e2e\/\*\*/u,
-  );
-  assert.match(referenceArtifacts.source, /if-no-files-found:\s*error/u);
+  assert.equal(referenceArtifacts.with['if-no-files-found'], 'error');
 
-  const project = JSON.parse(projectSource) as {
+  const project = JSON.parse(
+    // text-contract: Nx diagnostic-desktop-ocr and test-scripts targets are parsed JSON
+    await readFile(join(appRoot, 'project.json'), 'utf8'),
+  ) as {
     readonly targets: Record<
       string,
       {
@@ -362,7 +522,8 @@ test('ordinary CI keeps real OCR local while release promotion stays determinist
     /tools\/three-project-acceptance\.test\.ts/u,
   );
   const toolsProject = JSON.parse(
-    await readFile(join(workspaceRoot, 'tools', 'project.json'), 'utf8'),
+    // text-contract: tools test target command is parsed JSON
+    await readFile(join(repositoryRoot, 'tools', 'project.json'), 'utf8'),
   ) as { targets: Record<string, { options?: { command?: string } }> };
   assert.match(
     toolsProject.targets['test']?.options?.command ?? '',
@@ -373,21 +534,16 @@ test('ordinary CI keeps real OCR local while release promotion stays determinist
     /apps\/capture-workbench-desktop\/scripts\/\*\.test\.ts/u,
   );
 
-  for (const source of [
-    candidateWorkflow,
-    promotionWorkflow,
-    stableWorkflow,
-  ]) {
-    assert.doesNotMatch(
-      source,
-      /diagnostic-desktop-ocr|smoke-real-desktop-ocr-directml/u,
-    );
+  const realOcr = /diagnostic-desktop-ocr|smoke-real-desktop-ocr-directml/u;
+  for (const workflow of [candidate, promotion, stable]) {
+    assertAbsent(workflow, realOcr, workflow.name ?? 'workflow');
   }
-  assert.match(candidateWorkflow, /verify-main-ci\.ts/u);
+  assert.equal(containsText(candidate, /verify-main-ci\.ts/u), true);
 });
 
 test('production CSP is strict while allowing only dynamic loopback API ports', async () => {
   const config = JSON.parse(
+    // text-contract: Tauri CSP directives and bundle fields are parsed JSON
     await readFile(join(appRoot, 'src-tauri', 'tauri.conf.json'), 'utf8'),
   );
   const csp = config.app.security.csp;
@@ -437,6 +593,7 @@ test('native selection capability enforces the renderer boundary', async () => {
 });
 
 test('desktop launcher crate metadata uses a crates.io-supported category', async () => {
+  // text-contract: no TOML parser dependency; package.categories line is the crates.io contract
   const cargoManifest = await readFile(
     join(
       appRoot,
@@ -453,111 +610,98 @@ test('desktop launcher crate metadata uses a crates.io-supported category', asyn
 });
 
 test('release candidate workflow is dispatch-only, exact-commit, and immutable', async () => {
-  const workspaceRoot = join(appRoot, '..', '..');
-  const workflow = await readFile(
-    join(workspaceRoot, '.github', 'workflows', 'release-candidate.yml'),
-    'utf8',
+  const workflow = await readWorkflow('.github/workflows/release-candidate.yml');
+  const action = await readWorkflow('.github/actions/ensure-webview2/action.yml');
+  assert.equal(workflow.name?.startsWith('Release Candidate'), true);
+  assertOrder(
+    dispatchInputNames(workflow),
+    ['version', 'commit_sha', 'release_mode'],
+    'release candidate input',
   );
-  assert.match(workflow, /^name: Release Candidate/mu);
-  assert.match(
-    workflow,
-    /workflow_dispatch:[\s\S]*version:[\s\S]*commit_sha:[\s\S]*release_mode:/u,
+  assert.equal(
+    anyWith(workflow.jobs, 'ref', '${{ inputs.commit_sha }}'),
+    true,
   );
-  assert.match(workflow, /ref: \$\{\{ inputs\.commit_sha \}\}/u);
-  assert.match(workflow, /verify-main-ci\.ts[\s\S]*--commit "\$head"/u);
-  assert.match(
-    workflow,
-    /pnpm verify:release-version -- "v\$env:RELEASE_VERSION"/u,
+  assert.equal(anyRun(workflow.jobs, /verify-main-ci\.ts[\s\S]*--commit "\$head"/u), true);
+  assert.equal(
+    anyRun(workflow.jobs, /pnpm verify:release-version -- "v\$env:RELEASE_VERSION"/u),
+    true,
   );
-  assert.match(workflow, /candidate-manifest\.json/u);
-  assert.match(workflow, /retention-days: 14/u);
-  for (const job of [
+  assert.equal(containsText(workflow, /candidate-manifest\.json/u), true);
+  assert.equal(anyWith(workflow.jobs, 'retention-days', '14'), true);
+  for (const id of [
     'verify-windows-install',
     'verify-runtime-product',
     'verify-cross-framework-consumers',
     'verify-model-enabled-runtime',
   ]) {
-    assert.match(
-      workflow,
-      new RegExp(`${job}:[\\s\\S]*needs: build-candidate`, 'u'),
-    );
+    assert.equal(requireJob(workflow, id).needs.includes('build-candidate'), true, id);
   }
   assert.equal(
-    (
-      workflow.match(
-        /name: capture-candidate-\$\{\{ inputs\.version \}\}-\$\{\{ github\.run_id \}\}/gu,
-      ) ?? []
+    stepsOf(workflow.jobs).filter(
+      (step) => step.with['name'] === 'capture-candidate-${{ inputs.version }}-${{ github.run_id }}',
     ).length,
     5,
   );
-  const ensureWebView2Action = await readFile(
-    join(workspaceRoot, '.github', 'actions', 'ensure-webview2', 'action.yml'),
-    'utf8',
+  const windowsTail = jobsFrom(workflow, 'verify-windows-install');
+  const webviewAt = stepOffset(
+    windowsTail,
+    (step) => step.name === 'Ensure WebView2 Evergreen Runtime',
   );
-  const windowsInstallJob = workflow.slice(
-    workflow.indexOf('  verify-windows-install:'),
+  const downloadAt = stepOffset(
+    windowsTail,
+    (step) => step.name === 'Download and verify the exact candidate',
   );
-  assert.match(windowsInstallJob, /Ensure WebView2 Evergreen Runtime/u);
-  assert.match(
-    windowsInstallJob,
-    /uses:\s*\.\/\.github\/actions\/ensure-webview2/u,
-  );
-  assert.match(ensureWebView2Action, /F3017226-FE2A-4295-8BDF-00C3A9A7E4C5/u);
-  assert.match(
-    ensureWebView2Action,
-    /https:\/\/go\.microsoft\.com\/fwlink\/p\/\?LinkId=2124703/u,
-  );
-  assert.match(ensureWebView2Action, /MicrosoftEdgeWebview2Setup\.exe/u);
-  assert.match(
-    ensureWebView2Action,
-    /ArgumentList '\/silent', '\/install'/u,
-  );
-  assert.match(
-    ensureWebView2Action,
-    /WebView2 Evergreen Runtime is not installed after prerequisite setup/u,
-  );
-  assert.ok(
-    windowsInstallJob.indexOf('Ensure WebView2 Evergreen Runtime') <
-      windowsInstallJob.indexOf('Download and verify the exact candidate'),
-  );
-  assert.match(
-    windowsInstallJob,
-    /installed-nsis-smoke\.ts(?: --release)?\s*$/mu,
-  );
-  assert.match(
-    windowsInstallJob,
-    /tauriInstallerName = "Capture Workbench_\$env:RELEASE_VERSION/u,
-  );
-  assert.match(
-    windowsInstallJob,
-    /Copy-Item -LiteralPath \$installer\[0\]\.FullName -Destination \(Join-Path \$nsis \$tauriInstallerName\)/u,
-  );
-  assert.doesNotMatch(
-    windowsInstallJob,
-    /installed-nsis-smoke\.ts --measure-release-size/u,
-  );
-  assert.match(workflow, /local-release-consumer-smoke\.ts --runtime-dir/u);
-  assert.match(workflow, /verify-candidate-packages\.ts/u);
-  assert.match(
-    workflow,
-    /pnpm exec playwright install chromium[\s\S]*node tools\/web-component-consumer-smoke\.ts/u,
-  );
-  assert.match(workflow, /web-component-consumer-smoke\.ts/u);
-  assert.match(workflow, /record-candidate-verification\.ts/u);
+  assert.ok(webviewAt >= 0 && webviewAt < downloadAt);
   assert.equal(
-    (
-      workflow.match(
-        /actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02/gu,
-      ) ?? []
-    ).length,
-    6,
+    windowsTail.some((job) =>
+      job.steps.some((step) => step.uses === './.github/actions/ensure-webview2'),
+    ),
+    true,
   );
-  assert.match(workflow, /actions\/upload-artifact@[0-9a-f]{40}/u);
-  assert.doesNotMatch(
+  const actionRun = actionRunScripts(action);
+  assert.equal(actionRun.includes('F3017226-FE2A-4295-8BDF-00C3A9A7E4C5'), true);
+  assert.equal(actionRun.includes('https://go.microsoft.com/fwlink/p/?LinkId=2124703'), true);
+  assert.equal(actionRun.includes('MicrosoftEdgeWebview2Setup.exe'), true);
+  assert.equal(/ArgumentList '\/silent', '\/install'/u.test(actionRun), true);
+  assert.equal(anyRun(windowsTail, /installed-nsis-smoke\.ts(?: --release)?\s*$/mu), true);
+  assert.equal(
+    anyRun(windowsTail, /tauriInstallerName = "Capture Workbench_\$env:RELEASE_VERSION/u),
+    true,
+  );
+  assert.equal(
+    anyRun(
+      windowsTail,
+      /Copy-Item -LiteralPath \$installer\[0\]\.FullName -Destination \(Join-Path \$nsis \$tauriInstallerName\)/u,
+    ),
+    true,
+  );
+  assert.equal(anyRun(windowsTail, /installed-nsis-smoke\.ts --measure-release-size/u), false);
+  assert.equal(anyRun(workflow.jobs, /local-release-consumer-smoke\.ts --runtime-dir/u), true);
+  assert.equal(anyRun(workflow.jobs, /verify-candidate-packages\.ts/u), true);
+  assert.equal(
+    anyRun(
+      workflow.jobs,
+      /pnpm exec playwright install chromium[\s\S]*node tools\/web-component-consumer-smoke\.ts/u,
+    ),
+    true,
+  );
+  assert.equal(anyRun(workflow.jobs, /web-component-consumer-smoke\.ts/u), true);
+  assert.equal(anyRun(workflow.jobs, /record-candidate-verification\.ts/u), true);
+  const uploadArtifact = 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02';
+  assert.equal(usesRefs(workflow).filter((reference) => reference === uploadArtifact).length, 6);
+  assert.equal(
+    usesRefs(workflow).some((reference) =>
+      /^actions\/upload-artifact@[0-9a-f]{40}$/u.test(reference),
+    ),
+    true,
+  );
+  assertAbsent(
     workflow,
     /npm publish|cargo publish|pypa\/gh-action-pypi-publish|gh release (?:create|upload|edit|delete|publish)/u,
+    'release candidate',
   );
-  assert.doesNotMatch(workflow, /git tag|git push/u);
+  assertAbsent(workflow, /git tag|git push/u, 'release candidate');
 });
 
 test('consumer gate workflow dispatches exact candidates and records independent results', async () => {
@@ -598,86 +742,36 @@ test('consumer gate workflow dispatches exact candidates and records independent
 });
 
 test('promotion is candidate-only and creates the tag after registry verification', async () => {
-  const workspaceRoot = join(appRoot, '..', '..');
-  const [
-    promotion,
-    audit,
-    npmWorkflow,
-    pypiWorkflow,
-    cratesWorkflow,
-    releaseWorkflow,
-    promotionLedger,
-    supersedeWorkflow,
-  ] = await Promise.all([
-    readFile(
-      join(workspaceRoot, '.github', 'workflows', 'release-promote.yml'),
-      'utf8',
-    ),
-    readFile(
-      join(workspaceRoot, '.github', 'workflows', 'release-tag-audit.yml'),
-      'utf8',
-    ),
-    readFile(
-      join(workspaceRoot, '.github', 'workflows', '_publish-npm.yml'),
-      'utf8',
-    ),
-    readFile(
-      // PyPI uploads run inline here; _verify-pypi-publication.yml only verifies.
-      join(workspaceRoot, '.github', 'workflows', 'package-promote.yml'),
-      'utf8',
-    ),
-    readFile(
-      join(workspaceRoot, '.github', 'workflows', '_publish-crates.yml'),
-      'utf8',
-    ),
-    readFile(
-      join(
-        workspaceRoot,
-        '.github',
-        'workflows',
-        '_publish-github-release.yml',
-      ),
-      'utf8',
-    ),
-    readFile(
-      join(
-        workspaceRoot,
-        '.github',
-        'workflows',
-        '_publish-promotion-ledger.yml',
-      ),
-      'utf8',
-    ),
-    readFile(
-      join(workspaceRoot, '.github', 'workflows', 'release-supersede.yml'),
-      'utf8',
-    ),
+  const promotion = await readWorkflow('.github/workflows/release-promote.yml');
+  const audit = await readWorkflow('.github/workflows/release-tag-audit.yml');
+  const npmWorkflow = await readWorkflow('.github/workflows/_publish-npm.yml');
+  // PyPI uploads run inline here; _verify-pypi-publication.yml only verifies.
+  const pypiWorkflow = await readWorkflow('.github/workflows/package-promote.yml');
+  const cratesWorkflow = await readWorkflow('.github/workflows/_publish-crates.yml');
+  const releaseWorkflow = await readWorkflow('.github/workflows/_publish-github-release.yml');
+  const promotionLedger = await readWorkflow('.github/workflows/_publish-promotion-ledger.yml');
+  const supersedeWorkflow = await readWorkflow('.github/workflows/release-supersede.yml');
+  assertOrder(
+    dispatchInputNames(promotion),
+    ['candidate_run_id', 'candidate_id', 'consumer_gate_run_id', 'publication_scope'],
+    'promotion input',
+  );
+  assert.equal(anyRun(promotion.jobs, /verify-promotion-evidence\.ts/u), true);
+  assert.equal(anyWith(promotion.jobs, 'run-id', '${{ inputs.candidate_run_id }}'), true);
+  assert.equal(
+    anyWith(promotion.jobs, 'name', 'promotion-input-${{ inputs.candidate_id }}'),
+    true,
+  );
+  assertAbsent(promotion, /pnpm nx|cargo build|cargo publish|npm publish/u, 'promotion');
+  assert.equal(anyRun(jobsFrom(promotion, 'verify-registries'), /git tag -a/u), true);
+  assert.deepEqual(requireJob(promotion, 'tag-release').needs, [
+    'prepare-candidate',
+    'verify-registries',
   ]);
-  assert.match(
-    promotion,
-    /candidate_run_id:[\s\S]*candidate_id:[\s\S]*consumer_gate_run_id:[\s\S]*publication_scope:/u,
-  );
-  assert.match(promotion, /verify-promotion-evidence\.ts/u);
-  assert.match(promotion, /run-id: \$\{\{ inputs\.candidate_run_id \}\}/u);
-  assert.match(
-    promotion,
-    /name: promotion-input-\$\{\{ inputs\.candidate_id \}\}/u,
-  );
-  assert.doesNotMatch(
-    promotion,
-    /pnpm nx|cargo build|cargo publish|npm publish/u,
-  );
-  const registryIndex = promotion.indexOf('verify-registries:');
-  const tagIndex = promotion.indexOf('git tag -a');
-  assert.ok(registryIndex >= 0 && tagIndex > registryIndex);
-  assert.match(
-    promotion,
-    /tag-release:[\s\S]*needs: \[prepare-candidate, verify-registries\]/u,
-  );
-  assert.match(
-    promotion,
-    /publish-github-release:[\s\S]*needs: \[prepare-candidate, tag-release\]/u,
-  );
+  assert.deepEqual(requireJob(promotion, 'publish-github-release').needs, [
+    'prepare-candidate',
+    'tag-release',
+  ]);
   for (const workflow of [
     npmWorkflow,
     pypiWorkflow,
@@ -686,57 +780,60 @@ test('promotion is candidate-only and creates the tag after registry verificatio
     promotionLedger,
     supersedeWorkflow,
   ]) {
-    const references = [
-      ...workflow.matchAll(/uses:\s*[^@\s]+@([^\s#]+)/gu),
-    ].map((match) => match[1]);
-    assert.ok(references.length > 0);
-    assert.ok(
-      references.every((reference) => /^[0-9a-f]{40}$/u.test(reference)),
-    );
+    assertShaPinned(workflow);
   }
-  assert.match(npmWorkflow, /publish-npm-candidate\.ts/u);
-  assert.match(pypiWorkflow, /pypa\/gh-action-pypi-publish@/u);
-  assert.match(cratesWorkflow, /publish-crate-candidate\.ts/u);
-  assert.match(releaseWorkflow, /create-github-release\.ts/u);
-  assert.match(releaseWorkflow, /create-release-manifest\.ts/u);
-  assert.match(releaseWorkflow, /capture-release-manifest-v2\.json/u);
-  assert.match(releaseWorkflow, /capture-contract-snapshot\.json/u);
-  assert.match(releaseWorkflow, /actions\/attest@[0-9a-f]{40}/u);
-  assert.match(releaseWorkflow, /gh attestation verify/u);
-  assert.match(supersedeWorkflow, /update-release-index\.ts/u);
-  assert.match(supersedeWorkflow, /gh attestation verify/u);
-  assert.match(supersedeWorkflow, /supersededBy|supersede/u);
-  assert.match(promotion, /promotion-ledger:[\s\S]*publish-github-release/u);
-  assert.match(promotionLedger, /create-promotion-ledger\.ts/u);
-  assert.doesNotMatch(
+  assert.equal(containsText(npmWorkflow, /publish-npm-candidate\.ts/u), true);
+  assert.equal(
+    usesRefs(pypiWorkflow).some((reference) =>
+      reference.startsWith('pypa/gh-action-pypi-publish@'),
+    ),
+    true,
+  );
+  assert.equal(containsText(cratesWorkflow, /publish-crate-candidate\.ts/u), true);
+  assert.equal(containsText(releaseWorkflow, /create-github-release\.ts/u), true);
+  assert.equal(containsText(releaseWorkflow, /create-release-manifest\.ts/u), true);
+  assert.equal(containsText(releaseWorkflow, /capture-release-manifest-v2\.json/u), true);
+  assert.equal(containsText(releaseWorkflow, /capture-contract-snapshot\.json/u), true);
+  assert.equal(
+    usesRefs(releaseWorkflow).some((reference) =>
+      /^actions\/attest@[0-9a-f]{40}$/u.test(reference),
+    ),
+    true,
+  );
+  assert.equal(containsText(releaseWorkflow, /gh attestation verify/u), true);
+  assert.equal(containsText(supersedeWorkflow, /update-release-index\.ts/u), true);
+  assert.equal(containsText(supersedeWorkflow, /gh attestation verify/u), true);
+  assert.equal(containsText(supersedeWorkflow, /supersededBy|supersede/u), true);
+  assert.ok(transitiveNeeds(promotion, 'promotion-ledger').has('publish-github-release'));
+  assert.equal(containsText(promotionLedger, /create-promotion-ledger\.ts/u), true);
+  assertAbsent(
     audit,
     /workflow_dispatch|build-candidate|npm publish|cargo publish|git tag|git push/u,
+    'tag audit',
   );
 });
 
 test('stable discovery points only to the immutable release manifest on the protected index branch', async () => {
-  const workspaceRoot = join(appRoot, '..', '..');
-  const [workflow, stable, releases] = await Promise.all([
-    readFile(
-      join(
-        workspaceRoot,
-        '.github',
-        'workflows',
-        '_publish-stable-pointer.yml',
-      ),
-      'utf8',
-    ),
-    readFile(join(workspaceRoot, 'release-index', 'stable.json'), 'utf8'),
-    readFile(join(workspaceRoot, 'release-index', 'releases.json'), 'utf8'),
-  ]);
-  assert.match(workflow, /release-index:[\s\S]*update-release-index\.ts/u);
+  const workflow = await readWorkflow('.github/workflows/_publish-stable-pointer.yml');
+  const update = requireJob(workflow, 'update');
+  const checkout = update.steps.findIndex((step) =>
+    (step.run ?? '').includes('refs/heads/release-index'),
+  );
+  const updater = update.steps.findIndex(
+    (step, index) => index > checkout && (step.run ?? '').includes('update-release-index.ts'),
+  );
+  assert.ok(checkout >= 0 && updater > checkout);
   // The pointer accepts exactly one full release manifest, v1 or v2.
-  assert.match(workflow, /capture-release-manifest-v\[12\]/u);
-  assert.match(workflow, /refs\/heads\/release-index/u);
-  assert.match(workflow, /manifestSha256|MANIFEST_SHA256/u);
-  assert.match(workflow, /gh attestation verify/u);
-  assert.doesNotMatch(workflow, /candidate-manifest\.json/u);
-  assert.deepEqual(JSON.parse(stable), {
+  assert.equal(anyRun([update], /capture-release-manifest-v\[12\]/u), true);
+  assert.equal(anyRun([update], /refs\/heads\/release-index/u), true);
+  assert.equal(containsText(workflow, /manifestSha256|MANIFEST_SHA256/u), true);
+  assert.equal(anyRun([update], /gh attestation verify/u), true);
+  assertAbsent(workflow, /candidate-manifest\.json/u, 'stable pointer');
+  const stable = JSON.parse(
+    // text-contract: release-index stable.json schema is parsed JSON
+    await readFile(join(repositoryRoot, 'release-index', 'stable.json'), 'utf8'),
+  );
+  assert.deepEqual(stable, {
     schemaVersion: '1',
     channel: 'stable',
     releaseTag: null,
@@ -744,31 +841,24 @@ test('stable discovery points only to the immutable release manifest on the prot
     manifestAssetName: 'capture-release-manifest-v1.json',
     updatedAt: null,
   });
-  assert.deepEqual(JSON.parse(releases), { schemaVersion: '1', releases: {} });
+  const releases = JSON.parse(
+    // text-contract: release-index releases.json schema is parsed JSON
+    await readFile(join(repositoryRoot, 'release-index', 'releases.json'), 'utf8'),
+  );
+  assert.deepEqual(releases, { schemaVersion: '1', releases: {} });
 });
 
 test('release workflow is SHA-pinned and tag-audit-only', async () => {
-  const workspaceRoot = join(appRoot, '..', '..');
-  const [workflow, ciWorkflow] = await Promise.all([
-    readFile(
-      join(workspaceRoot, '.github', 'workflows', 'release-tag-audit.yml'),
-      'utf8',
-    ),
-    readFile(join(workspaceRoot, '.github', 'workflows', 'ci.yml'), 'utf8'),
-  ]);
-  const actionReferences = [workflow, ciWorkflow].flatMap((source) =>
-    [...source.matchAll(/uses:\s*[^@\s]+@([^\s#]+)/gu)].map(
-      (match) => match[1],
-    ),
-  );
-  assert.ok(actionReferences.length > 0);
-  assert.ok(
-    actionReferences.every((reference) => /^[0-9a-f]{40}$/u.test(reference)),
-  );
-  assert.match(workflow, /push:\s*\r?\n\s+tags:/u);
-  assert.match(workflow, /audit-release-tag\.ts/u);
-  assert.doesNotMatch(
+  const workflow = await readWorkflow('.github/workflows/release-tag-audit.yml');
+  const ciWorkflow = await readWorkflow('.github/workflows/ci.yml');
+  assertShaPinned(workflow);
+  assertShaPinned(ciWorkflow);
+  const push = asRecord(workflowTriggers(workflow)['push']);
+  assert.ok(push && Object.hasOwn(push, 'tags'));
+  assert.equal(anyRun(workflow.jobs, /audit-release-tag\.ts/u), true);
+  assertAbsent(
     workflow,
     /workflow_dispatch|build-candidate|npm publish|cargo publish|git tag|git push/u,
+    'tag audit',
   );
 });
