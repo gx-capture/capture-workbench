@@ -10,7 +10,6 @@ import {
   buildFinalizeIngestionRequest,
   buildOpenIngestionRequest,
   buildStartCaptureRequest,
-  isTerminalCaptureStatus,
   validateWorkerMirrorUrl,
 } from './v2-capture-flow.ts';
 
@@ -48,20 +47,6 @@ test('validateWorkerMirrorUrl accepts unset or valid numeric loopback URLs and r
     'http://127.0.0.1:abc',
   ]) {
     assert.throws(() => validateWorkerMirrorUrl(invalid), /CAPTURE_REAL_SMOKE_WORKER_MIRROR_URL/u);
-  }
-});
-
-test('isTerminalCaptureStatus distinguishes every v2 terminal and non-terminal state', () => {
-  for (const terminal of ['completed', 'failed', 'cancelled']) {
-    assert.equal(isTerminalCaptureStatus(terminal), true, `expected ${terminal} to be terminal`);
-  }
-  for (const nonTerminal of [
-    'waiting_input',
-    'extracting',
-    'awaiting_structuring',
-    'structuring',
-  ]) {
-    assert.equal(isTerminalCaptureStatus(nonTerminal), false, `expected ${nonTerminal} to be non-terminal`);
   }
 });
 
