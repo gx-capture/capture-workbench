@@ -25,6 +25,7 @@ from capture_runtime.ocr.infrastructure.ocr_alignment import (
     AlignmentContractError,
     AlignmentRecord,
 )
+from capture_runtime.ocr.infrastructure.ocr_composite_regions import CompositeSplit
 from capture_runtime.ocr.infrastructure.ocr_execution_evidence import (
     OcrExecutionEvidence,
     OcrExecutionEvidenceAdapter,
@@ -39,6 +40,7 @@ from capture_runtime.ocr.infrastructure.ocr_execution_proof import (
     OcrPipelineConstructionProofV1,
 )
 from capture_runtime.ocr.infrastructure.ocr_paddle_normalization import (
+    PaddleNormalizedResult,
     PaddleResultNormalizationError,
     compose_aligned_regions,
     normalize_paddle_results,
@@ -68,7 +70,10 @@ from capture_runtime.ocr.infrastructure.ocr_profile import (
     load_profile_spec,
     validate_model_artifacts,
 )
-from capture_runtime.ocr.infrastructure.ocr_region_lineage import validate_region_sources
+from capture_runtime.ocr.infrastructure.ocr_region_lineage import (
+    RegionSource,
+    validate_region_sources,
+)
 from capture_runtime.ocr.infrastructure.ocr_vertical_routing import (
     PageRoute,
     VerticalLayoutError,
@@ -604,18 +609,10 @@ class OnnxOcrAdapter:
             raise replacement from error
         result_failure_code = "ocr_provenance_failed"
         try:
-            if self._model_digest is None:
-                self._model_digest = directory_digest(
-                    self.model_dir, TEXT_RECOGNITION_REQUIRED_MODEL_FILES
-                )
-            raster_width, raster_height = _png_dimensions(image_png)
+            raster_width, raster_height = self._page_raster(image_png)
             if alignment_records is not None:
                 result_failure_code = "ocr_composite_split_failed"
-                results = paddle_results_sequence(results)
-                if len(results) != 1 or any(record.page_index != 0 for record in alignment_records):
-                    raise AlignmentContractError(
-                        "OCR alignment requires the canonical single-PNG, single-result path."
-                    )
+                results = self._canonical_alignment_results(results, alignment_records)
             normalized = normalize_paddle_results(
                 results,
                 raster_width=raster_width,
@@ -626,59 +623,23 @@ class OnnxOcrAdapter:
                 normalized, alignment_records, raster_width, raster_height
             )
             result_failure_code = "ocr_reading_order_failed"
-            reading_plan = self._order_regions.execute(
-                layout_regions, raw_source_slots=normalized.source_slots if not splits else None
-            )
-            regions = tuple(layout_regions[index] for index in reading_plan.order)
-            ordered_sources = tuple(sources[index] for index in reading_plan.order)
-            validate_region_sources(
-                normalized.regions, normalized.source_slots, regions, ordered_sources
-            )
-            text = reading_plan.text if reading_plan.applied or splits else normalized.text
-            layout_evidence: OcrLayoutEvidence | None = OcrLayoutEvidence(
-                reading_plan,
-                ordered_sources,
-                splits,
-                normalized.regions,
-                normalized.source_slots,
+            regions, text, layout_evidence, reading_plan = self._ordered_layout(
+                layout_regions, sources, splits, normalized
             )
             result_failure_code = "ocr_vertical_reader_failed"
-            page_route, vertical_regions = self._read_vertical_page(
-                image_png, normalized.regions, reading_plan
+            page_route, regions, text, layout_evidence = self._vertical_page(
+                image_png,
+                normalized.regions,
+                reading_plan,
+                (regions, text, layout_evidence),
             )
-            if vertical_regions is not None:
-                regions = vertical_regions
-                text = "\n".join(region.text for region in regions)
-                layout_evidence = None
             result_failure_code = "ocr_provenance_failed"
-            return OcrTextResult(
-                text=text,
-                device=self._device,
-                model=self._profile.model,
-                digest=self._model_digest,
-                warning=self._warning,
-                regions=regions,
-                raster_width=raster_width,
-                raster_height=raster_height,
-                region_confidences=tuple(
-                    region.confidence for region in regions if region.confidence is not None
-                ),
-                profile_id=self._profile.profile_id,
-                profile_spec_sha256=self._profile.profile_spec_sha256,
-                layout_evidence=layout_evidence,
-                page_route=page_route,
-                provenance=None
-                if evidence_pending
-                else OcrProvenance(
-                    status="resolved",
-                    engine="text-recognition",
-                    model=self._profile.model,
-                    model_digest=self._model_digest,
-                    device=self._device,
-                    profile_id=self._profile.profile_id,
-                    profile_spec_sha256=self._profile.profile_spec_sha256,
-                ),
-                execution_evidence_pending=evidence_pending,
+            return self._page_result(
+                text,
+                regions,
+                (raster_width, raster_height),
+                (layout_evidence, page_route),
+                evidence_pending,
             )
         except PaddleResultNormalizationError as error:
             self._report_stage(ocr_stage_failure("normalize", error))
@@ -697,6 +658,111 @@ class OnnxOcrAdapter:
                     cleanup_error=cleanup_error,
                 ) from error
             raise
+
+    def _page_raster(self, image_png: bytes) -> tuple[int, int] | tuple[None, None]:
+        # An adopted session already has a digest; this page must not replace it.
+        if self._model_digest is None:
+            self._model_digest = directory_digest(
+                self.model_dir, TEXT_RECOGNITION_REQUIRED_MODEL_FILES
+            )
+        return _png_dimensions(image_png)
+
+    def _canonical_alignment_results(
+        self, results: Any, alignment_records: tuple[AlignmentRecord, ...]
+    ) -> list[Any]:
+        sequenced = paddle_results_sequence(results)
+        if len(sequenced) != 1 or any(record.page_index != 0 for record in alignment_records):
+            raise AlignmentContractError(
+                "OCR alignment requires the canonical single-PNG, single-result path."
+            )
+        return sequenced
+
+    def _ordered_layout(
+        self,
+        layout_regions: tuple[OcrRegion, ...],
+        sources: tuple[RegionSource, ...],
+        splits: tuple[CompositeSplit, ...],
+        normalized: PaddleNormalizedResult,
+    ) -> tuple[tuple[OcrRegion, ...], str, OcrLayoutEvidence | None, ReadingPlan]:
+        reading_plan = self._order_regions.execute(
+            layout_regions, raw_source_slots=normalized.source_slots if not splits else None
+        )
+        regions = tuple(layout_regions[index] for index in reading_plan.order)
+        ordered_sources = tuple(sources[index] for index in reading_plan.order)
+        validate_region_sources(
+            normalized.regions, normalized.source_slots, regions, ordered_sources
+        )
+        text = reading_plan.text if reading_plan.applied or splits else normalized.text
+        return (
+            regions,
+            text,
+            OcrLayoutEvidence(
+                reading_plan,
+                ordered_sources,
+                splits,
+                normalized.regions,
+                normalized.source_slots,
+            ),
+            reading_plan,
+        )
+
+    def _vertical_page(
+        self,
+        image_png: bytes,
+        first_pass: tuple[OcrRegion, ...],
+        reading_plan: ReadingPlan,
+        ordered: tuple[tuple[OcrRegion, ...], str, OcrLayoutEvidence | None],
+    ) -> tuple[PageRoute | None, tuple[OcrRegion, ...], str, OcrLayoutEvidence | None]:
+        regions, text, layout_evidence = ordered
+        page_route, vertical_regions = self._read_vertical_page(image_png, first_pass, reading_plan)
+        if vertical_regions is not None:
+            regions = vertical_regions
+            text = "\n".join(region.text for region in regions)
+            layout_evidence = None
+        return page_route, regions, text, layout_evidence
+
+    def _page_result(
+        self,
+        text: str,
+        regions: tuple[OcrRegion, ...],
+        raster: tuple[int | None, int | None],
+        layout: tuple[OcrLayoutEvidence | None, PageRoute | None],
+        evidence_pending: bool,
+    ) -> OcrTextResult:
+        raster_width, raster_height = raster
+        layout_evidence, page_route = layout
+        digest = self._model_digest
+        # _page_raster cached the digest before this page was assembled.
+        assert digest is not None
+        return OcrTextResult(
+            text=text,
+            device=self._device,
+            model=self._profile.model,
+            digest=digest,
+            warning=self._warning,
+            regions=regions,
+            raster_width=raster_width,
+            raster_height=raster_height,
+            region_confidences=tuple(
+                region.confidence for region in regions if region.confidence is not None
+            ),
+            profile_id=self._profile.profile_id,
+            profile_spec_sha256=self._profile.profile_spec_sha256,
+            layout_evidence=layout_evidence,
+            page_route=page_route,
+            provenance=None
+            if evidence_pending
+            else OcrProvenance(
+                status="resolved",
+                engine="text-recognition",
+                model=self._profile.model,
+                model_digest=digest,
+                device=self._device,
+                profile_id=self._profile.profile_id,
+                profile_spec_sha256=self._profile.profile_spec_sha256,
+            ),
+            execution_evidence_pending=evidence_pending,
+        )
 
     def _read_vertical_page(
         self,
