@@ -31,7 +31,7 @@ function runs(command: ShellCommand, ...prefix: string[]): boolean {
 }
 
 function hasFlag(command: ShellCommand, flag: string): boolean {
-  return command.tokens.includes(flag);
+  return command.tokens.some((token) => token === flag || token.startsWith(`${flag}=`));
 }
 
 const gates: readonly Gate[] = [
@@ -52,6 +52,8 @@ const gates: readonly Gate[] = [
     matches: (command) =>
       runs(command, 'node', 'tools/code-complexity-gate.ts') &&
       hasFlag(command, '--ci') &&
+      // A run that leaves out a tool (ESLint, Ruff or Clippy) is not the gate.
+      !hasFlag(command, '--without') &&
       flagValue(command, '--clippy-when-changed-since') === 'origin/main',
   },
   {
@@ -77,11 +79,22 @@ function commandsOf(job: WorkflowJob): readonly ShellCommand[] {
   return job.steps.flatMap((step) => commandsIn(step.run ?? ''));
 }
 
+function rawJob(jobId: string): Record<string, unknown> {
+  const jobs = (workflow.document as { jobs: Record<string, Record<string, unknown>> }).jobs;
+  return jobs[jobId] ?? {};
+}
+
 function rawSteps(jobId: string): readonly Record<string, unknown>[] {
-  const jobs = (workflow.document as { jobs: Record<string, { steps?: unknown }> }).jobs;
-  const steps = jobs[jobId]?.steps;
+  const steps = rawJob(jobId).steps;
   return Array.isArray(steps) ? (steps as Record<string, unknown>[]) : [];
 }
+
+/** PowerShell variable assignments are settings, not commands. */
+function isAssignment(command: ShellCommand): boolean {
+  return command.tokens[0]?.startsWith('$') === true && command.tokens[1] === '=';
+}
+
+const textOnlyReport = 'pnpm run text-only-tests:report';
 
 test('pull requests run the workspace gates in their own job beside the affected-project checks', () => {
   const checks = requireJob(workflow, 'checks');
@@ -104,14 +117,31 @@ test('the workspace-gates job runs every gate with its CI flags, unconditionally
     assert.equal(commands.filter(gate.matches).length, 1, gate.name);
   }
   // Only the advisory text-only report may continue on error; no gate step is conditional.
+  assert.equal(rawJob('workspace-gates')['continue-on-error'], undefined);
   for (const step of gatesJob.steps) assert.equal(step.if, undefined, step.name);
+  assert.equal(commands.filter((command) => command.text === textOnlyReport).length, 1);
   for (const step of rawSteps('workspace-gates')) {
     if (step['continue-on-error'] === undefined) continue;
     assert.deepEqual(
       commandsIn(String(step.run ?? '')).map((command) => command.text),
-      ['pnpm run text-only-tests:report'],
+      [textOnlyReport],
       String(step.name),
     );
+  }
+});
+
+test('a workspace-gates step with several gates stops on the first failing one', () => {
+  const gatesJob = requireJob(workflow, 'workspace-gates');
+  for (const step of gatesJob.steps) {
+    const commands = commandsIn(step.run ?? '');
+    const gateCommands = commands.filter((command) => gates.some((gate) => gate.matches(command)));
+    if (gateCommands.length < 2) continue;
+    assert.equal(step.shell, 'pwsh', step.name);
+    assert.ok(
+      commands.some((command) => command.text === '$PSNativeCommandUseErrorActionPreference = $true'),
+      step.name,
+    );
+    assert.equal(commands.filter((command) => !isAssignment(command)).length, gateCommands.length, step.name);
   }
 });
 
@@ -119,17 +149,24 @@ test('the workspace-gates job sees origin/main and the toolchains its gates use'
   const gatesJob = requireJob(workflow, 'workspace-gates');
   const checkout = gatesJob.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkout?.with['fetch-depth'], '0');
-  assert.ok(gatesJob.steps.some((step) => step.uses?.startsWith('astral-sh/setup-uv@')));
-  assert.ok(
-    commandsOf(gatesJob).some((command) => runs(command, 'rustup', 'component', 'add', 'clippy')),
-  );
-  const installAt = gatesJob.steps.findIndex((step) =>
-    commandsIn(step.run ?? '').some((command) => runs(command, 'pnpm', 'install', '--frozen-lockfile')),
-  );
   const firstGateAt = gatesJob.steps.findIndex((step) =>
     commandsIn(step.run ?? '').some((command) => gates.some((gate) => gate.matches(command))),
   );
-  assert.ok(installAt >= 0 && installAt < firstGateAt);
+  assert.ok(firstGateAt >= 0);
+  const usesAt = (action: string): number =>
+    gatesJob.steps.findIndex((step) => step.uses?.startsWith(`${action}@`));
+  const runsAt = (...prefix: string[]): number =>
+    gatesJob.steps.findIndex((step) => commandsIn(step.run ?? '').some((command) => runs(command, ...prefix)));
+  const setup: Record<string, number> = {
+    checkout: usesAt('actions/checkout'),
+    pnpm: usesAt('pnpm/action-setup'),
+    node: usesAt('actions/setup-node'),
+    uv: usesAt('astral-sh/setup-uv'),
+    'MSVC target': runsAt('rustup', 'target', 'add', 'x86_64-pc-windows-msvc'),
+    clippy: runsAt('rustup', 'component', 'add', 'clippy'),
+    install: runsAt('pnpm', 'install', '--frozen-lockfile'),
+  };
+  for (const [name, at] of Object.entries(setup)) assert.ok(at >= 0 && at < firstGateAt, name);
 });
 
 test('the affected-project checks do not run the workspace gates a second time', () => {
