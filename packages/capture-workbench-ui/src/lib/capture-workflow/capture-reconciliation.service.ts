@@ -361,10 +361,7 @@ export class CaptureReconciliationService {
     signal: AbortSignal,
   ): Observable<CaptureOperation> {
     return defer(() => client.cancelCapture(captureId, signal)).pipe(
-      catchError((error: unknown) => {
-        if (this.helpers.isAbortError(error)) return throwError(() => error);
-        return client.getCapture(captureId, signal);
-      }),
+      this.queryOperationOnUnknownWrite(client, captureId, signal),
       switchMap((operation) =>
         this.waitForTerminal(client, operation, signal),
       ),

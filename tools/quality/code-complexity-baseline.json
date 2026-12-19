@@ -417,7 +417,7 @@
     "rule": "max-lines",
     "file": "packages/capture-workbench-ui/src/lib/capture-workflow/capture-reconciliation.service.ts",
     "symbol": "<file>",
-    "value": 527
+    "value": 524
   },
   {
     "tool": "eslint",
