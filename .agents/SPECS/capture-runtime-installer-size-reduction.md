@@ -289,7 +289,7 @@ Required Nx and release targets:
 - `size-regression-check`
 
 Push CI on `main` runs the non-mutating boundary, package, desktop-product,
-and reference-flow gates (pull requests run only the quick `checks` job). CI uploads inventory, xref, and
+and reference-flow gates (pull requests run only the quick `checks` and `workspace-gates` jobs). CI uploads inventory, xref, and
 warnings with always/warn semantics, but it does not install or uninstall the
 NSIS candidate, emit canonical installed-size evidence, or run the strict size
 budget.

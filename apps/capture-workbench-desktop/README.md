@@ -233,7 +233,8 @@ the artifact root. The installed smoke creates them for each run;
 `dev:deterministic` creates them under `src-tauri/target/deterministic-qa/dev`.
 `capture-workbench-desktop:contract-consistency` checks that the fake's route
 table covers the native host's method/path calls, including parameterized
-routes. The pull-request `checks` job runs this gate.
+routes. CI's `installer` job (push to `main` and manual runs) runs this gate
+before it builds the installer.
 
 ## Opt-in real Ollama smoke
 
