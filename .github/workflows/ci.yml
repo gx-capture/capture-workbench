@@ -24,6 +24,8 @@ on:
       - 'nx.json'
       - 'tsconfig*.json'
       - 'eslint.config.*'
+      - 'lint-staged.config.*'
+      - '.husky/**'
       - '.prettierrc*'
       - '.prettierignore'
       - '.editorconfig'
@@ -70,7 +72,8 @@ jobs:
   # build runs the same check. Contract, architecture, dead-code and complexity
   # gates cover the whole workspace; the complexity gate's Clippy part runs
   # only when the pull request changes a Rust input (see its step), without
-  # building the installer. Packaging, engine workers, the desktop product
+  # building the installer. The text-only test report warns on changed tests
+  # and does not fail the job. Packaging, engine workers, the desktop product
   # and the reference flow run on main, where failures in those jobs surface.
   checks:
     if: github.event_name == 'pull_request'
@@ -164,6 +167,13 @@ jobs:
 
       - name: Check retired names
         run: node tools/retired-names-gate.ts --ci
+
+      # Advisory: a test that reads implementation or documentation text and
+      # asserts on the raw text. Findings are warnings. continue-on-error
+      # keeps a failure of the script itself from failing the pull request.
+      - name: Report text-only tests
+        continue-on-error: true
+        run: pnpm run text-only-tests:report
 
   # Published packages: TypeScript and Python clients, the sidecar
   # launcher crate, and the Angular Web Component package.

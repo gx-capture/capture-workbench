@@ -18,6 +18,7 @@
     "pinned-values:update": "node tools/pinned-values-gate.ts --update",
     "retired-names:check": "node tools/retired-names-gate.ts",
     "retired-names:update": "node tools/retired-names-gate.ts --update",
+    "text-only-tests:report": "node tools/text-only-test-report.ts",
     "dead-code:check": "node tools/dead-code-gate.ts",
     "dead-code:update": "node tools/dead-code-gate.ts --update",
     "code-complexity:check": "node tools/code-complexity-gate.ts",
@@ -28,6 +29,7 @@
     "architecture-exceptions:update": "node tools/architecture-exceptions-gate.ts --update",
     "kept-run-trees": "node tools/kept-run-trees.ts",
     "lint": "corepack pnpm nx run-many -t lint",
+    "prepare": "husky",
     "verify": "corepack pnpm run verify:workspace && corepack pnpm run verify:package && corepack pnpm run verify:smoke",
     "verify:workspace": "corepack pnpm nx run-many -t lint,typecheck,test,build,production-bundle-check,cargo-fmt-check,cargo-check,cargo-test,test-deterministic-runtime,test-scripts --parallel=false",
     "verify:affected": "corepack pnpm nx run capture-runtime:check-contracts && corepack pnpm nx run capture-workbench-ui:async-boundary-check && corepack pnpm nx affected -t classify-release-model-mode,python-version-check,typecheck,test,cargo-fmt-check,typecheck-scripts,test-scripts,test-deterministic-runtime,fake-runtime-routes,release-version-typecheck,python-candidate-index-typecheck,release-version-test,release-candidate-test,contract-impact-test,release-contract-test,consumer-gate-test,promotion-evidence-test,promotion-registry-test,release-manifest-test,release-index-test,python-candidate-index-test,production-bundle-check --base=origin/main && corepack pnpm nx affected -t lint --exclude=capture-tools --base=origin/main && corepack pnpm nx affected -t cargo-test --exclude=capture-workbench-desktop --base=origin/main",
@@ -91,9 +93,11 @@
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-playwright": "^1.8.3",
+    "husky": "^9.1.7",
     "jsdom": "^27.4.0",
     "jsonc-eslint-parser": "^2.4.2",
     "knip": "^6.44.1",
+    "lint-staged": "^17.7.0",
     "ng-packagr": "22.2.5",
     "nx": "24.0.3",
     "postcss": "^8.5.32",
@@ -103,7 +107,8 @@
     "typescript": "6.0.3",
     "typescript-eslint": "^8.72.1",
     "vite": "7.3.7",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "yaml": "~2.9.1"
   },
   "nx": {
     "includedScripts": []

@@ -304,6 +304,7 @@ test('capture-only child request is direct Node with no Nx or build command', ()
 
 test('package exposes a capture-only script without a cache flag or sibling runner', async () => {
   const packageJson = JSON.parse(
+    // text-contract: acceptance script command is a parsed package.json field
     await readFile(join(import.meta.dirname, '..', 'package.json'), 'utf8'),
   ) as { scripts?: Record<string, unknown> };
   const command = packageJson.scripts?.['acceptance:capture-workbench'];

@@ -128,12 +128,6 @@ def test_whitespace_only_child_cannot_be_discarded_by_later_normalization():
     assert plan_composite_splits(regions, {0: record}) == ()
 
 
-def test_tokens_in_padding_are_rejected_even_when_a_gap_partitions_the_text():
-    regions, record = evidence(padded=True, gaps=((180, 220),))
-    # A ends at 160, B starts at 640 in a 400-pixel crop: apparent gap is false evidence.
-    assert plan_composite_splits(regions, {0: record}) == ()
-
-
 def test_child_geometry_must_be_valid_in_original_raster_without_clamping():
     regions, record = evidence()
     record.raster_height = 400

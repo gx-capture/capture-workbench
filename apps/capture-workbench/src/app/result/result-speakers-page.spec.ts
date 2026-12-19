@@ -42,7 +42,7 @@ describe('ResultSpeakersPage', () => {
     const { el, store } = setup([{ speakerId: 'sp1', displayName: 'Speaker', sampleUrl: null }]);
     const input = el.querySelector('[data-testid="result-speaker-input"]') as HTMLInputElement;
     expect(input.maxLength).toBe(100);
-    expect(input.getAttribute('aria-label')).toBeTruthy();
+    expect(input.getAttribute('aria-label')).toBe('這位說話者的名字');
     input.value = 'Alice';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(store.nameSpeaker).toHaveBeenCalledWith('sp1', 'Alice');

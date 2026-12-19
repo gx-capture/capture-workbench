@@ -21,6 +21,32 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+## 0.14.1
+
+A patch release: recordings without speaker identification no longer lose or
+repeat text where two recognition windows meet, text recognition no longer
+fills an 8 GB GPU on large pages and keeps the native cause of a GPU failure,
+and the size shown before an engine is installed is what will really be
+downloaded.
+
+The contract set (`a60c281c…`) and capture document schema (`2af7b836…`) are
+unchanged from 0.14.0. The text recognition sources are pinned to the snapshot
+for `capture-runtime-model-sources-v0.14.1` (OCR profile `ocr-5a69a44d2938296c`,
+since the profile carries the release version). The external model pins and
+the private speech fixture are unchanged.
+
+### Consumers
+
+- Pin the runtime, the Web Component (`@gx-capture/capture-workbench-ui`),
+  `@gx-capture/capture-runtime-client`, Python's `capture-runtime-client` and
+  `capture-sidecar-launcher` to 0.14.1 wherever used. The Web Component
+  defaults to matching the runtime's major and minor, and its required minor
+  stays 14. The Python SDK checks the exact runtime version. No decoder,
+  request or digest of the contract set changes.
+- `downloadBytes` of an engine that is not installed can now be absent when
+  the shared download cache on the computer already holds every file (see
+  below); the contract has always allowed it to be absent.
+
 ### Speech recognition
 
 - For recordings transcribed without speaker identification, 120-second windows
@@ -31,7 +57,56 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   speech into different sentences. When only one window recognizes text in the
   overlap, the join keeps that text. A join can still omit words heard only by
   the window whose text was cut. Re-transcribing a recording longer than two
-  minutes can produce different text.
+  minutes can produce different text. Recordings with speaker identification
+  are recognized as a whole and are unchanged.
+
+### Text recognition
+
+- The text detector's input limit follows the selected device (#592): 2560 px
+  on the CPU and on dedicated GPUs with at least 7 GiB of dedicated memory,
+  2048 px on every other DirectML adapter, integrated ones and those whose
+  memory is unknown included. The library default of 4000 px filled an 8 GB GPU
+  and could remove the device (`887A0006`). On 90 synthetic screenshots whose
+  long side exceeds 2560 px, the page character error rate moved from 0.3616
+  to 0.3619 and detection F1 from 0.771 to 0.755; the text of real screenshots
+  is unchanged.
+- An OCR worker releases the pipeline it kept from an earlier run before it
+  builds another, so two pipelines no longer hold GPU memory at once. On an
+  8 GB GPU a large page could come back with no text and no error (#592).
+- When ONNX Runtime's failure message cannot be decoded on a system with a
+  non-UTF-8 code page, the failure keeps the native error text (for example
+  `887A0006`) instead of only the decode failure (#592).
+
+### Engine installation
+
+- The size shown before an engine is installed counts only what will be
+  downloaded. Files the shared download cache on this computer already holds
+  are left out, and when it holds all of them `downloadBytes` is absent (#587).
+  During an installation, bytes restored from the cache never count as
+  downloaded. Without byte counts the Workbench says 正在安裝 / Installing with
+  the overall percentage, and an installable engine without a size says
+  已在這台電腦上，不需下載 / Already on this computer, no download needed. What
+  makes an engine count as installed does not change.
+
+### For maintainers
+
+- `pnpm run release-blockers:check -- --issue <n>` stops a release on an open
+  blocker of the tracking issue and on issues of one shared core left outside
+  its epic (#586).
+- The model source lock's approval names the role `release-owner`, and the
+  validator refuses anything else (#591).
+- Two manual package checks are retired (`runtime-web-component-e2e` and the
+  local and online package PDF OCR end-to-end checks); their unique checks
+  moved to `smoke-real-media` (page coverage of a multi-page PDF), an
+  integration test of a download after a `416` answer and
+  `local-release-consumer-smoke` (the packaged runtime's contract digest)
+  (#588, #602).
+- A pre-commit hook runs, on staged files only, the lint checks CI enforces.
+  Workflow tests assert the parsed workflow instead of its text, and
+  `pnpm run text-only-tests:report` lists tests that match repository text
+  (#603).
+- `scripts/speech_completeness.py` measures both speech recognition paths on
+  long recordings for the comparison with the last release (#575).
 
 ## 0.14.0
 
@@ -1690,8 +1765,8 @@ Cert Prep and LAW migrate once.
 
 - Published to npm, Maven, PyPI, and crates.io, with the runtime, engine zips,
   and desktop installer on the GitHub release; the stable pointer moved to
-  `v0.4.4`. Cert Prep and LAW consume it. The official online-package PDF OCR
-  E2E passes on the 44-page 2024-07 N1 PDF.
+  `v0.4.4`. Cert Prep and LAW consume it. The published runtime passed OCR
+  verification on the 44-page 2024-07 N1 PDF.
 
 ### Runtime
 

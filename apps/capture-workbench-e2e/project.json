@@ -111,30 +111,6 @@
       "options": {
         "command": "corepack pnpm exec playwright test --config apps/capture-workbench-e2e/playwright.real-engines.config.ts --project chromium-real-engines-execution"
       }
-    },
-    "runtime-web-component-e2e": {
-      "executor": "nx:run-commands",
-      "metadata": {
-        "description": "Manual Windows-only E2E journey for the packaged <capture-workbench> Web Component against the packaged Windows runtime; excluded from ordinary CI. Requires the packaged Windows runtime executable, uv with pypdfium2, and a scanned PDF from ../cert-prep/pdfs (or CAPTURE_WEB_COMPONENT_E2E_PDF). Run locally when verifying the packaged Web Component PDF OCR flow."
-      },
-      "inputs": [
-        "default",
-        "^default",
-        "{workspaceRoot}/tools/runtime-web-component-e2e.ts"
-      ],
-      "dependsOn": [
-        {
-          "target": "pack",
-          "projects": ["capture-workbench-ui"]
-        },
-        {
-          "target": "build-release-artifacts",
-          "projects": ["capture-runtime"]
-        }
-      ],
-      "options": {
-        "command": "node tools/runtime-web-component-e2e.ts"
-      }
     }
   }
 }

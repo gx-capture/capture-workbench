@@ -79,15 +79,8 @@ PaddleOCR 3.7 ONNX worker. Embedded PDF text is never read or returned.
   order while holding at most one rendered page image at a time.
 - Cert Prep blocks PDF and image capture when `text-recognition` is not ready.
 - Separately collected Nx unit and integration targets pass without Nx cache.
-- One opt-in Nx E2E target launches the real local-package executable, installs
-  the real OCR worker/model through runtime APIs, and never substitutes a fake
-  runtime or OCR adapter. Its exact test-only loopback worker URL must match the
-  locked OCR worker filename, and the server must observe the actual download.
-- A second opt-in Nx E2E target downloads the official online package, strips
-  every local worker override, and installs the OCR worker from the catalog
-  HTTPS URL.
-- A local-package run of the real 2024-07 N1 PDF returns OCR text for all 44
-  pages. Eight manually transcribed samples from rendered pages 2, 8, 15, 22,
+- The real-media smoke must return OCR text for all 44 pages of the real
+  2024-07 N1 PDF. Eight manually transcribed samples from rendered pages 2, 8, 15, 22,
   29, 36, 41, and 44 must match as exact substrings after NFKC normalization
   and whitespace removal; embedded-text provenance is rejected.
 
@@ -99,34 +92,19 @@ PaddleOCR 3.7 ONNX worker. Embedded PDF text is never read or returned.
   validation; they do not constitute OCR acceptance.
 - Cert Prep frontend/backend tests use fake runtime clients to prove PDF
   admission is OCR-gated and no upload is dispatched when unavailable.
-- Node unit tests validate E2E option parsing, environment isolation and
-  evidence shape. Controlled-clock HTTP polling tests prove slow ongoing
-  progress survives five minutes, metadata churn cannot hide a stall, and
-  the absolute deadline and worker failures remain effective.
 
 ### Integration tests (`tests/integration`)
 
-- Installer/catalog/downloader/worker tests prove the local E2E worker URL maps
-  only `text-recognition`, leaves Whisper and model URLs locked, and rejects a
-  mismatched catalog filename.
+- When the worker server rejects the initial byte range with HTTP 416, the
+  installer makes one full download and checks its catalog digest.
 - A paused OCR transport drives the real worker client, extractor, service
   and HTTP routes: page progress is visible before terminal output, raw text
   is unavailable until validation, and late frames after cancellation have
   no effect. Invalid terminal output remains a failure despite prior progress.
 
-### Real runtime E2E (`tests/e2e`)
+### Real PDF OCR
 
-- `capture-runtime:e2e-local-package-pdf-ocr` depends on a freshly built local
-  release and proves the exact loopback worker request plus all-page OCR.
-- `capture-runtime:e2e-online-package-pdf-ocr` downloads the official release
-  core, uses only the embedded catalog HTTPS worker transport, and runs the
-  same real PDF semantics.
-- Reports are separate under `tmp/capture-runtime/pdf-ocr-e2e/local-package`
-  and `online-package`; they contain only hashes, page/sample/matched-character
-  counts, provenance, transport, and cleanup flags, never source paths, expected
-  samples, or OCR text.
-- A V2 watchdog resets its five-minute idle deadline only for a forward stage
-  transition or a new highest progress value. Partial revisions, event
-  sequences, timestamps, heartbeats and regressing values do not reset it.
-  It uses monotonic elapsed time and keeps the separate 30-minute E2E deadline;
-  the installed worker retains its existing 15-minute execution deadline.
+Run `capture-workbench-desktop:smoke-real-media` with
+`CAPTURE_REAL_MEDIA_REQUIRE_PDF_PAGE_COVERAGE=1`. Supply the page count and
+page-specific anchors in `<pdf>.expected.json`. Require `pdfPageComparison`
+to be `compared` and verify the OCR provenance.

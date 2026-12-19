@@ -5,6 +5,8 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
+import { commandsIn, flagValue, parseWorkflow, requireJob, type ShellCommand } from './workflow-structure.ts';
+
 const root = join(import.meta.dirname, '..');
 
 // The path of Nx's CLI script has moved between releases; its package.json names it.
@@ -59,25 +61,30 @@ function projectsWithTarget(target: string, file: string): string[] {
   return parsed.map(String);
 }
 
-/** The value of `--name=<list>` or `-t <list>` in one command's arguments, sorted. */
-function listOption(argumentsText: string, option: RegExp): string[] {
-  const match = option.exec(argumentsText);
-  return match ? match[1].split(',').sort() : [];
-}
-
 /**
- * Every `nx affected` command in a command line or script, as its targets and
- * the projects it excludes; base, head and parallelism are left out because
+ * Every `nx affected` command in the given run scripts, as its targets and
+ * the projects it excludes. Base, head and parallelism are left out because
  * the pull request and the local script set them differently on purpose.
  */
-function affectedSelections(commands: string): string[] {
-  return [...commands.matchAll(/nx affected ([^\r\n&]*)/gu)]
-    .map((match) => {
-      const targets = listOption(match[1], /-t "?([\w,-]+)"?/u);
-      const excluded = listOption(match[1], /--exclude="?([\w,-]+)"?/u);
-      return `targets=${targets.join(',')} exclude=${excluded.join(',')}`;
+function affectedSelections(runs: readonly string[]): string[] {
+  return runs
+    .flatMap((run) => commandsIn(run))
+    .flatMap((command) => {
+      const selection = affectedSelection(command);
+      return selection === undefined ? [] : [selection];
     })
     .sort();
+}
+
+function affectedSelection(command: ShellCommand): string | undefined {
+  const nx = command.tokens.indexOf('nx');
+  if (nx < 0 || command.tokens[nx + 1] !== 'affected') return undefined;
+  const targets = (flagValue(command, '-t') ?? '').split(',').filter((name) => name.length > 0).sort();
+  const excluded = (flagValue(command, '--exclude') ?? '')
+    .split(',')
+    .filter((name) => name.length > 0)
+    .sort();
+  return `targets=${targets.join(',')} exclude=${excluded.join(',')}`;
 }
 
 function assertIncludes(projects: readonly string[], required: readonly string[]): void {
@@ -122,13 +129,14 @@ test('the runtime lockfile affects capture-runtime', () => {
 });
 
 test('a pull request and verify:affected select the same targets with the same exclusions, the Workbench production bundle check among them', () => {
-  const workflow = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
-  const checksJob = workflow.slice(workflow.indexOf('\n  checks:\n'), workflow.indexOf('\n  packages:\n'));
+  const workflow = parseWorkflow(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8'));
+  const checks = requireJob(workflow, 'checks');
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;
   };
-  const pullRequest = affectedSelections(checksJob);
-  const local = affectedSelections(manifest.scripts['verify:affected'] ?? '');
+  const pullRequest = affectedSelections(checks.steps.map((step) => step.run ?? ''));
+  const local = affectedSelections([manifest.scripts['verify:affected'] ?? '']);
+  assert.equal(checks.if, "github.event_name == 'pull_request'");
   assert.ok(pullRequest.length > 0, 'the checks job runs no nx affected command');
   assert.deepEqual(local, pullRequest);
   assert.ok(

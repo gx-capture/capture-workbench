@@ -27,7 +27,6 @@
   "[\"whisper\",\".agents/RESEARCH/tea-asr-1.1-mini-gpu-2026-11-04.md\"]",
   "[\"whisper\",\".agents/RESEARCH/tea-asr-1.1-mini-gpu-2026-11-04.md\"]#2",
   "[\"whisper\",\".agents/SPECS/gpu-ocr-directml.md\"]",
-  "[\"whisper\",\".agents/SPECS/pdf-ocr-only-extraction.md\"]",
   "[\"whisper\",\".github/workflows/release-candidate.yml\"]",
   "[\"whisper\",\".github/workflows/release-candidate.yml\"]#2",
   "[\"whisper\",\"apps/capture-workbench-desktop/scripts/real-media-smoke.test.ts\"]",

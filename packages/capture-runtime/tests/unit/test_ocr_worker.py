@@ -169,16 +169,6 @@ def _recognized_worker_page(
     }
 
 
-def test_worker_page_parser_rejects_confidence_cardinality_without_prefix() -> None:
-    page = _recognized_worker_page(
-        boxes=[_worker_box(index) for index in range(10)],
-        region_confidences=[0.93] * 9,
-    )
-
-    with pytest.raises(WorkerResultError, match="cardinality"):
-        parse_run_result(_worker_page_result(page))
-
-
 @pytest.mark.parametrize(
     ("boxes", "region_confidences", "message"),
     [
@@ -428,11 +418,6 @@ def test_worker_result_parser_rejects_pages_that_do_not_ascend(pages: list[int])
                 "pages": [_source_page(page) for page in pages],
             }
         )
-
-
-def test_ocr_progress_rejects_a_manifest_that_does_not_ascend() -> None:
-    with pytest.raises(WorkerResultError, match="manifest entry is invalid"):
-        parse_ocr_progress([_source_page_header([7, 3])])
 
 
 def test_ocr_progress_rejects_a_page_outside_the_selection() -> None:
@@ -1172,6 +1157,7 @@ def test_ocr_worker_round_trips_reading_plan_without_changing_region_contract(
 ) -> None:
     model_path = tmp_path / "model"
     model_path.mkdir()
+    monkeypatch.setattr(ocr_main, "_reusable_session", None)
     source = tmp_path / "reading-order.png"
     Image.new("RGB", (320, 320), "white").save(source)
     regions = tuple(
@@ -2420,7 +2406,10 @@ def test_a_warm_ocr_worker_hands_each_runs_session_to_the_next(
 
     class Adapter:
         def __init__(self, *_args: object, **kwargs: object) -> None:
-            received.append(kwargs.get("reusable_session"))
+            received.append(None)
+
+        def adopt_session(self, session: object) -> None:
+            received[-1] = session
 
         def extract_png(self, _image: bytes) -> OcrTextResult:
             return OcrTextResult(

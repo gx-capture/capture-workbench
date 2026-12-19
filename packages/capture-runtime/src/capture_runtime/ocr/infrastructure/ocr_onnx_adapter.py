@@ -8,6 +8,7 @@ asset instead of substituting deterministic content.
 from __future__ import annotations
 
 import copy
+import gc
 import importlib.util
 import sys
 import tempfile
@@ -28,6 +29,7 @@ from capture_runtime.ocr.infrastructure.ocr_alignment import (
     AlignmentContractError,
     AlignmentRecord,
 )
+from capture_runtime.ocr.infrastructure.ocr_detector_input_limit import detector_input_limit
 from capture_runtime.ocr.infrastructure.ocr_execution_evidence import (
     OcrExecutionEvidence,
     OcrExecutionEvidenceAdapter,
@@ -66,6 +68,7 @@ from capture_runtime.ocr.infrastructure.ocr_preflight import (
 from capture_runtime.ocr.infrastructure.ocr_profile import (
     TEXT_RECOGNITION_REQUIRED_MODEL_FILES,
     OcrProfileSpec,
+    PaddlePipelineOptions,
     load_profile_spec,
     validate_model_artifacts,
 )
@@ -129,6 +132,14 @@ def _default_paddle_pipeline(**kwargs: Any) -> Any:
     from paddleocr import PaddleOCR
 
     paddlex_config = _per_session_profile_config(kwargs)
+    # PaddleOCR replaces its entire base config when given a dictionary.
+    if "paddlex_config" in kwargs:
+        if paddlex_config is None:
+            from paddlex.inference import load_pipeline_config
+
+            paddlex_config = copy.deepcopy(dict(load_pipeline_config("OCR")))
+        detection = kwargs["paddlex_config"]["SubModules"]["TextDetection"]
+        paddlex_config["SubModules"]["TextDetection"].update(detection)
     if paddlex_config is not None:
         kwargs = {**kwargs, "paddlex_config": paddlex_config}
     return PaddleOCR(**kwargs)
@@ -224,6 +235,21 @@ class ReusableOcrSession:
     evidence: OcrExecutionEvidence | None
     model_digest: str | None
     vertical_reader: VerticalReader | None
+    detector_input_limit: int | None
+
+
+def _verify_detector_limit(pipeline: Any, limit: int | None) -> None:
+    wrapper = getattr(pipeline, "paddlex_pipeline", None)
+    inner = getattr(wrapper, "_pipeline", wrapper)
+    if getattr(inner, "text_det_max_side_limit", limit) != limit:
+        _close_pipeline(pipeline)
+        raise EngineRuntimeUnavailableError("PaddleX OCR detector input limit mismatch.")
+
+
+def _close_pipeline(pipeline: Any | None) -> None:
+    close = getattr(pipeline, "close", None)
+    if callable(close):
+        close()
 
 
 class OnnxOcrAdapter:
@@ -326,19 +352,44 @@ class OnnxOcrAdapter:
         self._last_map_current = False
         self._cleanup_pending = False
         self._lock = Lock()
-        # An execution proof binds this run's own sessions, so a proof run never reuses one.
-        self._reusable = (
-            reusable_session
-            if reusable_session is not None
-            and execution_proof_context is None
-            and reusable_session.model_dir == model_dir
-            and reusable_session.execution_plan == execution_plan
-            and reusable_session.vertical_reader_dir == vertical_reader_dir
-            else None
-        )
+        self._detector_input_limit: int | None = None
+        self._reusable: ReusableOcrSession | None = None
+        if reusable_session is not None:
+            self.adopt_session(reusable_session)
+
+    @property
+    def detector_input_limit(self) -> int | None:
+        return self._detector_input_limit
+
+    def adopt_session(self, session: ReusableOcrSession) -> None:
+        """Take ownership before extraction. A proof binds this run's own sessions.
+
+        Whatever this adapter held before is released, so it never owns two pipelines.
+        """
+        self.close()
+        if (
+            self._execution_proof_context is not None
+            or session.model_dir != self.model_dir
+            or session.execution_plan != self.execution_plan
+            or session.vertical_reader_dir != self._vertical_reader_dir
+        ):
+            _close_pipeline(session.pipeline)
+            return
+        self._reusable = session
+        self._detector_input_limit = session.detector_input_limit
+        self._model_digest = session.model_digest
+        self._vertical_reader = session.vertical_reader
+
+    def close(self) -> None:
+        """Release even a retained pipeline whose adapter check never completed."""
+        pipeline = self._pipeline
         if self._reusable is not None:
-            self._model_digest = self._reusable.model_digest
-            self._vertical_reader = self._reusable.vertical_reader
+            pipeline = self._reusable.pipeline
+        self._pipeline = None
+        self._detector_input_limit = None
+        self._reusable = None
+        self._vertical_reader = None
+        _close_pipeline(pipeline)
 
     def reusable_session(self) -> ReusableOcrSession | None:
         """This run's pipeline for the worker's next run, once its execution is evidenced."""
@@ -359,6 +410,7 @@ class OnnxOcrAdapter:
             execution_plan=self.execution_plan,
             vertical_reader_dir=self._vertical_reader_dir,
             pipeline=self._pipeline,
+            detector_input_limit=self._detector_input_limit,
             device=self._device,
             warning=self._warning,
             evidence=self._execution_evidence,
@@ -513,7 +565,7 @@ class OnnxOcrAdapter:
         return None
 
     def _reset_after_abort(self) -> None:
-        self._pipeline = None
+        self.close()
         self._execution_evidence = None
         self._execution_evidence_finalized = False
         self._execution_proof = None
@@ -959,6 +1011,25 @@ class OnnxOcrAdapter:
         self._last_map_current = True
         return value
 
+    def _pipeline_kwargs(
+        self, plan: OcrExecutionPlan, use_dml: bool, lease: NativeOcrAdapterMapLease | None
+    ) -> dict[str, Any]:
+        luid = plan.identity.luid if plan.identity else None
+        records = getattr(lease, "ordinary_adapters", ())
+        memory = next((item.dedicated_memory_bytes for item in records if item.luid == luid), None)
+        limit, _ = detector_input_limit(use_dml, plan.adapter_class, memory)
+        self._detector_input_limit = limit
+        options = PaddlePipelineOptions(
+            model_dir=self.model_dir,
+            device_id=self.device_id,
+            use_dml=use_dml,
+            detector_limit=limit,
+            profile_file_prefix=str(self._profile_file_prefix) if use_dml else None,
+        )
+        kwargs = self._profile.paddle_kwargs(**options)
+        self._profile.verify_paddle_kwargs(kwargs, **options)
+        return kwargs
+
     def _get_pipeline(self) -> Any:
         if self._pipeline is not None:
             return self._pipeline
@@ -986,19 +1057,6 @@ class OnnxOcrAdapter:
                 self._warning = "DmlExecutionProvider is unavailable; CPU OCR fallback was used."
         if use_dml and self.device_id is None:
             raise EngineRuntimeUnavailableError("OCR execution plan has no device id")
-        kwargs = self._profile.paddle_kwargs(
-            model_dir=self.model_dir,
-            device_id=self.device_id,
-            use_dml=use_dml,
-            profile_file_prefix=(str(self._profile_file_prefix) if use_dml else None),
-        )
-        self._profile.verify_paddle_kwargs(
-            kwargs,
-            model_dir=self.model_dir,
-            device_id=self.device_id,
-            use_dml=use_dml,
-            profile_file_prefix=(str(self._profile_file_prefix) if use_dml else None),
-        )
         factory = self._pipeline_factory
         if factory is None:
             factory = _default_paddle_pipeline
@@ -1019,9 +1077,14 @@ class OnnxOcrAdapter:
                 else self._validate_plan_map()
             )
             self._map_current_before = self._last_map_current
+            kwargs = self._pipeline_kwargs(self.execution_plan, use_dml, lease)
             if use_dml:
                 self._report_stage("ocr-paddle-factory")
+            # Paddle predictors can retain native sessions in reference cycles.
+            gc.collect()
             pipeline = factory(**kwargs)
+            _verify_detector_limit(pipeline, self._detector_input_limit)
+            self._pipeline = pipeline
             after_map: tuple[str, str] | None
             if use_dml:
                 self._report_stage("ocr-native-map-after")
@@ -1059,7 +1122,6 @@ class OnnxOcrAdapter:
                     raise EngineRuntimeUnavailableError(
                         "OCR evidence adapter cannot validate the retained device plan"
                     ) from error
-            self._pipeline = pipeline
             return pipeline
         finally:
             if lease is not None:
