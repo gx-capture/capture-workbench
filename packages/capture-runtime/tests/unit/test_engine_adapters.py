@@ -19,6 +19,7 @@ import capture_runtime.ocr.infrastructure.ocr_onnx_adapter as onnx_adapter
 import capture_runtime.ocr.infrastructure.ocr_paddle_normalization as paddle_normalization
 from capture_runtime._worker_payloads import WorkerRunResult, WorkerSegment
 from capture_runtime.capture.infrastructure.capture_extraction import (
+    CaptureExtractionOutcome,
     OcrExtractionFailure,
     OcrSourcePreflightError,
     PdfPageSelectionError,
@@ -5324,6 +5325,244 @@ def test_worker_provenance_mismatch_discards_untrusted_progress_prefix(
     assert projection.failure.code == "ocr_worker_protocol"
     assert [page.status.value for page in projection.pages] == ["failed", "failed"]
     assert projection.pages[0].text == ""
+
+
+def _worker_page_raster(source_kind: str) -> tuple[int, int]:
+    # PDF metadata is stubbed to 60 by 40 points and scaled by 2. A 120 by 80
+    # image is enlarged by that same scale, so the worker must report the raster
+    # the manifest already fixed.
+    if source_kind == "pdf":
+        return 120, 80
+    return 240, 160
+
+
+def _worker_ocr_page(source_kind: str, text: str) -> WorkerOcrPage:
+    width, height = _worker_page_raster(source_kind)
+    return WorkerOcrPage(
+        page=1,
+        status="recognized",
+        text=text,
+        boxes=((2, 3, 40, 20),),
+        confidence=0.97,
+        region_confidences=(0.83,),
+        raster_width=width,
+        raster_height=height,
+        raster_scale=2,
+    )
+
+
+def _extractor_for_ocr_worker_result(
+    tmp_path: Path,
+    result: OcrWorkerRunResult,
+) -> tuple[StandaloneRuntimeCaptureExtractor, list[str]]:
+    seen_media_types: list[str] = []
+
+    class WorkerClient:
+        async def run_ocr(self, _engine: InstalledEngine, **kwargs: object) -> OcrWorkerRunResult:
+            media_type = kwargs["media_type"]
+            assert isinstance(media_type, str)
+            seen_media_types.append(media_type)
+            return result
+
+    class EngineManager:
+        worker_client = WorkerClient()
+
+        async def ocr_compute_selection(self, *, contract_set_sha256: str) -> object:
+            del contract_set_sha256
+            return _worker_ocr_plan_selection()
+
+        async def resolve_active_engine(self, _requirement_id: str) -> InstalledEngine:
+            return InstalledEngine(
+                requirement_id="text-recognition",
+                artifact_version=RUNTIME_VERSION,
+                executable=tmp_path / "ocr.exe",
+                model_dir=tmp_path / "models",
+            )
+
+    extractor = StandaloneRuntimeCaptureExtractor(
+        SystemClock(),
+        _config(tmp_path),
+        engine_manager=EngineManager(),  # type: ignore[arg-type]
+    )
+    return extractor, seen_media_types
+
+
+def _extract_ocr_source(
+    extractor: StandaloneRuntimeCaptureExtractor, source_kind: str
+) -> CaptureExtractionOutcome:
+    if source_kind == "pdf":
+        page_png = BytesIO()
+        Image.new("RGB", (120, 80), "white").save(page_png, format="PNG")
+        extractor._pdf_page_count = lambda _content: 1  # type: ignore[method-assign]
+        extractor._render_pdf_page = lambda _content, _index: page_png.getvalue()  # type: ignore[method-assign]
+        content = b"%PDF-1.7 worker result interpretation"
+        source = _source(content, "source.pdf", "application/pdf")
+    else:
+        image = BytesIO()
+        Image.new("RGB", (120, 80), "white").save(image, format="PNG")
+        content = image.getvalue()
+        source = _source(content, "source.png", "image/png")
+    return asyncio.run(extractor.extract(content, source, asyncio.Event()))
+
+
+@pytest.mark.parametrize("source_kind", ["pdf", "image"])
+def test_pdf_and_image_worker_results_keep_execution_proof_and_engine_provenance(
+    tmp_path: Path, source_kind: str
+) -> None:
+    digest = f"sha256:{'1' * 64}"
+    proof = object()
+    result = OcrWorkerRunResult(
+        segments=(WorkerSegment(0, "Rendered page", page=1),),
+        engine="text-recognition",
+        model="pp-ocrv6-medium",
+        digest=digest,
+        device="directml",
+        warnings=("skewed page",),
+        pages=(_worker_ocr_page(source_kind, "Rendered page"),),
+        execution_proof=proof,
+        suggested_requirement_ids=("vertical-japanese-reader",),
+        elapsed_ms=17,
+        stage_ms={"recognize": 17},
+    )
+    extractor, media_types = _extractor_for_ocr_worker_result(tmp_path, result)
+
+    extraction = _extract_ocr_source(extractor, source_kind)
+
+    assert media_types == ["application/pdf" if source_kind == "pdf" else "image/png"]
+    raw = extraction.raw
+    assert extraction._execution_proof is proof
+    assert raw.extraction_engine.engine == "text-recognition"
+    assert raw.extraction_engine.model == "pp-ocrv6-medium"
+    assert raw.extraction_engine.digest == digest
+    assert raw.extraction_engine.device == "directml"
+    # Text recognition keeps the engine identity and drops speech timings.
+    assert raw.extraction_engine.elapsed_ms is None
+    assert raw.extraction_engine.stage_ms is None
+    assert raw.warnings == ["skewed page"]
+    assert raw.suggested_requirement_ids == ["vertical-japanese-reader"]
+    assert [(segment.segment_id, segment.text) for segment in raw.segments] == [
+        ("page-1", "Rendered page")
+    ]
+    assert raw.source_text == "Rendered page"
+    projection = extraction.ocr_projection
+    assert projection is not None
+    assert projection.pages[0].text == "Rendered page"
+    assert projection.provenance.engine == "text-recognition"
+    assert projection.provenance.model == "pp-ocrv6-medium"
+    assert projection.provenance.model_digest == digest
+    assert projection.provenance.device == "directml"
+    if source_kind == "pdf":
+        assert raw.ocr_page_scope is not None
+        assert raw.ocr_page_scope.model_dump(by_alias=True) == {
+            "sourcePageCount": 1,
+            "requestedPageNumbers": [1],
+            "processedPageNumbers": [1],
+        }
+    else:
+        assert raw.ocr_page_scope is None
+
+
+@pytest.mark.parametrize("source_kind", ["pdf", "image"])
+@pytest.mark.parametrize(
+    ("engine", "device", "profile_device", "message"),
+    [
+        (
+            "not-text-recognition",
+            "directml",
+            None,
+            "worker returned incompatible engine provenance",
+        ),
+        (
+            "text-recognition",
+            "cuda",
+            None,
+            "OCR worker returned incompatible device provenance",
+        ),
+        (
+            "text-recognition",
+            "directml",
+            "cpu",
+            "worker OCR profile provenance device does not match result",
+        ),
+    ],
+)
+def test_pdf_and_image_reject_incompatible_ocr_worker_provenance(
+    tmp_path: Path,
+    source_kind: str,
+    engine: str,
+    device: str,
+    profile_device: str | None,
+    message: str,
+) -> None:
+    digest = f"sha256:{'1' * 64}"
+    page = _worker_ocr_page(source_kind, "SECRET-PREFIX")
+    progress = WorkerOcrProgress(page_count=1, page_manifest=(page,), pages=(page,))
+    provenance = None
+    if profile_device is not None:
+        provenance = OcrProvenance(
+            status="resolved",
+            engine="text-recognition",
+            model="pp-ocrv6-medium",
+            model_digest=digest,
+            device=profile_device,
+            profile_id="ocr-pipeline-v1",
+            profile_spec_sha256="c" * 64,
+        )
+    result = OcrWorkerRunResult(
+        segments=(WorkerSegment(0, "SECRET-PREFIX", page=1),),
+        engine=engine,
+        model="pp-ocrv6-medium",
+        digest=digest,
+        device=device,
+        warnings=(),
+        pages=(page,),
+        ocr_provenance=provenance,
+        ocr_progress=progress,
+    )
+    extractor, _seen = _extractor_for_ocr_worker_result(tmp_path, result)
+
+    with pytest.raises(OcrExtractionFailure) as raised:
+        _extract_ocr_source(extractor, source_kind)
+
+    projection = raised.value.projection
+    assert projection.failure is not None
+    assert projection.failure.code == "ocr_worker_protocol"
+    cause = raised.value.__cause__
+    assert isinstance(cause, OcrWorkerFailure)
+    assert cause.kind == "protocol"
+    assert cause.progress is progress
+    assert isinstance(cause.__cause__, ValueError)
+    assert str(cause.__cause__) == message
+
+
+@pytest.mark.parametrize("source_kind", ["pdf", "image"])
+def test_pdf_and_image_worker_segments_must_match_the_projection(
+    tmp_path: Path, source_kind: str
+) -> None:
+    page = _worker_ocr_page(source_kind, "Rendered page")
+    result = OcrWorkerRunResult(
+        segments=(WorkerSegment(0, "SECRET-SEGMENT", page=1),),
+        engine="text-recognition",
+        model="pp-ocrv6-medium",
+        digest=f"sha256:{'1' * 64}",
+        device="directml",
+        warnings=(),
+        pages=(page,),
+    )
+    extractor, _seen = _extractor_for_ocr_worker_result(tmp_path, result)
+
+    with pytest.raises(OcrExtractionFailure) as raised:
+        _extract_ocr_source(extractor, source_kind)
+
+    projection = raised.value.projection
+    assert projection.failure is not None
+    assert projection.failure.code == "ocr_worker_protocol"
+    assert "SECRET-SEGMENT" not in projection.model_dump_json()
+    cause = raised.value.__cause__
+    assert isinstance(cause, OcrWorkerFailure)
+    assert cause.kind == "protocol"
+    assert cause.progress is None
+    assert cause.__cause__ is None
 
 
 @pytest.mark.parametrize(
