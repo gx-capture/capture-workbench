@@ -561,34 +561,20 @@ class StandaloneRuntimeCaptureExtractor:
                     )
                 except (ExtractionRuntimeUnavailableError, EngineRuntimeUnavailableError) as error:
                     raise OcrWorkerFailure(kind="unavailable", progress=None) from error
-                execution_proof = result.execution_proof
-                try:
-                    engine = self._capture_engine(result, expected_engine="text-recognition")
-                    suggested_requirement_ids.update(result.suggested_requirement_ids)
-                    ocr_provenance = self._capture_ocr_provenance(result)
-                except ValueError as error:
-                    raise OcrWorkerFailure(
-                        kind="protocol",
-                        progress=result.ocr_progress,
-                    ) from error
-                warnings = list(result.warnings)
-                try:
-                    ocr_projection = self._worker_projection(
-                        source,
-                        result,
-                        ocr_provenance,
-                        cancel_event=cancel_event,
-                        expected_pages=expected_ocr_pages,
-                    )
-                except OcrExtractionFailure:
-                    raise
-                except ValueError as error:
-                    raise OcrWorkerFailure(
-                        kind="protocol",
-                        progress=result.ocr_progress,
-                    ) from error
-                self._validate_worker_segments_against_projection(result, ocr_projection)
-                segments = _projection_segments(ocr_projection)
+                (
+                    execution_proof,
+                    engine,
+                    requirement_ids,
+                    warnings,
+                    ocr_projection,
+                    segments,
+                ) = self._interpret_ocr_worker_result(
+                    source,
+                    result,
+                    cancel_event,
+                    expected_ocr_pages,
+                )
+                suggested_requirement_ids.update(requirement_ids)
                 ocr_page_scope = OcrPageScope(
                     source_page_count=source_page_count,
                     requested_page_numbers=[page.page for page in expected_ocr_pages],
@@ -615,34 +601,20 @@ class StandaloneRuntimeCaptureExtractor:
                     )
                 except (ExtractionRuntimeUnavailableError, EngineRuntimeUnavailableError) as error:
                     raise OcrWorkerFailure(kind="unavailable", progress=None) from error
-                execution_proof = result.execution_proof
-                try:
-                    engine = self._capture_engine(result, expected_engine="text-recognition")
-                    suggested_requirement_ids.update(result.suggested_requirement_ids)
-                    ocr_provenance = self._capture_ocr_provenance(result)
-                except ValueError as error:
-                    raise OcrWorkerFailure(
-                        kind="protocol",
-                        progress=result.ocr_progress,
-                    ) from error
-                warnings = list(result.warnings)
-                try:
-                    ocr_projection = self._worker_projection(
-                        source,
-                        result,
-                        ocr_provenance,
-                        cancel_event=cancel_event,
-                        expected_pages=expected_ocr_pages,
-                    )
-                except OcrExtractionFailure:
-                    raise
-                except ValueError as error:
-                    raise OcrWorkerFailure(
-                        kind="protocol",
-                        progress=result.ocr_progress,
-                    ) from error
-                self._validate_worker_segments_against_projection(result, ocr_projection)
-                segments = _projection_segments(ocr_projection)
+                (
+                    execution_proof,
+                    engine,
+                    requirement_ids,
+                    warnings,
+                    ocr_projection,
+                    segments,
+                ) = self._interpret_ocr_worker_result(
+                    source,
+                    result,
+                    cancel_event,
+                    expected_ocr_pages,
+                )
+                suggested_requirement_ids.update(requirement_ids)
             else:
                 if pdf_page_numbers is not None:
                     raise ValueError("PDF page selection is only valid for PDF sources.")
@@ -717,6 +689,56 @@ class StandaloneRuntimeCaptureExtractor:
             ocr_projection=ocr_projection,
             _execution_proof=execution_proof,
             duration_ms=duration_ms,
+        )
+
+    def _interpret_ocr_worker_result(
+        self,
+        source: CaptureSource,
+        result: _OcrRunResult,
+        cancel_event: asyncio.Event,
+        expected_pages: tuple[OcrPageManifest, ...],
+    ) -> tuple[
+        OcrExecutionDeviceProofV1 | None,
+        CaptureEngine,
+        set[str],
+        list[str],
+        CaptureOcrProjection,
+        list[RawCaptureSegment],
+    ]:
+        execution_proof = result.execution_proof
+        try:
+            engine = self._capture_engine(result, expected_engine="text-recognition")
+            suggested_requirement_ids = set(result.suggested_requirement_ids)
+            ocr_provenance = self._capture_ocr_provenance(result)
+        except ValueError as error:
+            raise OcrWorkerFailure(
+                kind="protocol",
+                progress=result.ocr_progress,
+            ) from error
+        warnings = list(result.warnings)
+        try:
+            ocr_projection = self._worker_projection(
+                source,
+                result,
+                ocr_provenance,
+                cancel_event=cancel_event,
+                expected_pages=expected_pages,
+            )
+        except OcrExtractionFailure:
+            raise
+        except ValueError as error:
+            raise OcrWorkerFailure(
+                kind="protocol",
+                progress=result.ocr_progress,
+            ) from error
+        self._validate_worker_segments_against_projection(result, ocr_projection)
+        return (
+            execution_proof,
+            engine,
+            suggested_requirement_ids,
+            warnings,
+            ocr_projection,
+            _projection_segments(ocr_projection),
         )
 
     async def _extract_pdf_with_worker(

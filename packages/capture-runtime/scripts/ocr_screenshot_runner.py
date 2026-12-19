@@ -19,10 +19,8 @@ from capture_runtime.ocr.infrastructure.image_normalization import (
     ocr_image_scale,
 )
 from capture_runtime.ocr.infrastructure.ocr_alignment import AlignmentCollector
-from capture_runtime.ocr.infrastructure.ocr_onnx_adapter import (
-    OnnxOcrAdapter,
-    _default_paddle_pipeline,
-)
+from capture_runtime.ocr.infrastructure.ocr_onnx_adapter import OnnxOcrAdapter
+from capture_runtime.ocr.infrastructure.ocr_pipeline_session import _default_paddle_pipeline
 from capture_runtime.ocr.infrastructure.ocr_preflight import (
     NativeOcrGpuCapabilityProbe,
     OcrComputePlan,

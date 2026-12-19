@@ -751,13 +751,6 @@
   {
     "tool": "ruff",
     "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/capture/infrastructure/capture_extraction.py",
-    "symbol": "StandaloneRuntimeCaptureExtractor._extract_with_workers",
-    "value": 19
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/capture/infrastructure/source_sniffing.py",
     "symbol": "_recording_media_type",
     "value": 16
@@ -810,20 +803,6 @@
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
     "symbol": "PaddleOcrExecutionEvidenceAdapter.finalize",
     "value": 16
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.prepare",
-    "value": 21
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_onnx_adapter.py",
-    "symbol": "OnnxOcrAdapter._get_pipeline",
-    "value": 20
   },
   {
     "tool": "ruff",
@@ -1430,13 +1409,6 @@
   {
     "tool": "ruff",
     "rule": "PLR0915",
-    "file": "packages/capture-runtime/src/capture_runtime/capture/infrastructure/capture_extraction.py",
-    "symbol": "StandaloneRuntimeCaptureExtractor._extract_with_workers",
-    "value": 90
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/config.py",
     "symbol": "RuntimeSettings.from_env",
     "value": 72
@@ -1454,13 +1426,6 @@
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_alignment.py",
     "symbol": "AlignmentCollector.__enter__",
     "value": 169
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR0915",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.prepare",
-    "value": 73
   },
   {
     "tool": "ruff",
@@ -1768,48 +1733,6 @@
     "rule": "PLR1702",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
     "symbol": "PaddleOcrExecutionEvidenceAdapter.finalize",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.prepare",
-    "value": 7
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.prepare",
-    "value": 7
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.prepare",
-    "value": 7
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.prepare",
-    "value": 6
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.prepare",
-    "value": 5
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_onnx_adapter.py",
-    "symbol": "OnnxOcrAdapter._reuse_pipeline",
     "value": 4
   },
   {
