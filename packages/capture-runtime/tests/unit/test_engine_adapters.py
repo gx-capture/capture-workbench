@@ -4,6 +4,7 @@ import asyncio
 import gc
 import hashlib
 import json
+import shutil
 import tempfile
 from dataclasses import dataclass, replace
 from io import BytesIO
@@ -15,6 +16,7 @@ from PIL import Image
 
 import capture_runtime.ocr.domain.page.models as page_models
 import capture_runtime.ocr.infrastructure.ocr_execution_evidence as execution_evidence
+import capture_runtime.ocr.infrastructure.ocr_execution_profile_files as profile_files
 import capture_runtime.ocr.infrastructure.ocr_paddle_normalization as paddle_normalization
 import capture_runtime.ocr.infrastructure.ocr_pipeline_session as pipeline_session
 from capture_runtime._worker_payloads import WorkerRunResult, WorkerSegment
@@ -2757,6 +2759,249 @@ def test_ort_graph_api_without_recording_config_uses_profile_evidence(
     assert evidence == OcrExecutionEvidence(dml_node_count=1, cpu_node_count=0)
     assert evidence.source == "ort-profile"
     assert profile_path.exists() is False
+
+
+def test_ort_profile_copy_fallback_reads_the_copy_and_deletes_the_open_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Windows can keep ORT's handle on the profile after end_profiling returns,
+    # so the rename fails; the copy carries the evidence and the source is deleted.
+    profile_path = tmp_path / "ocr-profile_2026-08-26_10-32-51.json"
+    copied_path = tmp_path / "ocr-profile_session-1.json"
+    rename_sources: list[Path] = []
+    copies: list[tuple[Path, Path]] = []
+    original_copyfile = shutil.copyfile
+
+    class Session:
+        def get_providers(self) -> list[str]:
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+        def get_provider_options(self) -> dict[str, dict[str, int]]:
+            return {"DmlExecutionProvider": {"device_id": 1}}
+
+        def disable_fallback(self) -> None:
+            pass
+
+        def end_profiling(self) -> str:
+            profile_path.write_text(
+                '[{"cat":"Node","args":{"provider":"DmlExecutionProvider"}},'
+                '{"cat":"Node","args":{"provider":"CPUExecutionProvider"}}]',
+                encoding="utf-8",
+            )
+            return str(profile_path)
+
+    def rename(source: Path, _destination: Path) -> None:
+        rename_sources.append(source)
+        raise OSError("profile handle is still open")
+
+    def copyfile(source: object, destination: object, *args: object, **kwargs: object) -> object:
+        copies.append((Path(str(source)), Path(str(destination))))
+        return original_copyfile(source, destination, *args, **kwargs)
+
+    ticks = iter(range(0, 1000, 2))
+    monkeypatch.setattr(Path, "rename", rename)
+    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    # Each clock reading is two seconds later, so the rename deadline passes at once.
+    monkeypatch.setattr(
+        profile_files,
+        "time",
+        SimpleNamespace(monotonic=lambda: float(next(ticks)), sleep=lambda _seconds: None),
+    )
+    pipeline = SimpleNamespace(
+        paddlex_pipeline=SimpleNamespace(
+            text_det_model=SimpleNamespace(runner=SimpleNamespace(session=Session())),
+        )
+    )
+    evidence_adapter = execution_evidence.PaddleOcrExecutionEvidenceAdapter(
+        tmp_path / "ocr-profile"
+    )
+    evidence_adapter.prepare(pipeline, expected_device_id=1)
+
+    evidence = evidence_adapter.finalize(pipeline)
+
+    assert rename_sources
+    assert set(rename_sources) == {profile_path}
+    assert copies == [(profile_path, copied_path)]
+    assert (evidence.dml_node_count, evidence.cpu_node_count) == (1, 1)
+    assert [
+        (
+            proof.session_index,
+            proof.dml_device_id,
+            proof.dml_node_count,
+            proof.cpu_node_count,
+            proof.evidence_source,
+        )
+        for proof in evidence.session_device_proofs
+    ] == [(0, 1, 1, 1, "ort-profile")]
+    assert not tuple(tmp_path.glob("ocr-profile_*.json"))
+
+
+def test_ort_profile_abort_deletes_owned_profiles_without_reading_them(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Inference did not complete, so abort accepts no evidence: it must not read
+    # a profile at all. Both files hold text that would fail any parse.
+    ended_path = tmp_path / "ocr-profile_1.json"
+    stale_path = tmp_path / "ocr-profile_stale.json"
+    stale_path.write_text("{not a profile", encoding="utf-8")
+    read_paths: list[Path] = []
+    original_read_text = Path.read_text
+
+    class Session:
+        def get_providers(self) -> list[str]:
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+        def disable_fallback(self) -> None:
+            return None
+
+        def end_profiling(self) -> str:
+            ended_path.write_text("{not a profile", encoding="utf-8")
+            return str(ended_path)
+
+    def read_text(path: Path, *args: object, **kwargs: object) -> str:
+        if path.parent == tmp_path:
+            read_paths.append(path)
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    pipeline = SimpleNamespace(
+        paddlex_pipeline=SimpleNamespace(
+            text_det_model=SimpleNamespace(runner=SimpleNamespace(session=Session())),
+        )
+    )
+    evidence_adapter = execution_evidence.PaddleOcrExecutionEvidenceAdapter(
+        tmp_path / "ocr-profile"
+    )
+    evidence_adapter.prepare(pipeline)
+
+    evidence_adapter.abort(pipeline)
+
+    assert read_paths == []
+    assert not tuple(tmp_path.glob("ocr-profile_*.json"))
+
+
+def test_ort_graph_unknown_provider_lists_cleanup_failures_after_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    missing_path = tmp_path / "ocr-profile_1.json"
+    undeletable_path = tmp_path / "ocr-profile_2.json"
+    undeletable_path.write_text("[]", encoding="utf-8")
+    original_unlink = Path.unlink
+
+    class Assignment:
+        ep_name = "CUDAExecutionProvider"
+
+        def get_nodes(self) -> list[object]:
+            return [object()]
+
+    class Session:
+        def __init__(self, profile_path: Path) -> None:
+            self.profile_path = profile_path
+
+        def get_providers(self) -> list[str]:
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+        def disable_fallback(self) -> None:
+            return None
+
+        def get_provider_graph_assignment_info(self) -> list[Assignment]:
+            return [Assignment()]
+
+        def end_profiling(self) -> str:
+            return str(self.profile_path)
+
+    def unlink(path: Path, *args: object, **kwargs: object) -> None:
+        if path == undeletable_path:
+            raise OSError("profile is locked")
+        original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    pipeline = SimpleNamespace(
+        paddlex_pipeline=SimpleNamespace(
+            text_det_model=SimpleNamespace(runner=SimpleNamespace(session=Session(missing_path))),
+            text_rec_model=SimpleNamespace(
+                runner=SimpleNamespace(session=Session(undeletable_path))
+            ),
+        )
+    )
+    evidence_adapter = execution_evidence.PaddleOcrExecutionEvidenceAdapter(
+        tmp_path / "ocr-profile"
+    )
+    evidence_adapter.prepare(pipeline)
+
+    with pytest.raises(execution_evidence.OcrExecutionEvidenceError) as raised:
+        evidence_adapter.finalize(pipeline)
+
+    assert [(failure.code, failure.session_index) for failure in raised.value.failures] == [
+        ("graph_unknown_provider", None),
+        ("profile_missing", 0),
+        ("profile_delete_failed", None),
+        ("profile_residue", None),
+    ]
+    assert raised.value.cleanup_verified is False
+    assert isinstance(raised.value.__cause__, EngineRuntimeUnavailableError)
+
+
+def test_ort_graph_unknown_provider_before_a_later_session_failure_still_leads(
+    tmp_path: Path,
+) -> None:
+    # Session 1 fails after session 0 showed an unknown provider; the cleanup
+    # failure is still reported after graph_unknown_provider.
+    missing_path = tmp_path / "ocr-profile_1.json"
+    valid_path = tmp_path / "ocr-profile_2.json"
+    valid_path.write_text("[]", encoding="utf-8")
+
+    class Assignment:
+        ep_name = "CUDAExecutionProvider"
+
+        def get_nodes(self) -> list[object]:
+            return [object()]
+
+    class Session:
+        def __init__(self, profile_path: Path, assignments: object) -> None:
+            self.profile_path = profile_path
+            self.assignments = assignments
+
+        def get_providers(self) -> list[str]:
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+        def disable_fallback(self) -> None:
+            return None
+
+        def get_provider_graph_assignment_info(self) -> object:
+            return self.assignments
+
+        def end_profiling(self) -> str:
+            return str(self.profile_path)
+
+    pipeline = SimpleNamespace(
+        paddlex_pipeline=SimpleNamespace(
+            text_det_model=SimpleNamespace(
+                runner=SimpleNamespace(session=Session(missing_path, [Assignment()]))
+            ),
+            text_rec_model=SimpleNamespace(
+                runner=SimpleNamespace(session=Session(valid_path, "not a list"))
+            ),
+        )
+    )
+    evidence_adapter = execution_evidence.PaddleOcrExecutionEvidenceAdapter(
+        tmp_path / "ocr-profile"
+    )
+    evidence_adapter.prepare(pipeline)
+
+    with pytest.raises(execution_evidence.OcrExecutionEvidenceError) as raised:
+        evidence_adapter.finalize(pipeline)
+
+    assert [(failure.code, failure.session_index) for failure in raised.value.failures] == [
+        ("graph_unknown_provider", None),
+        ("profile_missing", 0),
+    ]
+    assert raised.value.cleanup_verified is True
+    assert "unknown provider" in str(raised.value.__cause__)
+    assert not tuple(tmp_path.glob("ocr-profile_*.json"))
 
 
 class _StaticOcrEvidenceAdapter:

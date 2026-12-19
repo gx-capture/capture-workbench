@@ -793,20 +793,6 @@
   {
     "tool": "ruff",
     "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter._relocate_ort_profile",
-    "value": 20
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.finalize",
-    "value": 16
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_preflight.py",
     "symbol": "OcrExecutionPlan.__post_init__",
     "value": 16
@@ -1684,41 +1670,6 @@
     "rule": "PLR1702",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_composite_regions.py",
     "symbol": "_raster_gaps",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.finalize",
-    "value": 5
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.finalize",
-    "value": 5
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.finalize",
-    "value": 5
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.finalize",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
-    "symbol": "PaddleOcrExecutionEvidenceAdapter.finalize",
     "value": 4
   },
   {

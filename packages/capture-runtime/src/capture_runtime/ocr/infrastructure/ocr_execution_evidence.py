@@ -2,18 +2,16 @@
 
 A configured provider list is only a request. The evidence adapter disables
 ONNX Runtime's implicit CPU fallback before prediction and, after prediction,
-reads which provider executed each node (graph assignment or session profile),
-then proves that the owned profile files are gone.
+reads which provider executed each node (graph assignment or session profile).
+``OcrOwnedProfileFiles`` ends, deletes and proves absent the profile files; this
+module decides what their contents prove.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
-import shutil
 import stat
-import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,15 +21,11 @@ from capture_runtime.ocr.domain.evidence.models import (
     DirectMlExecutionEvidence as OcrExecutionEvidence,
 )
 from capture_runtime.ocr.domain.evidence.models import SessionDeviceProof as OcrSessionDeviceProof
+from capture_runtime.ocr.infrastructure.ocr_execution_profile_files import (
+    OcrExecutionEvidenceFailure,
+    OcrOwnedProfileFiles,
+)
 from capture_runtime.worker_probe import EngineRuntimeUnavailableError
-
-
-@dataclass(frozen=True, slots=True)
-class OcrExecutionEvidenceFailure:
-    """Sanitized failure collected while closing one ORT profile session."""
-
-    code: str
-    session_index: int | None = None
 
 
 class OcrExecutionEvidenceError(EngineRuntimeUnavailableError):
@@ -156,6 +150,39 @@ class _UnknownExecutionProviderError(EngineRuntimeUnavailableError):
         super().__init__("OCR execution evidence has an unknown provider.")
 
 
+@dataclass(slots=True)
+class _GraphAssignmentReading:
+    """What one graph-assignment read found that finalize's cleanup and result depend on."""
+
+    recording_off: bool = False
+    unknown_provider: _UnknownExecutionProviderError | None = None
+
+
+def _session_graph_assignments(session: Any) -> list[Any] | None:
+    """Return one session's graph assignments, or None when ORT did not record them."""
+
+    get_assignments = session.get_provider_graph_assignment_info
+    try:
+        session_assignments = get_assignments()
+    except Exception as error:
+        if _is_ort_graph_assignment_unavailable(error):
+            # PaddleX 3.7 cannot set ORT's internal graph assignment recording
+            # option through its public engine_config.  In that supported case,
+            # use the already-configured execution profile.  This is
+            # deliberately a selection fallback only: the profile parser
+            # remains the same fail-closed evidence path and no profile is
+            # trusted before prediction has completed.
+            return None
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence could not be read from ONNX Runtime."
+        ) from error
+    if not isinstance(session_assignments, list):
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence has an invalid ONNX Runtime graph assignment."
+        )
+    return session_assignments
+
+
 def _provider_node_counts(provider: object) -> tuple[int, int]:
     """Return one node count for an exact, allowlisted provider name."""
 
@@ -250,11 +277,10 @@ class PaddleOcrExecutionEvidenceAdapter:
         *,
         stage_reporter: Callable[[str], None] | None = None,
     ) -> None:
-        self._profile_file_prefix = profile_file_prefix
+        self._profile_files = OcrOwnedProfileFiles(profile_file_prefix)
         self._stage_reporter = stage_reporter
         self._sessions: tuple[Any, ...] = ()
         self._cleanup_sessions: tuple[Any, ...] = ()
-        self._profile_aliases: set[Path] = set()
         self._lifecycle = "idle"
         self._expected_device_id: int | None = None
         self._session_device_ids: tuple[int | None, ...] = ()
@@ -340,104 +366,113 @@ class PaddleOcrExecutionEvidenceAdapter:
             callable(getattr(session, "get_provider_graph_assignment_info", None))
             for session in sessions
         ):
-            assignments: list[Any] = []
-            session_proofs: list[OcrSessionDeviceProof] = []
-            graph_evidence_unavailable = False
-            assignment_error: _UnknownExecutionProviderError | None = None
+            reading = _GraphAssignmentReading()
             try:
-                for session_index, session in enumerate(sessions):
-                    get_assignments = session.get_provider_graph_assignment_info
-                    try:
-                        session_assignments = get_assignments()
-                    except Exception as error:
-                        if _is_ort_graph_assignment_unavailable(error):
-                            # PaddleX 3.7 cannot set ORT's internal graph
-                            # assignment recording option through its public
-                            # engine_config.  In that supported case, use the
-                            # already-configured execution profile.  This is
-                            # deliberately a selection fallback only: the
-                            # profile parser remains the same fail-closed
-                            # evidence path and no profile is trusted before
-                            # prediction has completed.
-                            graph_evidence_unavailable = True
-                            evidence = self._profile_evidence(
-                                sessions, ran_sessions_only=ran_sessions_only
-                            )
-                            self._mark_finalized()
-                            return evidence
-                        raise EngineRuntimeUnavailableError(
-                            "DML execution evidence could not be read from ONNX Runtime."
-                        ) from error
-                    if not isinstance(session_assignments, list):
-                        raise EngineRuntimeUnavailableError(
-                            "DML execution evidence has an invalid ONNX Runtime graph assignment."
-                        )
-                    assignments.extend(session_assignments)
-                    try:
-                        session_evidence = _assignment_evidence(session_assignments)
-                    except _UnknownExecutionProviderError as error:
-                        assignment_error = error
-                        continue
-                    if self._expected_device_id is not None:
-                        if session_evidence.dml_node_count < 1:
-                            raise EngineRuntimeUnavailableError(
-                                "DML execution evidence contained zero assigned DML nodes."
-                            )
-                        session_proofs.append(
-                            OcrSessionDeviceProof(
-                                session_index=session_index,
-                                providers=(
-                                    "DmlExecutionProvider",
-                                    "CPUExecutionProvider",
-                                ),
-                                dml_device_id=(
-                                    self._session_device_ids[session_index]
-                                    if session_index < len(self._session_device_ids)
-                                    else None
-                                ),
-                                fallback_disabled=True,
-                                dml_node_count=session_evidence.dml_node_count,
-                                evidence_source=session_evidence.source,
-                                cpu_node_count=session_evidence.cpu_node_count,
-                            )
-                        )
-                try:
-                    evidence = _assignment_evidence(assignments)
-                except _UnknownExecutionProviderError as error:
-                    assignment_error = error
+                evidence = self._evidence_from_graph_assignments(sessions, reading)
             finally:
-                if not graph_evidence_unavailable:
-                    try:
-                        self._cleanup_profiles(sessions)
-                    except OcrExecutionEvidenceError as cleanup_error:
-                        if assignment_error is None:
-                            raise
-                        raise OcrExecutionEvidenceError(
-                            [
-                                OcrExecutionEvidenceFailure("graph_unknown_provider"),
-                                *cleanup_error.failures,
-                            ],
-                            cleanup_verified=cleanup_error.cleanup_verified,
-                        ) from assignment_error
-            if assignment_error is not None:
+                # With graph evidence the profiles are still parsed and validated,
+                # then deleted and proven absent, whatever happened; only their
+                # node counts are not used as evidence.
+                if not reading.recording_off:
+                    self._close_profiles_after_graph_reading(sessions, reading.unknown_provider)
+            if evidence is not None:
+                self._mark_finalized()
+                return evidence
+            if not reading.recording_off:
+                # Only an unknown provider leaves a recorded graph without evidence.
                 self._mark_finalized()
                 raise OcrExecutionEvidenceError(
                     [OcrExecutionEvidenceFailure("graph_unknown_provider")],
                     cleanup_verified=True,
-                ) from assignment_error
-            self._mark_finalized()
-            if session_proofs:
-                evidence = OcrExecutionEvidence(
-                    dml_node_count=evidence.dml_node_count,
-                    cpu_node_count=evidence.cpu_node_count,
-                    source=evidence.source,
-                    session_device_proofs=tuple(session_proofs),
-                )
-            return evidence
+                ) from reading.unknown_provider
 
         evidence = self._profile_evidence(sessions, ran_sessions_only=ran_sessions_only)
         self._mark_finalized()
         return evidence
+
+    def _evidence_from_graph_assignments(
+        self, sessions: tuple[Any, ...], reading: _GraphAssignmentReading
+    ) -> OcrExecutionEvidence | None:
+        """Count the nodes ORT assigned to each provider, in every session.
+
+        Returns None, for finalize to read the profiles instead, when ORT did
+        not record the assignments (``reading.recording_off``), and None when a
+        provider is unknown (``reading.unknown_provider``). After an unknown
+        provider the remaining sessions are still read, so a later failure is
+        not hidden.
+        """
+
+        assignments: list[Any] = []
+        session_proofs: list[OcrSessionDeviceProof] = []
+        for session_index, session in enumerate(sessions):
+            session_assignments = _session_graph_assignments(session)
+            if session_assignments is None:
+                reading.recording_off = True
+                return None
+            assignments.extend(session_assignments)
+            try:
+                session_evidence = _assignment_evidence(session_assignments)
+            except _UnknownExecutionProviderError as error:
+                reading.unknown_provider = error
+                continue
+            if self._expected_device_id is not None:
+                session_proofs.append(self._graph_session_proof(session_index, session_evidence))
+        try:
+            evidence = _assignment_evidence(assignments)
+        except _UnknownExecutionProviderError as error:
+            reading.unknown_provider = error
+        if reading.unknown_provider is not None:
+            return None
+        if not session_proofs:
+            return evidence
+        return OcrExecutionEvidence(
+            dml_node_count=evidence.dml_node_count,
+            cpu_node_count=evidence.cpu_node_count,
+            source=evidence.source,
+            session_device_proofs=tuple(session_proofs),
+        )
+
+    def _graph_session_proof(
+        self, session_index: int, session_evidence: OcrExecutionEvidence
+    ) -> OcrSessionDeviceProof:
+        if session_evidence.dml_node_count < 1:
+            raise EngineRuntimeUnavailableError(
+                "DML execution evidence contained zero assigned DML nodes."
+            )
+        return OcrSessionDeviceProof(
+            session_index=session_index,
+            providers=("DmlExecutionProvider", "CPUExecutionProvider"),
+            dml_device_id=self._session_device_id(session_index),
+            fallback_disabled=True,
+            dml_node_count=session_evidence.dml_node_count,
+            evidence_source=session_evidence.source,
+            cpu_node_count=session_evidence.cpu_node_count,
+        )
+
+    def _session_device_id(self, session_index: int) -> int | None:
+        if session_index < len(self._session_device_ids):
+            return self._session_device_ids[session_index]
+        return None
+
+    def _close_profiles_after_graph_reading(
+        self,
+        sessions: tuple[Any, ...],
+        unknown_provider: _UnknownExecutionProviderError | None,
+    ) -> None:
+        """Close the profiles; an unknown provider is listed before the cleanup failures."""
+
+        try:
+            self._close_profiles(sessions, read_profiles=True)
+        except OcrExecutionEvidenceError as cleanup_error:
+            if unknown_provider is None:
+                raise
+            raise OcrExecutionEvidenceError(
+                [
+                    OcrExecutionEvidenceFailure("graph_unknown_provider"),
+                    *cleanup_error.failures,
+                ],
+                cleanup_verified=cleanup_error.cleanup_verified,
+            ) from unknown_provider
 
     def abort(self, pipeline: Any | None = None) -> None:
         """Close all prepared sessions and prove owned profiles are absent.
@@ -460,7 +495,7 @@ class PaddleOcrExecutionEvidenceAdapter:
                     [OcrExecutionEvidenceFailure("profile_session_discovery_failed")],
                     cleanup_verified=False,
                 ) from error
-        self._cleanup_profiles(sessions, read_profiles=False)
+        self._close_profiles(sessions, read_profiles=False)
         self._sessions = ()
         self._cleanup_sessions = ()
         self._lifecycle = "aborted"
@@ -472,89 +507,46 @@ class PaddleOcrExecutionEvidenceAdapter:
         self._lifecycle = "finalized"
         self._session_proofs = ()
 
-    def _cleanup_profiles(
+    def _close_profiles(
         self,
         sessions: tuple[Any, ...],
         *,
-        read_profiles: bool = True,
-    ) -> None:
-        """Close every ORT profile and prove that this adapter left no residue."""
+        read_profiles: bool,
+    ) -> list[tuple[int | None, tuple[int, int]]]:
+        """End, read, delete and prove absent every owned profile, failing closed.
 
-        session_paths, failures = self._end_profiles(sessions)
-        profile_paths, path_failures, path_sessions = self._unique_profile_paths(session_paths)
-        failures.extend(path_failures)
-        alias_keys = self._append_profile_aliases(profile_paths)
-        discovered_paths, discovery_failures = self._discover_owned_profiles()
-        failures.extend(discovery_failures)
-        for profile_path in discovered_paths:
-            key = self._profile_key(profile_path)
-            if key is not None and key not in {self._profile_key(path) for path in profile_paths}:
-                profile_paths.append(profile_path)
-                if key in alias_keys:
-                    continue
+        Returns the node counts of each profile read, with the session that
+        returned it. Without ``read_profiles`` no profile is parsed.
+        """
+
+        owned = self._profile_files.gather(sessions)
+        profile_counts: list[tuple[int | None, tuple[int, int]]] = []
         if read_profiles:
-            for profile_path in profile_paths:
-                profile_key = self._profile_key(profile_path)
-                if profile_key in alias_keys:
-                    continue
-                self._read_profile(
-                    profile_path,
-                    failures,
-                    path_sessions.get(profile_key) if profile_key is not None else None,
-                )
-        self._delete_profiles(profile_paths, failures)
-        cleanup_verified = self._prove_profiles_absent(failures)
-        if failures:
+            for profile_path, session_index in owned.readable:
+                counts = _read_profile_node_counts(profile_path, owned.failures, session_index)
+                if counts is not None:
+                    profile_counts.append((session_index, counts))
+        cleanup_verified = self._profile_files.remove(owned)
+        if owned.failures:
             raise OcrExecutionEvidenceError(
-                failures,
+                owned.failures,
                 cleanup_verified=cleanup_verified,
             )
-        self._profile_aliases.clear()
+        return profile_counts
 
     def _profile_evidence(
         self, sessions: tuple[Any, ...], *, ran_sessions_only: bool = False
     ) -> OcrExecutionEvidence:
         """Read and clean all sessions, collecting failures before failing closed."""
 
-        session_paths, failures = self._end_profiles(sessions)
-        profile_paths, path_failures, path_sessions = self._unique_profile_paths(session_paths)
-        failures.extend(path_failures)
-        alias_keys = self._append_profile_aliases(profile_paths)
-        discovered_paths, discovery_failures = self._discover_owned_profiles()
-        failures.extend(discovery_failures)
-        known_keys = {
-            key for key in (self._profile_key(path) for path in profile_paths) if key is not None
+        profile_counts = self._close_profiles(sessions, read_profiles=True)
+        dml_nodes = sum(counts[0] for _, counts in profile_counts)
+        cpu_nodes = sum(counts[1] for _, counts in profile_counts)
+        session_counts = {
+            session_index: counts
+            for session_index, counts in profile_counts
+            if session_index is not None
         }
-        for profile_path in discovered_paths:
-            key = self._profile_key(profile_path)
-            if key is not None and key not in known_keys:
-                profile_paths.append(profile_path)
-                known_keys.add(key)
-
-        dml_nodes = 0
-        cpu_nodes = 0
-        session_counts: dict[int, tuple[int, int]] = {}
-        for profile_path in profile_paths:
-            profile_key = self._profile_key(profile_path)
-            if profile_key in alias_keys:
-                continue
-            session_index = path_sessions.get(profile_key) if profile_key is not None else None
-            profile_counts = self._read_profile(profile_path, failures, session_index)
-            if profile_counts is not None:
-                session_dml_nodes, session_cpu_nodes = profile_counts
-                dml_nodes += session_dml_nodes
-                cpu_nodes += session_cpu_nodes
-                if session_index is not None:
-                    session_counts[session_index] = (session_dml_nodes, session_cpu_nodes)
-
-        self._delete_profiles(profile_paths, failures)
-        cleanup_verified = self._prove_profiles_absent(failures)
-        if failures:
-            raise OcrExecutionEvidenceError(
-                failures,
-                cleanup_verified=cleanup_verified,
-            )
-        self._profile_aliases.clear()
         if self._expected_device_id is not None:
             # Every session needs its own profile. A session without node events did
             # not run; only a run without text may leave its sessions unproven that way.
@@ -576,11 +568,7 @@ class PaddleOcrExecutionEvidenceAdapter:
                 OcrSessionDeviceProof(
                     session_index=index,
                     providers=("DmlExecutionProvider", "CPUExecutionProvider"),
-                    dml_device_id=(
-                        self._session_device_ids[index]
-                        if index < len(self._session_device_ids)
-                        else None
-                    ),
+                    dml_device_id=self._session_device_id(index),
                     fallback_disabled=True,
                     dml_node_count=session_counts[index][0],
                     evidence_source="ort-profile",
@@ -596,389 +584,39 @@ class PaddleOcrExecutionEvidenceAdapter:
             session_device_proofs=session_proofs,
         )
 
-    def _end_profiles(
-        self,
-        sessions: tuple[Any, ...],
-    ) -> tuple[list[tuple[int, Path | None]], list[OcrExecutionEvidenceFailure]]:
-        """Call ``end_profiling`` for every session, even after one raises."""
 
-        paths: list[tuple[int, Path | None]] = []
-        failures: list[OcrExecutionEvidenceFailure] = []
-        relocated_sources: set[str] = set()
-        source_fingerprints: dict[str, tuple[int, int, str | None]] = {}
-        for session_index, session in enumerate(sessions):
-            try:
-                end_profiling = getattr(session, "end_profiling", None)
-            except Exception:
-                failures.append(
-                    OcrExecutionEvidenceFailure("profile_end_unavailable", session_index)
-                )
-                paths.append((session_index, None))
-                continue
-            if not callable(end_profiling):
-                failures.append(
-                    OcrExecutionEvidenceFailure(
-                        "profile_end_unavailable",
-                        session_index,
-                    )
-                )
-                paths.append((session_index, None))
-                continue
-            try:
-                profile_path_value = end_profiling()
-            except Exception:
-                failures.append(OcrExecutionEvidenceFailure("profile_end_failed", session_index))
-                paths.append((session_index, None))
-                continue
-            if not isinstance(profile_path_value, str) or not profile_path_value:
-                failures.append(
-                    OcrExecutionEvidenceFailure(
-                        "profile_path_invalid",
-                        session_index,
-                    )
-                )
-                paths.append((session_index, None))
-                continue
-            profile_path = Path(profile_path_value)
-            if not self._owns_profile(profile_path):
-                failures.append(
-                    OcrExecutionEvidenceFailure(
-                        "profile_path_foreign",
-                        session_index,
-                    )
-                )
-                paths.append((session_index, None))
-                continue
-            profile_key = self._profile_key(profile_path)
-            if profile_key is not None and self._is_ort_timestamp_profile(profile_path):
-                relocated_path, relocation_failure = self._relocate_ort_profile(
-                    profile_path,
-                    session_index,
-                    source_key=profile_key,
-                    relocated_sources=relocated_sources,
-                    source_fingerprints=source_fingerprints,
-                )
-                if relocation_failure is not None:
-                    failures.append(OcrExecutionEvidenceFailure(relocation_failure, session_index))
-                if relocated_path is None:
-                    paths.append((session_index, None))
-                    continue
-                profile_path = relocated_path
-            paths.append((session_index, profile_path))
-        return paths, failures
+def _read_profile_node_counts(
+    profile_path: Path,
+    failures: list[OcrExecutionEvidenceFailure],
+    session_index: int | None,
+) -> tuple[int, int] | None:
+    """Parse one owned profile into DML and CPU node counts, recording why it cannot be."""
 
-    def _is_ort_timestamp_profile(self, profile_path: Path) -> bool:
-        """Recognize ORT's second-resolution profile filename, not arbitrary paths.
-
-        ORT appends a second-resolution timestamp to the profile prefix, so
-        sessions sharing one prefix can return the same path.  The default
-        factory gives each OCR model its own prefix; a session left on the
-        shared prefix is still handled here.  Restricting this normalization to ORT's known
-        filename shape preserves the generic duplicate-path fail-closed rule.
-        """
-
-        prefix = self._profile_file_prefix.name + "_"
-        if not profile_path.name.casefold().startswith(prefix.casefold()):
-            return False
-        suffix = profile_path.name[len(prefix) :]
-        if not suffix.casefold().endswith(".json"):
-            return False
-        timestamp = suffix[:-5]
-        return (
-            re.fullmatch(
-                r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:_\d+)?",
-                timestamp,
-            )
-            is not None
-        )
-
-    def _relocate_ort_profile(
-        self,
-        profile_path: Path,
-        session_index: int,
-        *,
-        source_key: str,
-        relocated_sources: set[str],
-        source_fingerprints: dict[str, tuple[int, int, str | None]],
-    ) -> tuple[Path | None, str | None]:
-        """Give each timestamped ORT profile a unique owned path before the next session ends."""
-
-        profile_state = self._wait_for_profile(profile_path)
-        if profile_state is False:
-            # A prior session may have returned this same timestamped path and
-            # already moved it.  A missing second file is therefore a duplicate
-            # result, not an empty successful profile.
-            if source_key in relocated_sources:
-                return None, "profile_path_duplicate"
-            return profile_path, "profile_path_relocate_failed"
-        if profile_state is None:
-            return profile_path, "profile_path_relocate_failed"
-        current_fingerprint = self._profile_fingerprint(profile_path)
-        previous_fingerprint = source_fingerprints.get(source_key)
-        if previous_fingerprint is not None:
-            if current_fingerprint is None or current_fingerprint == previous_fingerprint:
-                return None, "profile_path_duplicate"
-
-        destination = self._profile_file_prefix.parent / (
-            f"{self._profile_file_prefix.name}_session-{session_index + 1}.json"
-        )
-        try:
-            destination.lstat()
-        except FileNotFoundError:
-            pass
-        except (OSError, RuntimeError, ValueError):
-            return profile_path, "profile_path_relocate_failed"
-        else:
-            return profile_path, "profile_path_relocate_failed"
-        deadline = time.monotonic() + 1.0
-        renamed = False
-        while True:
-            try:
-                profile_path.rename(destination)
-                renamed = True
-                break
-            except FileNotFoundError:
-                if source_key in relocated_sources:
-                    return None, "profile_path_duplicate"
-                return profile_path, "profile_path_relocate_failed"
-            except (OSError, RuntimeError, ValueError):
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(0.01)
-        if renamed:
-            relocated_sources.add(source_key)
-            return destination, None
-
-        # Windows may keep ORT's profile handle open after it returns the
-        # path.  A same-volume copy preserves the first session's bytes while
-        # the original path remains an alias to delete after all sessions end.
-        try:
-            destination.lstat()
-        except FileNotFoundError:
-            pass
-        except (OSError, RuntimeError, ValueError):
-            return profile_path, "profile_path_relocate_failed"
-        else:
-            return profile_path, "profile_path_relocate_failed"
-        try:
-            shutil.copyfile(profile_path, destination)
-        except (OSError, RuntimeError, ValueError):
-            return profile_path, "profile_path_relocate_failed"
-        fingerprint = self._profile_fingerprint(destination)
-        if fingerprint is None:
-            return profile_path, "profile_path_relocate_failed"
-        self._profile_aliases.add(profile_path)
-        source_fingerprints[source_key] = fingerprint
-        relocated_sources.add(source_key)
-        return destination, None
-
-    def _append_profile_aliases(self, profile_paths: list[Path]) -> set[str]:
-        """Include copied source paths for deletion without counting them twice."""
-
-        alias_keys: set[str] = set()
-        known_keys = {
-            key for key in (self._profile_key(path) for path in profile_paths) if key is not None
-        }
-        for alias in self._profile_aliases:
-            if not self._owns_profile(alias):
-                continue
-            key = self._profile_key(alias)
-            if key is None:
-                continue
-            alias_keys.add(key)
-            if key not in known_keys:
-                profile_paths.append(alias)
-                known_keys.add(key)
-        return alias_keys
-
-    @staticmethod
-    def _profile_fingerprint(profile_path: Path) -> tuple[int, int, str | None] | None:
-        try:
-            profile_stat = profile_path.stat()
-        except (OSError, RuntimeError, ValueError):
-            return None
-        digest: str | None
-        try:
-            digest = hashlib.sha256(profile_path.read_bytes()).hexdigest()
-        except (OSError, RuntimeError, ValueError):
-            digest = None
-        return profile_stat.st_size, profile_stat.st_mtime_ns, digest
-
-    @staticmethod
-    def _wait_for_profile(profile_path: Path) -> bool | None:
-        """Allow ORT's end-profiling writer to publish its returned path."""
-
-        deadline = time.monotonic() + 1.0
-        while True:
-            try:
-                profile_path.lstat()
-                return True
-            except FileNotFoundError:
-                if time.monotonic() >= deadline:
-                    return False
-                time.sleep(0.01)
-            except (OSError, RuntimeError, ValueError):
-                return None
-
-    def _unique_profile_paths(
-        self,
-        session_paths: list[tuple[int, Path | None]],
-    ) -> tuple[
-        list[Path],
-        list[OcrExecutionEvidenceFailure],
-        dict[str, int],
-    ]:
-        profile_paths: list[Path] = []
-        failures: list[OcrExecutionEvidenceFailure] = []
-        path_sessions: dict[str, int] = {}
-        for session_index, profile_path in session_paths:
-            if profile_path is None:
-                continue
-            key = self._profile_key(profile_path)
-            if key is None:
-                failures.append(
-                    OcrExecutionEvidenceFailure(
-                        "profile_path_unresolvable",
-                        session_index,
-                    )
-                )
-                continue
-            if key in path_sessions:
-                failures.append(
-                    OcrExecutionEvidenceFailure(
-                        "profile_path_duplicate",
-                        session_index,
-                    )
-                )
-                continue
-            path_sessions[key] = session_index
-            profile_paths.append(profile_path)
-        return profile_paths, failures, path_sessions
-
-    def _discover_owned_profiles(
-        self,
-    ) -> tuple[list[Path], list[OcrExecutionEvidenceFailure]]:
-        """Find profiles left behind by a session whose end call failed."""
-
-        try:
-            candidates = tuple(self._profile_file_prefix.parent.iterdir())
-        except FileNotFoundError:
-            return [], []
-        except OSError:
-            return [], [OcrExecutionEvidenceFailure("profile_discovery_failed")]
-        except Exception:
-            return [], [OcrExecutionEvidenceFailure("profile_discovery_failed")]
-        profile_prefix = (self._profile_file_prefix.name + "_").casefold()
-        return [
-            path
-            for path in candidates
-            if path.name.casefold().startswith(profile_prefix) and self._owns_profile(path)
-        ], []
-
-    def _read_profile(
-        self,
-        profile_path: Path,
-        failures: list[OcrExecutionEvidenceFailure],
-        session_index: int | None,
-    ) -> tuple[int, int] | None:
-        try:
-            profile_stat = profile_path.lstat()
-        except FileNotFoundError:
-            failures.append(OcrExecutionEvidenceFailure("profile_missing", session_index))
-            return None
-        except OSError:
-            failures.append(OcrExecutionEvidenceFailure("profile_presence_unknown", session_index))
-            return None
-        except Exception:
-            failures.append(OcrExecutionEvidenceFailure("profile_presence_unknown", session_index))
-            return None
-        if stat.S_ISLNK(profile_stat.st_mode) or not stat.S_ISREG(profile_stat.st_mode):
-            failures.append(OcrExecutionEvidenceFailure("profile_invalid", session_index))
-            return None
-        try:
-            profile_text = profile_path.read_text(encoding="utf-8")
-        except Exception:
-            failures.append(OcrExecutionEvidenceFailure("profile_read_failed", session_index))
-            return None
-        try:
-            profile = json.loads(profile_text)
-            return _profile_node_counts(profile)
-        except _UnknownExecutionProviderError:
-            failures.append(OcrExecutionEvidenceFailure("profile_unknown_provider", session_index))
-            return None
-        except (json.JSONDecodeError, EngineRuntimeUnavailableError, TypeError, ValueError):
-            failures.append(OcrExecutionEvidenceFailure("profile_invalid", session_index))
-            return None
-
-    def _delete_profiles(
-        self,
-        profile_paths: list[Path],
-        failures: list[OcrExecutionEvidenceFailure],
-    ) -> None:
-        """Attempt deletion for every path; an earlier deletion error is not terminal."""
-
-        for profile_path in profile_paths:
-            try:
-                profile_path.unlink()
-            except FileNotFoundError:
-                pass
-            except Exception:
-                failures.append(OcrExecutionEvidenceFailure("profile_delete_failed"))
-
-    def _prove_profiles_absent(
-        self,
-        failures: list[OcrExecutionEvidenceFailure],
-    ) -> bool:
-        """Prove every owned profile prefix is absent; unknown stat is failure."""
-
-        try:
-            candidates = tuple(self._profile_file_prefix.parent.iterdir())
-        except FileNotFoundError:
-            return True
-        except OSError:
-            failures.append(OcrExecutionEvidenceFailure("profile_presence_unknown"))
-            return False
-        except Exception:
-            failures.append(OcrExecutionEvidenceFailure("profile_presence_unknown"))
-            return False
-        residue = False
-        profile_prefix = (self._profile_file_prefix.name + "_").casefold()
-        for path in candidates:
-            if not path.name.casefold().startswith(profile_prefix):
-                continue
-            if not self._owns_profile(path):
-                continue
-            try:
-                path.lstat()
-            except FileNotFoundError:
-                continue
-            except OSError:
-                failures.append(OcrExecutionEvidenceFailure("profile_presence_unknown"))
-                residue = True
-            except Exception:
-                failures.append(OcrExecutionEvidenceFailure("profile_presence_unknown"))
-                residue = True
-            else:
-                failures.append(OcrExecutionEvidenceFailure("profile_residue"))
-                residue = True
-        return not residue
-
-    def _profile_key(self, profile_path: Path) -> str | None:
-        try:
-            return str(profile_path.resolve(strict=False)).casefold()
-        except (OSError, RuntimeError, ValueError):
-            return None
-
-    def _owns_profile(self, profile_path: Path) -> bool:
-        try:
-            return (
-                profile_path.name.casefold().startswith(
-                    (self._profile_file_prefix.name + "_").casefold()
-                )
-                and profile_path.parent.resolve() == self._profile_file_prefix.parent.resolve()
-            )
-        except (OSError, RuntimeError, ValueError):
-            return False
+    try:
+        profile_stat = profile_path.lstat()
+    except FileNotFoundError:
+        failures.append(OcrExecutionEvidenceFailure("profile_missing", session_index))
+        return None
+    except Exception:
+        failures.append(OcrExecutionEvidenceFailure("profile_presence_unknown", session_index))
+        return None
+    if stat.S_ISLNK(profile_stat.st_mode) or not stat.S_ISREG(profile_stat.st_mode):
+        failures.append(OcrExecutionEvidenceFailure("profile_invalid", session_index))
+        return None
+    try:
+        profile_text = profile_path.read_text(encoding="utf-8")
+    except Exception:
+        failures.append(OcrExecutionEvidenceFailure("profile_read_failed", session_index))
+        return None
+    try:
+        profile = json.loads(profile_text)
+        return _profile_node_counts(profile)
+    except _UnknownExecutionProviderError:
+        failures.append(OcrExecutionEvidenceFailure("profile_unknown_provider", session_index))
+        return None
+    except (json.JSONDecodeError, EngineRuntimeUnavailableError, TypeError, ValueError):
+        failures.append(OcrExecutionEvidenceFailure("profile_invalid", session_index))
+        return None
 
 
 def _assignment_evidence(assignments: list[Any]) -> OcrExecutionEvidence:
