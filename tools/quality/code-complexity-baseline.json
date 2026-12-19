@@ -821,13 +821,6 @@
   {
     "tool": "ruff",
     "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_onnx_adapter.py",
-    "symbol": "OnnxOcrAdapter._get_pipeline",
-    "value": 20
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_preflight.py",
     "symbol": "OcrExecutionPlan.__post_init__",
     "value": 16
@@ -1818,13 +1811,6 @@
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_execution_evidence.py",
     "symbol": "PaddleOcrExecutionEvidenceAdapter.prepare",
     "value": 5
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_onnx_adapter.py",
-    "symbol": "OnnxOcrAdapter._reuse_pipeline",
-    "value": 4
   },
   {
     "tool": "ruff",

@@ -15,8 +15,8 @@ from PIL import Image
 
 import capture_runtime.ocr.domain.page.models as page_models
 import capture_runtime.ocr.infrastructure.ocr_execution_evidence as execution_evidence
-import capture_runtime.ocr.infrastructure.ocr_onnx_adapter as onnx_adapter
 import capture_runtime.ocr.infrastructure.ocr_paddle_normalization as paddle_normalization
+import capture_runtime.ocr.infrastructure.ocr_pipeline_session as pipeline_session
 from capture_runtime._worker_payloads import WorkerRunResult, WorkerSegment
 from capture_runtime.capture.infrastructure.capture_extraction import (
     OcrExtractionFailure,
@@ -180,13 +180,13 @@ def test_offline_huggingface_stub_blocks_model_downloads() -> None:
         "huggingface_hub.logging",
         "huggingface_hub.utils",
     )
-    original = {name: onnx_adapter.sys.modules.get(name) for name in module_names}
+    original = {name: pipeline_session.sys.modules.get(name) for name in module_names}
     try:
         for name in module_names:
-            onnx_adapter.sys.modules.pop(name, None)
+            pipeline_session.sys.modules.pop(name, None)
         install_offline_huggingface_stubs()
-        package = onnx_adapter.sys.modules["huggingface_hub"]
-        utils = onnx_adapter.sys.modules["huggingface_hub.utils"]
+        package = pipeline_session.sys.modules["huggingface_hub"]
+        utils = pipeline_session.sys.modules["huggingface_hub.utils"]
 
         package.logging.set_verbosity_error()
         with pytest.raises(
@@ -197,9 +197,9 @@ def test_offline_huggingface_stub_blocks_model_downloads() -> None:
         assert issubclass(utils.RepositoryNotFoundError, utils.HfHubHTTPError)
     finally:
         for name in module_names:
-            onnx_adapter.sys.modules.pop(name, None)
+            pipeline_session.sys.modules.pop(name, None)
             if original[name] is not None:
-                onnx_adapter.sys.modules[name] = original[name]
+                pipeline_session.sys.modules[name] = original[name]
 
 
 def _config(tmp_path: Path) -> ExtractionRuntimeConfig:
@@ -1343,10 +1343,10 @@ def test_default_paddle_factory_does_not_patch_onnxruntime_globals(
 
     paddleocr_module = ModuleType("paddleocr")
     paddleocr_module.PaddleOCR = FakePaddleOCR  # type: ignore[attr-defined]
-    monkeypatch.setitem(onnx_adapter.sys.modules, "onnxruntime", ort_module)
-    monkeypatch.setitem(onnx_adapter.sys.modules, "paddleocr", paddleocr_module)
+    monkeypatch.setitem(pipeline_session.sys.modules, "onnxruntime", ort_module)
+    monkeypatch.setitem(pipeline_session.sys.modules, "paddleocr", paddleocr_module)
 
-    result = onnx_adapter._default_paddle_pipeline(engine="onnxruntime")
+    result = pipeline_session._default_paddle_pipeline(engine="onnxruntime")
 
     assert isinstance(result, FakePaddleOCR)
     assert observed == [(InferenceSession, SessionOptions, {"engine": "onnxruntime"})]
@@ -1368,7 +1368,7 @@ def test_each_ocr_model_session_gets_its_own_profile_prefix() -> None:
         },
     }
 
-    config = onnx_adapter._per_session_profile_config(
+    config = pipeline_session._per_session_profile_config(
         {"engine_config": _profiling_engine_config("C:/work/ocr-profile")},
         load_config=lambda name: pipeline_config,
     )
@@ -1410,7 +1410,7 @@ def test_ocr_models_share_the_pipeline_config_without_profiling(
     def load_config(name: str) -> dict[str, object]:
         raise AssertionError("the PaddleX config is only needed when profiling")
 
-    assert onnx_adapter._per_session_profile_config(kwargs, load_config=load_config) is None
+    assert pipeline_session._per_session_profile_config(kwargs, load_config=load_config) is None
 
 
 def test_default_paddle_factory_passes_per_model_profile_prefixes(
@@ -1428,11 +1428,11 @@ def test_default_paddle_factory_passes_per_model_profile_prefixes(
     paddlex_inference.load_pipeline_config = lambda name: {  # type: ignore[attr-defined]
         "SubModules": {"TextDetection": {}, "TextRecognition": {}}
     }
-    monkeypatch.setitem(onnx_adapter.sys.modules, "paddleocr", paddleocr_module)
-    monkeypatch.setitem(onnx_adapter.sys.modules, "paddlex.inference", paddlex_inference)
+    monkeypatch.setitem(pipeline_session.sys.modules, "paddleocr", paddleocr_module)
+    monkeypatch.setitem(pipeline_session.sys.modules, "paddlex.inference", paddlex_inference)
     engine_config = _profiling_engine_config("C:/work/ocr-profile")
 
-    onnx_adapter._default_paddle_pipeline(engine="onnxruntime", engine_config=engine_config)
+    pipeline_session._default_paddle_pipeline(engine="onnxruntime", engine_config=engine_config)
 
     assert len(observed) == 1
     assert observed[0]["engine_config"] == engine_config
@@ -3010,8 +3010,133 @@ def test_an_ocr_run_with_an_execution_proof_never_reuses_a_pipeline(tmp_path: Pa
     proof_run = make(first.reusable_session(), runtime_sha256="c" * 64, source_sha256="d" * 64)
 
     assert events == ["construct", "close"]
-    assert proof_run._reusable is None
+    assert proof_run._pipeline_session.adopted is None
     assert proof_run.reusable_session() is None
+    assert len(built) == 1
+
+
+class _OrderedOcrEvidenceAdapter(_StaticOcrEvidenceAdapter):
+    """Evidence that logs its cleanup beside the pipeline's construction and close."""
+
+    def __init__(
+        self,
+        events: list[str],
+        *,
+        failing_prepares: int = 0,
+        failing_finalizes: int = 0,
+        failing_aborts: int = 0,
+    ) -> None:
+        super().__init__(OcrExecutionEvidence(dml_node_count=2, cpu_node_count=1))
+        self.events = events
+        self.failing_prepares = failing_prepares
+        self.failing_finalizes = failing_finalizes
+        self.failing_aborts = failing_aborts
+
+    def prepare(self, pipeline: object, expected_device_id: int | None = None) -> None:
+        super().prepare(pipeline, expected_device_id)
+        if self.failing_prepares:
+            self.failing_prepares -= 1
+            raise RuntimeError("preparation failed")
+
+    def finalize(self, pipeline: object) -> OcrExecutionEvidence:
+        if self.failing_finalizes:
+            self.failing_finalizes -= 1
+            raise RuntimeError("evidence failed")
+        return super().finalize(pipeline)
+
+    def abort(self, _pipeline: object | None = None) -> None:
+        if self.failing_aborts:
+            self.failing_aborts -= 1
+            self.events.append("abort-failed")
+            raise RuntimeError("profile cleanup failed")
+        self.events.append("abort")
+
+
+@pytest.mark.parametrize("failure", ["prepare", "finalize"])
+def test_a_failed_dml_run_ends_its_evidence_before_it_closes_the_pipeline(
+    tmp_path: Path, failure: str
+) -> None:
+    events: list[str] = []
+    make, _built, _, _ = _warm_ocr_adapters(tmp_path, events)
+    evidence = _OrderedOcrEvidenceAdapter(
+        events,
+        failing_prepares=int(failure == "prepare"),
+        failing_finalizes=int(failure == "finalize"),
+    )
+    adapter = make(evidence=evidence)
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="CPU-only pipeline retry is disabled"):
+        adapter.extract_png(b"page")
+
+    # Profile cleanup reads the sessions, so it runs while the pipeline is still open.
+    assert events == ["construct", "abort", "close"]
+    assert adapter.reusable_session() is None
+
+
+def test_a_failed_evidence_cleanup_keeps_the_pipeline_until_the_cleanup_succeeds(
+    tmp_path: Path,
+) -> None:
+    events: list[str] = []
+    make, built, _, _ = _warm_ocr_adapters(tmp_path, events)
+    evidence = _OrderedOcrEvidenceAdapter(events, failing_finalizes=1, failing_aborts=1)
+    adapter = make(evidence=evidence)
+
+    with pytest.raises(execution_evidence.OcrInferenceCleanupError):
+        adapter.extract_png(b"page")
+
+    assert events == ["construct", "abort-failed"]
+    assert adapter.reusable_session() is None
+    # The next page retries the cleanup first; only then is the pipeline released and rebuilt.
+    assert adapter.extract_png(b"page").text == "Warm"
+    assert events == ["construct", "abort-failed", "abort", "close", "construct"]
+    assert len(built) == 2
+
+
+def test_a_map_check_after_construction_that_fails_still_releases_the_new_pipeline(
+    tmp_path: Path,
+) -> None:
+    events: list[str] = []
+    make, built, adapter_map, _ = _warm_ocr_adapters(tmp_path, events)
+
+    def drift_after_construction(stage: str) -> None:
+        if stage == "ocr-native-map-after":
+            adapter_map[0] = ("0" * 64, adapter_map[0][1], True)
+
+    adapter = make(
+        evidence=_OrderedOcrEvidenceAdapter(events), stage_reporter=drift_after_construction
+    )
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="CPU-only pipeline retry is disabled"):
+        adapter.extract_png(b"page")
+
+    assert events == ["construct", "abort", "close"]
+    assert len(built) == 1
+    assert adapter.reusable_session() is None
+
+
+@pytest.mark.parametrize("check", ["not started", "failed"])
+def test_closing_releases_an_adopted_pipeline_whose_map_check_never_finished(
+    tmp_path: Path, check: str
+) -> None:
+    events: list[str] = []
+    make, built, adapter_map, _ = _warm_ocr_adapters(tmp_path, events)
+    first = make()
+    first.extract_png(b"page")
+    session = first.reusable_session()
+    assert session is not None
+    # A failed cleanup keeps the run's own failure path from releasing the pipeline.
+    second = make(session, _OrderedOcrEvidenceAdapter(events, failing_aborts=1))
+    if check == "failed":
+        adapter_map[0] = ("0" * 64, adapter_map[0][1], True)
+        with pytest.raises(execution_evidence.OcrInferenceCleanupError):
+            second.extract_png(b"page")
+    assert events == ["construct"] + (["abort-failed"] if check == "failed" else [])
+
+    second.close()
+    second.close()
+
+    assert events[-1] == "close" and events.count("close") == 1
+    assert second.reusable_session() is None
     assert len(built) == 1
 
 
@@ -5891,16 +6016,16 @@ def test_detector_limit_preserves_paddlex_config(
             "TextRecognition": {"batch_size": 6},
         },
     }
-    monkeypatch.setitem(onnx_adapter.sys.modules, "paddleocr", SimpleNamespace(PaddleOCR=dict))
+    monkeypatch.setitem(pipeline_session.sys.modules, "paddleocr", SimpleNamespace(PaddleOCR=dict))
     monkeypatch.setitem(
-        onnx_adapter.sys.modules,
+        pipeline_session.sys.modules,
         "paddlex.inference",
         SimpleNamespace(load_pipeline_config=lambda name: base),
     )
     kwargs = load_profile_spec(CANONICAL_PROFILE_PATH).paddle_kwargs(
         use_dml=use_dml, device_id=0, profile_file_prefix="test", detector_limit=2560
     )
-    result = onnx_adapter._default_paddle_pipeline(**kwargs)
+    result = pipeline_session._default_paddle_pipeline(**kwargs)
     config = result["paddlex_config"]
     assert config["text_type"] == "general"
     detection = config["SubModules"]["TextDetection"]
