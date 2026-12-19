@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tomllib
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
@@ -780,6 +781,48 @@ def test_compatibility_failure_is_machine_readable() -> None:
     )
     with pytest.raises(CaptureRuntimeCompatibilityError):
         CaptureRuntimeClient(transport=transport).handshake()
+
+
+def _derived_runtime_version(
+    *, major_delta: int = 0, minor_delta: int = 0, patch_delta: int = 0
+) -> str:
+    major_text, minor_text, patch_and_suffix = CAPTURE_RUNTIME_VERSION.split(".", 2)
+    patch = int(patch_and_suffix.split("-", 1)[0].split("+", 1)[0])
+    return f"{int(major_text) + major_delta}.{int(minor_text) + minor_delta}.{patch + patch_delta}"
+
+
+@pytest.mark.parametrize(
+    ("runtime_version", "accepted"),
+    [
+        (_derived_runtime_version(patch_delta=1), True),
+        (f"{_derived_runtime_version(patch_delta=1)}-rc.1", False),
+        (f"{_derived_runtime_version(patch_delta=1)}+build.2", False),
+        (_derived_runtime_version(minor_delta=1), False),
+        (_derived_runtime_version(major_delta=1), False),
+        ("not-a-version", False),
+        ("1.2", False),
+    ],
+)
+def test_handshake_checks_runtime_major_minor(runtime_version: str, accepted: bool) -> None:
+    transport = InMemoryRuntimeTransport(
+        {
+            ("GET", "/v2/health/ready"): lambda request: httpx.Response(
+                200, json=_ready(runtimeVersion=runtime_version), request=request
+            )
+        }
+    )
+    client = CaptureRuntimeClient(transport=transport)
+    if accepted:
+        assert client.handshake().runtime_version == runtime_version
+    else:
+        with pytest.raises(
+            CaptureRuntimeCompatibilityError,
+            match=(
+                rf"runtime version {re.escape(runtime_version)} is incompatible with "
+                rf"client runtime version {re.escape(CAPTURE_RUNTIME_VERSION)}"
+            ),
+        ):
+            client.handshake()
 
 
 @pytest.mark.parametrize(

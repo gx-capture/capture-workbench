@@ -298,7 +298,7 @@
     "rule": "complexity",
     "file": "packages/capture-runtime-client/src/private/discovery.ts",
     "symbol": "negotiateRuntime",
-    "value": 30
+    "value": 19
   },
   {
     "tool": "eslint",
@@ -382,7 +382,7 @@
     "rule": "max-lines",
     "file": "apps/capture-workbench/src/app/i18n/desktop-messages.ts",
     "symbol": "<file>",
-    "value": 937
+    "value": 925
   },
   {
     "tool": "eslint",
@@ -494,7 +494,7 @@
     "rule": "max-lines-per-function",
     "file": "packages/capture-runtime-client/src/private/discovery.ts",
     "symbol": "negotiateRuntime",
-    "value": 108
+    "value": 85
   },
   {
     "tool": "eslint",
@@ -921,7 +921,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/speech_recognition.py",
     "symbol": "TeaAsrAdapter._attempt",
-    "value": 20
+    "value": 18
   },
   {
     "tool": "ruff",
@@ -1439,7 +1439,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/capture/infrastructure/capture_extraction.py",
     "symbol": "StandaloneRuntimeCaptureExtractor._extract_with_workers",
-    "value": 92
+    "value": 90
   },
   {
     "tool": "ruff",
@@ -1530,7 +1530,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/speech_recognition.py",
     "symbol": "TeaAsrAdapter._attempt",
-    "value": 103
+    "value": 99
   },
   {
     "tool": "ruff",

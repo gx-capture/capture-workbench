@@ -3,6 +3,7 @@ import {
   CAPTURE_CONTRACT_SET_SHA256,
   CAPTURE_DOCUMENT_SCHEMA_SHA256,
   CAPTURE_DOCUMENT_SCHEMA_VERSION,
+  RUNTIME_VERSION,
   type CaptureRuntimeClientOptions,
   type RuntimeDiscovery,
   type RuntimeReady,
@@ -18,6 +19,7 @@ import {
   sha256,
   type RuntimeResponseModel,
 } from './codec-plumbing.js';
+import { isSameRuntimeMinor } from './runtime-version.js';
 
 type RuntimeJson = <T>(
   request: RuntimeTransportRequest,
@@ -31,23 +33,26 @@ export interface RuntimeDiscoveryContext {
   readonly getReady: (signal?: AbortSignal) => Promise<RuntimeReady>;
 }
 
-/** Negotiate readiness, its capabilities, and contract identity. */
-export async function negotiateRuntime(
-  context: RuntimeDiscoveryContext,
-  signal?: AbortSignal,
-): Promise<RuntimeDiscovery> {
-  const ready = await context.getReady(signal);
+/** The reasons a ready response is incompatible with this client; empty when compatible. */
+function readyFailures(
+  ready: RuntimeReady,
+  options: CaptureRuntimeClientOptions,
+): string[] {
   const failures: string[] = [];
-  const expectedApi = context.options.expectedApiVersion ?? CAPTURE_API_VERSION;
+  const expectedApi = options.expectedApiVersion ?? CAPTURE_API_VERSION;
   const expectedSchema =
-    context.options.expectedSchemaVersion ?? CAPTURE_DOCUMENT_SCHEMA_VERSION;
+    options.expectedSchemaVersion ?? CAPTURE_DOCUMENT_SCHEMA_VERSION;
   const expectedHash =
-    context.options.expectedCaptureDocumentSchemaSha256 ?? CAPTURE_DOCUMENT_SCHEMA_SHA256;
+    options.expectedCaptureDocumentSchemaSha256 ?? CAPTURE_DOCUMENT_SCHEMA_SHA256;
   if (ready.service !== 'capture-runtime')
     failures.push(`service ${ready.service} is not Capture Runtime`);
   if (!ready.ready) failures.push('runtime is not ready');
   if (ready.apiVersion !== expectedApi)
     failures.push(`API version ${ready.apiVersion} is unsupported`);
+  if (!isSameRuntimeMinor(ready.runtimeVersion))
+    failures.push(
+      `runtime version ${ready.runtimeVersion} is incompatible with client runtime version ${RUNTIME_VERSION}`,
+    );
   if (ready.captureDocumentSchemaVersion !== expectedSchema)
     failures.push(
       `document schema version ${ready.captureDocumentSchemaVersion} is unsupported`,
@@ -61,6 +66,16 @@ export async function negotiateRuntime(
     !structuringModes.includes('runtime')
   )
     failures.push('runtime exposes no structuring mode');
+  return failures;
+}
+
+/** Negotiate readiness, its capabilities, and contract identity. */
+export async function negotiateRuntime(
+  context: RuntimeDiscoveryContext,
+  signal?: AbortSignal,
+): Promise<RuntimeDiscovery> {
+  const ready = await context.getReady(signal);
+  const failures = readyFailures(ready, context.options);
   if (failures.length)
     throw new CaptureRuntimeCompatibilityError(failures.join('; '));
   const contractIndex = await context.json<ContractIndex>({

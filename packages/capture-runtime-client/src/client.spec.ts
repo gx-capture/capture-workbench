@@ -360,6 +360,34 @@ describe('CaptureRuntimeClient', () => {
     })).toThrow(CaptureRuntimeProtocolError);
   });
 
+  it('accepts OCR projections for the same runtime minor and rejects other minors or invalid versions', () => {
+    const [majorText, minorText, patchText] = RUNTIME_VERSION.split('.', 3);
+    const sameMinorNextPatch = `${majorText}.${minorText}.${Number.parseInt(patchText, 10) + 1}`;
+    const nextMinor = `${majorText}.${Number.parseInt(minorText, 10) + 1}.0`;
+    const nextMajor = `${Number.parseInt(majorText, 10) + 1}.${minorText}.0`;
+    expect(
+      publicSdk.parseCaptureOcrProjection({
+        ...completedOcr,
+        runtimeVersion: sameMinorNextPatch,
+      }).runtimeVersion,
+    ).toBe(sameMinorNextPatch);
+    for (const rejectedVersion of [
+      nextMinor,
+      nextMajor,
+      `${sameMinorNextPatch}-rc.1`,
+      `${sameMinorNextPatch}+build.2`,
+      'not-a-version',
+      '1.2',
+    ]) {
+      expect(() =>
+        publicSdk.parseCaptureOcrProjection({
+          ...completedOcr,
+          runtimeVersion: rejectedVersion,
+        }),
+      ).toThrow(CaptureRuntimeProtocolError);
+    }
+  });
+
   it('discovers and negotiates versions plus schema hash', async () => {
     const operation = (
       path: string,
@@ -490,6 +518,68 @@ describe('CaptureRuntimeClient', () => {
         expectedContractSetSha256: '0'.repeat(64),
       }).discover(),
     ).rejects.toBeInstanceOf(CaptureRuntimeCompatibilityError);
+  });
+
+  it('checks runtimeVersion major/minor during handshake', async () => {
+    const [majorText, minorText, patchText] = RUNTIME_VERSION.split('.', 3);
+    const sameMinorNextPatch = `${majorText}.${minorText}.${Number.parseInt(patchText, 10) + 1}`;
+    const nextMinor = `${majorText}.${Number.parseInt(minorText, 10) + 1}.0`;
+    const nextMajor = `${Number.parseInt(majorText, 10) + 1}.${minorText}.0`;
+
+    const acceptedTransport = new InMemoryRuntimeTransport([
+      {
+        path: '/v2/health/ready',
+        handle: () =>
+          Response.json({ ...ready, runtimeVersion: sameMinorNextPatch }),
+      },
+      {
+        path: '/meta/v2/contracts',
+        handle: () => Response.json(canonicalContractIndex),
+      },
+      {
+        path: canonicalContractIndex.href,
+        handle: () =>
+          new Response(canonicalBundleBytes, {
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Contract-SHA256': CAPTURE_CONTRACT_SET_SHA256,
+              ETag: `"${CAPTURE_CONTRACT_SET_SHA256}"`,
+            },
+          }),
+      },
+    ]);
+    const discovery = await new CaptureRuntimeClient({
+      baseUrl: 43123,
+      transport: acceptedTransport,
+    }).discover();
+    expect(discovery.ready.runtimeVersion).toBe(sameMinorNextPatch);
+
+    for (const rejectedVersion of [
+      nextMinor,
+      nextMajor,
+      `${sameMinorNextPatch}-rc.1`,
+      `${sameMinorNextPatch}+build.2`,
+      'not-a-version',
+      '1.2',
+    ]) {
+      const rejectedTransport = new InMemoryRuntimeTransport([
+        {
+          path: '/v2/health/ready',
+          handle: () =>
+            Response.json({ ...ready, runtimeVersion: rejectedVersion }),
+        },
+      ]);
+      await expect(
+        new CaptureRuntimeClient({
+          baseUrl: 43123,
+          transport: rejectedTransport,
+        }).discover(),
+      ).rejects.toThrow(
+        new CaptureRuntimeCompatibilityError(
+          `runtime version ${rejectedVersion} is incompatible with client runtime version ${RUNTIME_VERSION}`,
+        ),
+      );
+    }
   });
 
   it('negotiates the contract before direct operations and caches the result', async () => {
@@ -1700,6 +1790,48 @@ data: ${JSON.stringify(event)}
         'RuntimeReady',
       ),
     ).resolves.toMatchObject({ ocrCompute: fallback });
+  });
+
+  it('accepts OCR compute preflight for the same runtime minor and rejects other minors', async () => {
+    const [majorText, minorText, patchText] = RUNTIME_VERSION.split('.', 3);
+    const sameMinorNextPatch = `${majorText}.${minorText}.${Number.parseInt(patchText, 10) + 1}`;
+    const nextMinor = `${majorText}.${Number.parseInt(minorText, 10) + 1}.0`;
+    const nextMajor = `${Number.parseInt(majorText, 10) + 1}.${minorText}.0`;
+
+    const preflight = {
+      ...ready.ocrCompute,
+      runtimeVersion: sameMinorNextPatch,
+    };
+    await expect(
+      decodeJson(
+        Response.json({ ...ready, ocrCompute: preflight }),
+        undefined,
+        'RuntimeReady',
+      ),
+    ).resolves.toMatchObject({ ocrCompute: preflight });
+
+    for (const rejectedVersion of [
+      nextMinor,
+      nextMajor,
+      `${sameMinorNextPatch}-rc.1`,
+      `${sameMinorNextPatch}+build.2`,
+      'not-a-version',
+      '1.2',
+    ]) {
+      await expect(
+        decodeJson(
+          Response.json({
+            ...ready,
+            ocrCompute: {
+              ...ready.ocrCompute,
+              runtimeVersion: rejectedVersion,
+            },
+          }),
+          undefined,
+          'RuntimeReady',
+        ),
+      ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    }
   });
 
   it('retries idempotent requests while refusing non-idempotent retries', async () => {

@@ -99,16 +99,40 @@ def discover(
     )
 
 
+_RUNTIME_VERSION_RE = re.compile(r"([0-9]+)\.([0-9]+)\.[0-9]+")
+
+
+def _parse_runtime_major_minor(version: str) -> tuple[int, int] | None:
+    match = _RUNTIME_VERSION_RE.fullmatch(version)
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+_CLIENT_MAJOR_MINOR = _parse_runtime_major_minor(CAPTURE_RUNTIME_VERSION)
+
+
+def _same_runtime_minor(runtime_version: str) -> bool:
+    """Return True when runtime_version matches the client's major (and minor while 0.x)."""
+    runtime_minor = _parse_runtime_major_minor(runtime_version)
+    return (
+        runtime_minor is not None
+        and _CLIENT_MAJOR_MINOR is not None
+        and runtime_minor[0] == _CLIENT_MAJOR_MINOR[0]
+        and (_CLIENT_MAJOR_MINOR[0] != 0 or runtime_minor[1] == _CLIENT_MAJOR_MINOR[1])
+    )
+
+
 def assert_compatible(ready: RuntimeReady) -> None:
     failures: list[str] = []
     if ready.api_version != CAPTURE_API_VERSION:
         failures.append(f"API version {ready.api_version} is unsupported")
     if ready.capture_document_schema_version != CAPTURE_DOCUMENT_SCHEMA_VERSION:
         failures.append("CaptureDocument schema version is unsupported")
-    if ready.runtime_version != CAPTURE_RUNTIME_VERSION:
+    if not _same_runtime_minor(ready.runtime_version):
         failures.append(
             f"runtime version {ready.runtime_version} is incompatible with "
-            f"{CAPTURE_RUNTIME_VERSION}"
+            f"client runtime version {CAPTURE_RUNTIME_VERSION}"
         )
     structuring_modes = ready.capabilities.structuring_modes
     if (
