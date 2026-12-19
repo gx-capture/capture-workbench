@@ -1422,7 +1422,9 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   independent.
 - Pull requests run only the quick `checks` job of `ci.yml` (lint, type
   checks, unit tests, and `capture-workbench:production-bundle-check` when the
-  Workbench is affected). One that changes only Markdown or `.agents/` runs
+  Workbench is affected) and, beside it, the `workspace-gates` job (the
+  whole-workspace contract, architecture, dead-code, pinned-value,
+  retired-name, and code size and complexity gates). One that changes only Markdown or `.agents/` runs
   `document-checks.yml` instead: retired names and pinned values,
   `architecture:check` when `docs/architecture/` changes, and the runtime tests
   that read `docs/domain/` and the glossary when those change. Only `main` runs
