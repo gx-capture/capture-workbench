@@ -155,7 +155,6 @@ WORKER_STAGE_CRITICAL_STAGES: Final[frozenset[str]] = frozenset(
 
 def _render_typescript(policy: dict[str, Any]) -> str:
     exact = policy["exactStages"]
-    exceptions = policy["exceptionNames"]
     families = policy["familyPatterns"]
     prefixes = policy["unknownPrefixes"]
     priority = policy["priority"]
@@ -165,12 +164,8 @@ def _render_typescript(policy: dict[str, Any]) -> str:
     )
     family_lines = "\n".join(f"  new RegExp(`^(?:{pattern})$`, 'u')," for pattern in families)
     return f"""/** Generated from the private worker-stage policy source; do not edit. */
-export const WORKER_STAGE_POLICY_SCHEMA_VERSION = {_json_string(policy["schemaVersion"])} as const;
 export const MAX_WORKER_DIAGNOSTIC_STAGES = {policy["maxStages"]} as const;
 export const MAX_WORKER_DIAGNOSTIC_STAGE_LENGTH = {policy["maxStageLength"]} as const;
-export const WORKER_STAGE_EXCEPTION_NAMES = new Set<string>([
-{_lines(exceptions, "  ")}
-]);
 export const WORKER_STAGE_EXACT_STAGES = new Set<string>([
 {_lines(exact, "  ")}
 ]);

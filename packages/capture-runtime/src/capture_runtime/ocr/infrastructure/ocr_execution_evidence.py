@@ -186,6 +186,53 @@ def _profile_node_counts(value: object) -> tuple[int, int]:
     return dml_nodes, cpu_nodes
 
 
+def _canonical_dml_device_id(
+    session: Any,
+    expected_device_id: int | None,
+    report_stage: Callable[[str], None],
+) -> int | None:
+    """Read and validate one ORT session's DirectML device_id against the plan."""
+    if expected_device_id is None:
+        return None
+    get_options = getattr(session, "get_provider_options", None)
+    if not callable(get_options):
+        report_stage("ocr-dml-device-id-unobservable")
+        return None
+    try:
+        options = get_options()
+    except Exception:
+        # Some supported ORT builds expose the method but do not expose
+        # provider options.  Execution proof still comes from the post-predict
+        # profile, never this optional readback.
+        report_stage("ocr-dml-device-id-unobservable")
+        return None
+    if not isinstance(options, Mapping):
+        raise EngineRuntimeUnavailableError("DML provider options have an invalid shape.")
+    if "DmlExecutionProvider" not in options:
+        report_stage("ocr-dml-device-id-unobservable")
+        return None
+    dml_options = options["DmlExecutionProvider"]
+    if not isinstance(dml_options, Mapping):
+        raise EngineRuntimeUnavailableError("DML provider options have an invalid shape.")
+    if "device_id" not in dml_options:
+        report_stage("ocr-dml-device-id-unobservable")
+        return None
+    reported = dml_options["device_id"]
+    if isinstance(reported, int) and not isinstance(reported, bool):
+        canonical_id = reported
+    elif isinstance(reported, str) and re.fullmatch(r"(?:0|[1-9][0-9]*)", reported):
+        canonical_id = int(reported)
+    else:
+        report_stage("ocr-dml-device-id-mismatch")
+        raise EngineRuntimeUnavailableError("DML session device_id is invalid")
+    if canonical_id != expected_device_id:
+        report_stage("ocr-dml-device-id-mismatch")
+        raise EngineRuntimeUnavailableError(
+            "DML session device_id does not match the retained OCR plan"
+        )
+    return canonical_id
+
+
 class PaddleOcrExecutionEvidenceAdapter:
     """Disable ORT fallback and prove provider assignment after prediction.
 
@@ -249,64 +296,9 @@ class PaddleOcrExecutionEvidenceAdapter:
                     "DML provider identity mismatch: expected one DML-first session "
                     f"with providers {list(expected)!r}, observed {list(providers)!r}."
                 )
-            if expected_device_id is not None:
-                get_options = getattr(session, "get_provider_options", None)
-                if not callable(get_options):
-                    self._report_stage("ocr-dml-device-id-unobservable")
-                    session_device_ids.append(None)
-                else:
-                    try:
-                        options = get_options()
-                    except Exception:
-                        # Some supported ORT builds expose the method but do
-                        # not expose provider options.  Execution proof still
-                        # comes from the post-predict profile, never this
-                        # optional readback.
-                        self._report_stage("ocr-dml-device-id-unobservable")
-                        session_device_ids.append(None)
-                    else:
-                        if not isinstance(options, Mapping):
-                            raise EngineRuntimeUnavailableError(
-                                "DML provider options have an invalid shape."
-                            )
-                        if "DmlExecutionProvider" not in options:
-                            self._report_stage("ocr-dml-device-id-unobservable")
-                            session_device_ids.append(None)
-                        else:
-                            dml_options = options["DmlExecutionProvider"]
-                            if not isinstance(dml_options, Mapping):
-                                raise EngineRuntimeUnavailableError(
-                                    "DML provider options have an invalid shape."
-                                )
-                            if "device_id" not in dml_options:
-                                self._report_stage("ocr-dml-device-id-unobservable")
-                                session_device_ids.append(None)
-                            else:
-                                reported = dml_options["device_id"]
-                                if isinstance(reported, bool):
-                                    self._report_stage("ocr-dml-device-id-mismatch")
-                                    raise EngineRuntimeUnavailableError(
-                                        "DML session device_id is invalid"
-                                    )
-                                if isinstance(reported, int):
-                                    canonical_id = reported
-                                elif isinstance(reported, str) and re.fullmatch(
-                                    r"(?:0|[1-9][0-9]*)", reported
-                                ):
-                                    canonical_id = int(reported)
-                                else:
-                                    self._report_stage("ocr-dml-device-id-mismatch")
-                                    raise EngineRuntimeUnavailableError(
-                                        "DML session device_id is invalid"
-                                    )
-                                if canonical_id != expected_device_id:
-                                    self._report_stage("ocr-dml-device-id-mismatch")
-                                    raise EngineRuntimeUnavailableError(
-                                        "DML session device_id does not match the retained OCR plan"
-                                    )
-                                session_device_ids.append(canonical_id)
-            else:
-                session_device_ids.append(None)
+            session_device_ids.append(
+                _canonical_dml_device_id(session, expected_device_id, self._report_stage)
+            )
             disable_fallback = getattr(session, "disable_fallback", None)
             if not callable(disable_fallback):
                 raise EngineRuntimeUnavailableError(
