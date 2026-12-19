@@ -3140,6 +3140,88 @@ def test_closing_releases_an_adopted_pipeline_whose_map_check_never_finished(
     assert len(built) == 1
 
 
+def test_a_drifted_adopted_pipeline_is_released_once_its_evidence_ends(tmp_path: Path) -> None:
+    events: list[str] = []
+    make, built, adapter_map, _ = _warm_ocr_adapters(tmp_path, events)
+    first = make()
+    first.extract_png(b"page")
+    second = make(first.reusable_session(), _OrderedOcrEvidenceAdapter(events))
+    adapter_map[0] = ("0" * 64, adapter_map[0][1], True)
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="CPU-only pipeline retry is disabled"):
+        second.extract_png(b"page")
+
+    assert events == ["construct", "abort", "close"]
+    second.close()
+    assert events.count("close") == 1
+    assert second.reusable_session() is None
+    assert len(built) == 1
+
+
+def test_the_pipeline_session_holds_at_most_one_pipeline(tmp_path: Path) -> None:
+    model_dir = tmp_path / "ocr"
+    _write_ocr_models(model_dir)
+    plan = _gpu_plan_kwargs()["execution_plan"]
+    assert isinstance(plan, OcrExecutionPlan)
+    events: list[str] = []
+
+    class Pipeline:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def close(self) -> None:
+            events.append(f"close {self.name}")
+
+    def session() -> pipeline_session.OcrPipelineSession:
+        return pipeline_session.OcrPipelineSession(
+            pipeline_session.OcrPipelineSpec(
+                model_dir=model_dir,
+                profile=load_profile_spec(model_dir / "pipeline.json"),
+                execution_plan=plan,
+                vertical_reader_dir=None,
+                profile_file_prefix=tmp_path / "profile",
+            ),
+            adapter_map=pipeline_session.AdapterMapSource(
+                resolver=lambda: (plan.adapter_map_sha256, plan.identity.luid, True)
+            ),
+            report_stage=lambda _stage: None,
+        )
+
+    def create(held: pipeline_session.OcrPipelineSession, name: str) -> object:
+        return held.create(lambda **_kwargs: Pipeline(name), use_dml=True, lease=None)
+
+    created = session()
+    first = create(created, "first")
+    # A second construction must not replace, and so leak, the held pipeline.
+    with pytest.raises(EngineRuntimeUnavailableError, match="already held"):
+        create(created, "second")
+    assert created.pipeline is first and events == []
+    handed_on = created.hand_off(
+        device="directml", warning=None, evidence=None, model_digest=None, vertical_reader=None
+    )
+    assert handed_on is not None
+
+    adopting = session()
+    assert adopting.adopt(handed_on, reuse_allowed=True)
+    with pytest.raises(EngineRuntimeUnavailableError, match="already held"):
+        create(adopting, "third")
+    # Taking over moves the pipeline from the adopted slot into use; it is never in both.
+    assert adopting.take_over() is handed_on
+    assert (adopting.pipeline, adopting.adopted) == (first, None)
+    adopting.release()
+    adopting.release()
+    assert events == ["close first"]
+    assert adopting.pipeline is None and adopting.detector_input_limit is None
+
+
+def test_an_adapter_map_has_one_source() -> None:
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        pipeline_session.AdapterMapSource(
+            resolver=lambda: ("a" * 64, "00000000000000aa"),
+            lease_factory=NativeOcrAdapterMapLease,
+        )
+
+
 def test_onnx_adapter_is_unavailable_without_dml_or_cpu(tmp_path: Path) -> None:
     model_dir = tmp_path / "ocr"
     _write_ocr_models(model_dir)

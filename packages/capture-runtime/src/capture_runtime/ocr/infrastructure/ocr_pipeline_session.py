@@ -159,6 +159,10 @@ class AdapterMapSource:
     resolver: Callable[[], tuple[str, str] | tuple[str, str, bool]] | None = None
     lease_factory: Callable[[], NativeOcrAdapterMapLease] | None = None
 
+    def __post_init__(self) -> None:
+        if self.resolver is not None and self.lease_factory is not None:
+            raise ValueError("OCR adapter map resolver and lease factory are mutually exclusive")
+
     @classmethod
     def for_plan(
         cls,
@@ -220,10 +224,13 @@ class OcrPipelineSpec:
 class OcrPipelineSession:
     """Creates, takes over and releases the one pipeline an OCR adapter holds.
 
-    It holds at most one pipeline: the one it created, or one a previous run of the
-    warm worker handed on. A handed-on pipeline is taken over only after the plan's
-    adapter is found unchanged in the current adapter map; until then, releasing
-    still closes it.
+    It holds at most one pipeline: the one in use (created here or taken over), or a
+    handed-on one from a previous run of the warm worker that is not taken over yet.
+    A handed-on pipeline is taken over only after the plan's adapter is found
+    unchanged in the current adapter map; until then, releasing still closes it.
+    Creating while a pipeline is held fails rather than replacing it: the adapter
+    decides when to release, because the execution evidence must end first. Only
+    adopting, which happens before a run starts, releases what was held.
     """
 
     def __init__(
@@ -247,7 +254,7 @@ class OcrPipelineSession:
 
     @property
     def adopted(self) -> ReusableOcrSession | None:
-        """The handed-on session this run holds, taken over or not."""
+        """The handed-on session this run holds and has not taken over yet."""
         return self._adopted
 
     @property
@@ -283,6 +290,7 @@ class OcrPipelineSession:
                 self._report_stage("ocr-native-map-before")
                 self.check_adapter_map(lease)
         self._pipeline = adopted.pipeline
+        self._adopted = None
         return adopted
 
     def hand_off(
@@ -313,9 +321,7 @@ class OcrPipelineSession:
 
     def release(self) -> None:
         """Close the held pipeline, even an adopted one whose adapter check never completed."""
-        pipeline = self._pipeline
-        if self._adopted is not None:
-            pipeline = self._adopted.pipeline
+        pipeline = self._adopted.pipeline if self._adopted is not None else self._pipeline
         self._pipeline = None
         self._detector_input_limit = None
         self._adopted = None
@@ -419,9 +425,11 @@ class OcrPipelineSession:
         """Construct the pipeline for the retained plan and hold it.
 
         The pipeline is held before any later check, so a failure after construction
-        still releases it.
+        still releases it. Creating while a pipeline is held fails instead of leaking it.
         """
 
+        if self._pipeline is not None or self._adopted is not None:
+            raise EngineRuntimeUnavailableError("an OCR pipeline is already held")
         plan = self._spec.execution_plan
         if plan is None:
             raise EngineRuntimeUnavailableError(

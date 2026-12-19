@@ -148,8 +148,9 @@ class OnnxOcrAdapter:
         self.vertical_reader_wanted = False
         self._vertical_reader_factory = vertical_reader_factory
         self._vertical_reader: VerticalReader | None = None
-        if adapter_map_resolver is not None and adapter_map_lease_factory is not None:
-            raise ValueError("OCR adapter map resolver and lease factory are mutually exclusive")
+        adapter_map = AdapterMapSource.for_plan(
+            execution_plan, adapter_map_resolver, adapter_map_lease_factory
+        )
         self.execution_plan = execution_plan
         self.device_id = None if execution_plan is None else execution_plan.dml_device_id
         self._pipeline_factory = pipeline_factory
@@ -194,9 +195,7 @@ class OnnxOcrAdapter:
                 vertical_reader_dir=vertical_reader_dir,
                 profile_file_prefix=self._profile_file_prefix,
             ),
-            adapter_map=AdapterMapSource.for_plan(
-                execution_plan, adapter_map_resolver, adapter_map_lease_factory
-            ),
+            adapter_map=adapter_map,
             report_stage=self._report_stage,
         )
         self._device = "directml"
@@ -223,9 +222,10 @@ class OnnxOcrAdapter:
     def adopt_session(self, session: ReusableOcrSession) -> None:
         """Take ownership before extraction. A proof binds this run's own sessions.
 
-        Whatever this adapter held before is released, so it never owns two pipelines.
+        Whatever this adapter held before is released, so it never owns two pipelines:
+        adopting releases the held pipeline first.
         """
-        self.close()
+        self._vertical_reader = None
         if self._pipeline_session.adopt(
             session, reuse_allowed=self._execution_proof_context is None
         ):
