@@ -152,6 +152,25 @@ def _frame(request: WorkerRequest) -> bytes:
     return encoded
 
 
+def _decode_worker_frame(line: bytes, request_id: str) -> WorkerProgress | WorkerResponse:
+    """Decode and validate one worker stdout frame for the active request."""
+    if len(line) > MAX_WORKER_OUTPUT_BYTES or not line.endswith(b"\n"):
+        raise WorkerProtocolError("worker response exceeds the framing limit")
+    try:
+        raw_response = json.loads(line.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise WorkerProtocolError("worker response is not one UTF-8 JSON line") from error
+    if isinstance(raw_response, dict) and raw_response.get("kind") == "progress":
+        progress = WorkerProgress.from_dict(raw_response)
+        if progress.request_id != request_id:
+            raise WorkerProtocolError("worker progress requestId does not match request")
+        return progress
+    response = WorkerResponse.from_dict(raw_response)
+    if response.request_id != request_id:
+        raise WorkerProtocolError("worker response requestId does not match request")
+    return response
+
+
 def _end_input(process: asyncio.subprocess.Process, *, unfinished_run: str | None) -> None:
     """Cancel the worker's unfinished run, if it has one, and end its input.
 
@@ -367,31 +386,16 @@ class WorkerProcess:
                             exit_code=return_code,
                         ),
                     )
-                if len(line) > MAX_WORKER_OUTPUT_BYTES or not line.endswith(b"\n"):
-                    raise WorkerProtocolError("worker response exceeds the framing limit")
-                try:
-                    decoded = line.decode("utf-8")
-                    raw_response = json.loads(decoded)
-                except (UnicodeDecodeError, json.JSONDecodeError) as error:
-                    raise WorkerProtocolError(
-                        "worker response is not one UTF-8 JSON line"
-                    ) from error
-                if isinstance(raw_response, dict) and raw_response.get("kind") == "progress":
-                    progress = WorkerProgress.from_dict(raw_response)
-                    if progress.request_id != request.request_id:
-                        raise WorkerProtocolError(
-                            "worker progress requestId does not match request"
-                        )
+                frame = _decode_worker_frame(line, request.request_id)
+                if isinstance(frame, WorkerProgress):
                     if progress_handler is not None:
-                        progress_handler(progress.payload)
+                        progress_handler(frame.payload)
                     read_task = asyncio.create_task(process.stdout.readline())
                     waiters = {read_task, exit_task, timeout_task}
                     if cancel_task is not None:
                         waiters.add(cancel_task)
                     continue
-                response = WorkerResponse.from_dict(raw_response)
-                if response.request_id != request.request_id:
-                    raise WorkerProtocolError("worker response requestId does not match request")
+                response = frame
             # A persistent worker serves until its input closes; a one-run
             # worker has already exited.
             process.stdin.close()
@@ -676,28 +680,13 @@ class WorkerProcess:
                             exit_code=process.returncode,
                         ),
                     )
-                if len(line) > MAX_WORKER_OUTPUT_BYTES or not line.endswith(b"\n"):
-                    raise WorkerProtocolError("worker response exceeds the framing limit")
-                try:
-                    raw_response = json.loads(line.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as error:
-                    raise WorkerProtocolError(
-                        "worker response is not one UTF-8 JSON line"
-                    ) from error
-                if isinstance(raw_response, dict) and raw_response.get("kind") == "progress":
-                    progress = WorkerProgress.from_dict(raw_response)
-                    if progress.request_id != request.request_id:
-                        raise WorkerProtocolError(
-                            "worker progress requestId does not match request"
-                        )
+                frame = _decode_worker_frame(line, request.request_id)
+                if isinstance(frame, WorkerProgress):
                     if progress_handler is not None:
-                        progress_handler(progress.payload)
+                        progress_handler(frame.payload)
                     read_task = asyncio.create_task(process.stdout.readline())
                     continue
-                response = WorkerResponse.from_dict(raw_response)
-                if response.request_id != request.request_id:
-                    raise WorkerProtocolError("worker response requestId does not match request")
-                return response
+                return frame
         finally:
             for task in (read_task, exit_task, cancel_task, timeout_task):
                 if task is not None and not task.done():

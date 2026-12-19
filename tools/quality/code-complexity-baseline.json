@@ -913,15 +913,8 @@
     "tool": "ruff",
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
-    "symbol": "WorkerProcess._exchange",
-    "value": 18
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
     "symbol": "WorkerProcess.request",
-    "value": 31
+    "value": 27
   },
   {
     "tool": "ruff",
@@ -1501,15 +1494,8 @@
     "tool": "ruff",
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
-    "symbol": "WorkerProcess._exchange",
-    "value": 62
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR0915",
-    "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
     "symbol": "WorkerProcess.request",
-    "value": 112
+    "value": 101
   },
   {
     "tool": "ruff",
@@ -2384,20 +2370,6 @@
     "rule": "PLR1702",
     "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
     "symbol": "WorkerProcess._exchange",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
-    "symbol": "WorkerProcess._exchange",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/worker_process.py",
-    "symbol": "WorkerProcess.request",
     "value": 4
   },
   {
