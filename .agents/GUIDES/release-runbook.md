@@ -1465,15 +1465,20 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   OCR profile, which still records `releaseVersion` from the model-source
   snapshot (the runtime tolerates the field and never compares it), so it
   still changes with every snapshot.
-- Next release after #579 step 2 (0.15.0): the text recognition snapshot still
-  carries `releaseVersion` (profile and provenance record), so the release
-  regenerates it as usual, tags it `capture-runtime-model-sources-v<version>`,
-  repins the lock, copies the profile, and runs the full local
-  `verify-release-model-candidate` (the OCR worker changed). To make the OCR
-  worker archive stable from then on, generate that snapshot's
-  `pipeline.json` without `releaseVersion` (the runtime accepts a profile
-  with or without it); whether the provenance record keeps it is decision D6
-  in `.agents/PLANS/installed-engine-reuse.md`.
+- Next release after #579 step 2 (0.15.0): the text-recognition model-source
+  tooling now omits `releaseVersion` from both `model/pipeline.json` and
+  `provenance/text-recognition.json` (decision D6 in
+  `.agents/PLANS/installed-engine-reuse.md`). Regenerate, tag
+  (`capture-runtime-model-sources-v<version>`), and repin that snapshot once
+  for this release, copy the profile, and run the full local
+  `verify-release-model-candidate` (since the OCR worker changed). After that
+  snapshot is pinned, a version bump no longer needs a new OCR snapshot and the
+  OCR model files stay identical, so installed OCR is reused. Until then
+  `generate_text_recognition_sources.py --check` also accepts the pinned
+  snapshot that still records `releaseVersion`, only while it names the current
+  release, which is what makes the bump regenerate it; once the new snapshot is
+  pinned, delete that second form (`accepted_outputs`) and the `release_version`
+  argument of `build_files` in the same release.
 - Each worker build is cached on its own named input in
   `packages/capture-runtime/project.json` (its entry's import closure, data and
   notices, its spec and build script, and the shared archive inputs), so a

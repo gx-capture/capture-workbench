@@ -11,7 +11,11 @@ from capture_runtime.constants import (
     STRUCTURING_RUNTIME_REQUIREMENT_ID,
     TEXT_RECOGNITION_REQUIREMENT_ID,
 )
-from capture_runtime.contracts import RuntimeRequirement, RuntimeRequirementStatus
+from capture_runtime.contracts import (
+    RuntimeInstallKind,
+    RuntimeRequirement,
+    RuntimeRequirementStatus,
+)
 from capture_runtime.install_progress import DownloadProgress
 from capture_runtime.provisioning.application.requirement_installer import ManualActionRequiredError
 
@@ -89,6 +93,21 @@ class FakeRequirementInstaller:
             raise asyncio.CancelledError
         self.ready.add(requirement_id)
         report_progress(1)
+
+    async def reuse(
+        self,
+        requirement_id: str,
+        *,
+        cancel_event: asyncio.Event,
+        report_progress: Callable[[float], None],
+    ) -> None:
+        await self.install(
+            requirement_id, cancel_event=cancel_event, report_progress=report_progress
+        )
+
+    def install_kind(self, requirement_id: str) -> RuntimeInstallKind | None:
+        del requirement_id
+        return None
 
     def is_uninstallable(self, requirement_id: str) -> bool:
         return requirement_id in {

@@ -70,6 +70,10 @@ def test_chunk_progress_is_live_bounded_and_flushed(
             async def uninstall(self, requirement_id: str) -> None:
                 raise AssertionError("unexpected uninstall")
 
+            def install_kind(self, requirement_id: str) -> None:
+                del requirement_id
+                return None
+
             async def install(
                 self,
                 requirement_id: str,

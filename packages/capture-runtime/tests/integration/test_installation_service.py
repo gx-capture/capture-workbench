@@ -34,6 +34,10 @@ class RecordingInstaller:
     def requirements(self, _enabled_requirement_ids=None):
         return []
 
+    def install_kind(self, requirement_id: str) -> None:
+        del requirement_id
+        return None
+
     async def install(
         self,
         requirement_id: str,
@@ -59,6 +63,10 @@ class FailingInstaller:
     def requirements(self, _enabled_requirement_ids=None):
         return []
 
+    def install_kind(self, requirement_id: str) -> None:
+        del requirement_id
+        return None
+
     async def install(
         self,
         _requirement_id: str,
@@ -79,6 +87,10 @@ class DownloadingInstaller:
 
     def requirements(self, _enabled_requirement_ids=None):
         return []
+
+    def install_kind(self, requirement_id: str) -> None:
+        del requirement_id
+        return None
 
     async def install(
         self,
@@ -359,6 +371,10 @@ class UninstallingInstaller:
 
     def requirements(self, _enabled_requirement_ids=None):
         return []
+
+    def install_kind(self, requirement_id: str) -> None:
+        del requirement_id
+        return None
 
     async def install(
         self,

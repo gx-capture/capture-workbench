@@ -20,6 +20,7 @@ from capture_runtime.contracts import (
     OperationFailure,
     RuntimeInstallation,
     RuntimeInstallationStatus,
+    RuntimeInstallKind,
 )
 from capture_runtime.storage.common import (
     IdempotencyConflictError,
@@ -128,6 +129,7 @@ class InstallationRepository:
         idempotency_key: str,
         request_fingerprint: str,
         requirement_id: str,
+        install_kind: RuntimeInstallKind | None = None,
     ) -> tuple[InstallationRecord, bool]:
         with self._lock:
             existing_id = self._idempotency.get(idempotency_key)
@@ -153,6 +155,7 @@ class InstallationRepository:
                 progress=0,
                 created_at=now,
                 updated_at=now,
+                install_kind=install_kind,
             )
             record = InstallationRecord(job, idempotency_key, request_fingerprint)
             self._records[installation_id] = record

@@ -922,6 +922,7 @@
       "{projectRoot}/src/capture_runtime/provisioning/infrastructure/_engine_model_units.py",
       "{projectRoot}/src/capture_runtime/provisioning/infrastructure/_engine_uninstall.py",
       "{projectRoot}/src/capture_runtime/provisioning/infrastructure/_install_stop.py",
+      "{projectRoot}/src/capture_runtime/provisioning/infrastructure/_installed_engine_reuse.py",
       "{projectRoot}/src/capture_runtime/provisioning/infrastructure/engine_catalog.py",
       "{projectRoot}/src/capture_runtime/provisioning/infrastructure/engine_content_selection.py",
       "{projectRoot}/src/capture_runtime/provisioning/infrastructure/engine_installation.py",

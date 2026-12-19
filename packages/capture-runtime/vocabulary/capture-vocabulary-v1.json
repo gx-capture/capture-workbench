@@ -80,6 +80,27 @@
       "retired": false
     },
     {
+      "id": "provisioning.install-kind.install",
+      "label": "安裝",
+      "codeName": "RuntimeInstallKind.INSTALL",
+      "enum": { "enumId": "RuntimeInstallKind", "value": "install" },
+      "retired": false
+    },
+    {
+      "id": "provisioning.install-kind.update",
+      "label": "更新",
+      "codeName": "RuntimeInstallKind.UPDATE",
+      "enum": { "enumId": "RuntimeInstallKind", "value": "update" },
+      "retired": false
+    },
+    {
+      "id": "provisioning.install-kind.reuse",
+      "label": "沿用",
+      "codeName": "RuntimeInstallKind.REUSE",
+      "enum": { "enumId": "RuntimeInstallKind", "value": "reuse" },
+      "retired": false
+    },
+    {
       "id": "ocr.compute-mode.gpu",
       "label": "GPU 模式",
       "codeName": "OcrComputeMode.GPU",

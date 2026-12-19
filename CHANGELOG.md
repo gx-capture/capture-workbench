@@ -21,6 +21,16 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+### Added
+
+- `RuntimeInstallKind` (`"install" | "update" | "reuse"`) on
+  `RuntimeRequirement.installKind` and `RuntimeInstallation.installKind`, and
+  automatic reuse of identical installed engines after an application update
+  (#579): when a requirement's content identity (`contentSha256`) matches the
+  installed delivery, the runtime re-hashes installed files in the background at
+  startup without re-downloading, and marks it ready once verified. Reusing
+  installed engines requires 0.15.0 clients (hosts must be on the same minor).
+
 ### Fixed
 
 - The runtime diagnostic log now records `osErrorNumber` for an operating

@@ -260,7 +260,8 @@
         "optional": true,
         "detail": "No downloadable model is published for this runtime release.",
         "artifact": null,
-        "downloadBytes": null
+        "downloadBytes": null,
+        "installKind": null
       },
       {
         "requirementId": "speech-recognition",
@@ -274,7 +275,8 @@
         "optional": true,
         "detail": null,
         "artifact": null,
-        "downloadBytes": 10480000000
+        "downloadBytes": 10480000000,
+        "installKind": null
       }
     ]
   },
@@ -288,7 +290,8 @@
     "updatedAt": "2026-10-13T08:00:00Z",
     "completedAt": null,
     "downloadBytes": 10480000000,
-    "downloadedBytes": 2950000000
+    "downloadedBytes": 2950000000,
+    "installKind": "update"
   },
   "documentCaptureOperation": {
     "protocolVersion": "2",

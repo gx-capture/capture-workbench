@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from capture_runtime.contracts import RuntimeInstallation
+from capture_runtime.contracts import RuntimeInstallation, RuntimeRequirement
 
 NOW = datetime(2026, 11, 2, tzinfo=UTC)
 
@@ -49,3 +49,36 @@ def test_download_bytes_round_trip_on_the_wire() -> None:
 def test_download_bytes_must_be_a_consistent_pair(download: dict[str, int]) -> None:
     with pytest.raises(ValidationError):
         RuntimeInstallation.model_validate(_installation(**download))
+
+
+def _requirement(status: str, **fields: object) -> dict[str, object]:
+    return {
+        "requirementId": "text-recognition",
+        "kind": "text-recognition",
+        "displayName": "Text recognition",
+        "status": status,
+        "requiredFor": ["pdf"],
+        "installStrategy": "runtime-catalog",
+        **fields,
+    }
+
+
+@pytest.mark.parametrize("kind", ["install", "update", "reuse"])
+def test_install_kind_round_trips_on_requirements_and_installations(kind: str) -> None:
+    requirement = RuntimeRequirement.model_validate(_requirement("installable", installKind=kind))
+    job = RuntimeInstallation.model_validate({**_installation(), "installKind": kind})
+
+    assert requirement.model_dump(mode="json", by_alias=True)["installKind"] == kind
+    assert job.model_dump(mode="json", by_alias=True)["installKind"] == kind
+
+
+@pytest.mark.parametrize("status", ["ready", "unavailable", "manual_action_required", "missing"])
+def test_install_kind_is_only_on_an_installable_requirement(status: str) -> None:
+    assert RuntimeRequirement.model_validate(_requirement(status)).install_kind is None
+    with pytest.raises(ValidationError, match="installKind"):
+        RuntimeRequirement.model_validate(_requirement(status, installKind="update"))
+
+
+def test_an_unknown_install_kind_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        RuntimeInstallation.model_validate({**_installation(), "installKind": "repair"})

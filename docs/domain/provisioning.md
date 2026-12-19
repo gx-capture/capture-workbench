@@ -6,7 +6,7 @@
 
 ## 用語
 
-需求、安裝、引擎、引擎目錄、模型來源鎖與下載快取的定義見 [glossary 的引擎供應段落](../../.agents/PLANS/ddd-refactor/glossary.md#引擎供應)。程式、文件與公開合約沿用相同用語。
+需求、安裝、安裝方式（`installKind`：安裝、更新、沿用）、引擎、引擎目錄、模型來源鎖與下載快取的定義見 [glossary 的引擎供應段落](../../.agents/PLANS/ddd-refactor/glossary.md#引擎供應)。程式、文件與公開合約沿用相同用語。
 
 ## 聚合與不變條件
 
@@ -112,6 +112,24 @@ sequenceDiagram
 ## 共用下載快取
 
 下載快取以 SHA-256 為鍵。列出尚未安裝的需求，以及安裝開始時凍結的網路總量，用的是還原之前的那個便宜檢查（摘要路徑、普通檔案、大小相符），不算摘要，也不讀續傳側錄。快取未命中時，以 `<root>/.locks/<sha256>.lock` 的跨程序排他鎖序列化同一內容的下載，持鎖至發布與儲存完成；同程序的並行安裝也使用這把鎖。取得鎖後再次驗證快取，重用其他安裝完成的內容。等待可取消，沒有總逾時；持有程序終止後由作業系統釋放鎖，後續下載可續傳留下的部分檔案。鎖檔保留，閒置清理排除 `.locks`。
+
+## 應用更新後的引擎沿用與更新
+
+應用程式更新後，引擎目錄裡同一需求的新版本可能與這台電腦已安裝的內容完全相同，也可能已有變動。判斷是否相同依賴內容雜湊（`contentSha256`），只計入 worker 封存檔的 SHA-256、位元組大小與進入點，以及模型的進入點和每個檔案的相對路徑、位元組大小與 SHA-256；下載 URL、修訂號、授權資料與 `artifactVersion` 不計入內容識別。
+
+`RuntimeRequirement.installKind` 只在 `status` 為 `installable`、且屬於 runtime 目錄供應的引擎（`text-recognition`、`speech-recognition`、`speaker-diarization`、`vertical-japanese-reader`）時出現，結構化需求不帶這個欄位：
+
+- `install`：這台電腦上尚未安裝該需求的任何交付。
+- `update`：這台電腦已有較早的交付，且新版內容與之不同。`downloadBytes` 仍代表這台電腦還需要下載的位元組數（共用下載快取已有的檔案不重複計算）。安裝時把缺少的檔案下載到新目錄、啟用新版本後，再移除舊目錄。
+- `reuse`：這台電腦已有內容識別相同的較早交付（只有發布它的版本不同）。`downloadBytes` 省略、不下載檔案；安裝時只對已安裝的每個檔案完整重新計算 SHA-256，全部符合就記錄新版本。
+
+`RuntimeInstallation.installKind` 在安裝作業開始時固定為當下需求的 `installKind`（結構化安裝不帶這個欄位）。整個機制不新增任何失敗代碼、需求狀態或安裝狀態。
+
+runtime 啟動時會主動為每個 `installKind` 為 `reuse` 的需求建立一筆 `installKind: "reuse"` 的安裝作業，透過一般安裝佇列每次執行一筆，並在 `GET /runtime/installations` 回報 `progress`（已雜湊位元組的比例），不帶 `downloadBytes`。背景重驗進行期間，需求仍維持 `installable` 與 `installKind: "reuse"`，不算就緒；驗證完成後才轉為 `ready`。若有任一檔案雜湊不符，安裝以既有的 `installation_failed`（可重試）失敗，需求轉為 `installable`、`installKind: "update"` 並帶上應下載大小。主機自行對 `reuse` 需求送出安裝請求時，也執行相同重驗，失敗時則直接改走下載（主機已表示同意）。
+
+離線時，`reuse` 不需要網路連線即可完成；內容已改變的引擎則維持 `installable` / `update` 與其下載大小，在沒有連線時執行安裝會以 `installation_io_failed` 失敗。不論是哪一種更換，舊目錄都在新版本啟用後才移除。
+
+內部的 `active.json` 在 `stateVersion` `"3"` 新增 `contentSha256` 與 `installDirectory` 欄位；只有模型的單元（`vertical-japanese-reader`）的 `active-model.json` 在 `stateVersion` `"2"` 新增相同的兩個欄位，它的內容識別不含 worker。沿用只改寫這份紀錄：`artifactVersion` 改為新版本，`installDirectory` 仍指向原本的目錄，檔案不搬動；中途中斷時舊紀錄不變，下次啟動再試一次。`"1"` 與 `"2"` 紀錄仍可讀取，它們沒有內容識別，沿用時由完整重新計算的雜湊決定。較舊的 runtime 讀到 `"3"` 紀錄會視為尚未安裝，並安裝到自己的目錄中，待自己的版本啟用後才移除較新的目錄。
 
 ## 下載的網路中斷
 

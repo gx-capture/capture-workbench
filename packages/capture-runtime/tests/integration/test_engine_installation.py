@@ -2656,7 +2656,7 @@ def test_a_requirement_without_contents_ignores_the_variant(tmp_path: Path) -> N
     state = json.loads(
         (tmp_path / "engines" / "text-recognition" / "active.json").read_text(encoding="utf-8")
     )
-    assert state["stateVersion"] == "1"
+    assert state["stateVersion"] == "3"
     assert "contentId" not in state
     legacy = manager.active_engine("text-recognition")
     assert legacy is not None and legacy.content_id is None
@@ -2666,11 +2666,14 @@ def test_a_requirement_without_contents_ignores_the_variant(tmp_path: Path) -> N
     assert set(state) == {
         "activatedArtifacts",
         "artifactVersion",
+        "contentSha256",
         "entryPoint",
+        "installDirectory",
         "requirementId",
         "stateVersion",
         "workerProtocolVersion",
     }
+    assert state["installDirectory"] == state["artifactVersion"]
     assert _listed(installer, "text-recognition").download_bytes == expected
     assert downloader.calls == 1
 
@@ -2702,7 +2705,7 @@ def test_an_installed_content_stays_when_the_driver_or_override_changes(tmp_path
     state = json.loads(
         (tmp_path / "engines" / "speech-recognition" / "active.json").read_text(encoding="utf-8")
     )
-    assert state["stateVersion"] == "2"
+    assert state["stateVersion"] == "3"
     assert state["contentId"] == "cpu"
     worker_sha = next(
         item["sha256"] for item in state["activatedArtifacts"] if item["role"] == "worker"
@@ -2890,7 +2893,8 @@ def test_a_version_1_state_is_not_ready_on_a_requirement_with_contents(tmp_path:
     )
     assert worker_sha == cuda.worker_artifact().sha256
 
-    del payload["contentId"]
+    for key in ("contentId", "contentSha256", "installDirectory"):
+        del payload[key]
     payload["stateVersion"] = "1"
     path.write_text(json.dumps(payload), encoding="utf-8")
 
@@ -2963,7 +2967,7 @@ def test_auto_without_a_driver_installs_the_only_cuda_content(tmp_path: Path) ->
     state = json.loads(
         (tmp_path / "engines" / "speech-recognition" / "active.json").read_text(encoding="utf-8")
     )
-    assert state["stateVersion"] == "2"
+    assert state["stateVersion"] == "3"
     assert state["contentId"] == "cuda"
     engine = manager.active_engine("speech-recognition")
     assert engine is not None
@@ -3051,7 +3055,8 @@ def test_a_version_2_state_on_a_requirement_without_contents_is_not_ready(tmp_pa
     root = tmp_path / "engines" / "text-recognition"
     path = root / "active.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
-    assert payload["stateVersion"] == "1"
+    assert payload["stateVersion"] == "3"
+    del payload["contentSha256"], payload["installDirectory"]
     payload["stateVersion"] = "2"
     payload["contentId"] = "cpu"
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -3097,14 +3102,14 @@ def test_a_recorded_content_the_catalog_dropped_is_replaced_on_install(tmp_path:
     _install(manager, "speech-recognition")
 
     updated = json.loads(path.read_text(encoding="utf-8"))
-    assert updated["stateVersion"] == "2"
+    assert updated["stateVersion"] == "3"
     assert updated["contentId"] == "cpu"
     engine = manager.active_engine("speech-recognition")
     assert engine is not None
     assert engine.executable.read_bytes() == b"cpu-worker"
 
 
-def test_a_version_1_state_on_a_contents_requirement_installs_as_version_2(tmp_path: Path) -> None:
+def test_a_version_1_state_on_a_contents_requirement_installs_as_version_3(tmp_path: Path) -> None:
     catalog, sources = _speech_contents_catalog(tmp_path)
     manager, _cache, _downloader = _cached_manager(
         tmp_path,
@@ -3117,7 +3122,8 @@ def test_a_version_1_state_on_a_contents_requirement_installs_as_version_2(tmp_p
     path = tmp_path / "engines" / "speech-recognition" / "active.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["contentId"] == "cuda"
-    del payload["contentId"]
+    for key in ("contentId", "contentSha256", "installDirectory"):
+        del payload[key]
     payload["stateVersion"] = "1"
     path.write_text(json.dumps(payload), encoding="utf-8")
     recorded = ActiveEngineState.from_dict(json.loads(path.read_text(encoding="utf-8")))
@@ -3127,7 +3133,7 @@ def test_a_version_1_state_on_a_contents_requirement_installs_as_version_2(tmp_p
     _install(manager, "speech-recognition")
 
     updated = json.loads(path.read_text(encoding="utf-8"))
-    assert updated["stateVersion"] == "2"
+    assert updated["stateVersion"] == "3"
     assert updated["contentId"] == "cuda"
     engine = manager.active_engine("speech-recognition")
     assert engine is not None
@@ -4500,7 +4506,7 @@ def test_catalog_verification_changes_invalidate_record(tmp_path, field, models_
     assert resolved is None
 
 
-def test_model_unit_upgrade_keeps_old_models_and_one_verification_record(tmp_path):
+def test_model_unit_upgrade_with_the_same_files_reuses_them_with_one_record(tmp_path):
     catalog, sources = _model_unit_catalog(tmp_path)
     requirement_id = "vertical-japanese-reader"
     for version in ("engine-1", "engine-2", "engine-2"):
@@ -4524,11 +4530,12 @@ def test_model_unit_upgrade_keeps_old_models_and_one_verification_record(tmp_pat
         assert json.loads(records[0].read_text())["binding"]["artifactVersion"] == version
         assert _record_test_manager(tmp_path, upgraded, sources).active_model_unit(requirement_id)
 
+        # The files did not change, so the release that installed them keeps its directory.
         versions = records[0].parent.parent
-        expected = {"engine-1"} if version == "engine-1" else {"engine-1", "engine-2"}
-        assert {path.name for path in versions.iterdir()} == expected
-        assert (versions / version / "model").is_dir()
-        assert (versions / "engine-1" / "model").is_dir()
+        assert {path.name for path in versions.iterdir()} == {"engine-1"}
+        state = json.loads((versions.parent / "active-model.json").read_text())
+        assert state["artifactVersion"] == version
+        assert state["installDirectory"] == "engine-1"
 
 
 def _plant(cache_root: Path, sha256: str, payload: bytes) -> Path:

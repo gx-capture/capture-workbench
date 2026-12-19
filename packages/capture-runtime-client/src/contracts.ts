@@ -92,6 +92,7 @@ export type IngestionStatus = Generated.IngestionStatus;
 export type RuntimeInstallationStatus = Generated.RuntimeInstallationStatus;
 export type StructuringModelOptionStatus = Generated.StructuringModelOptionStatus;
 export type RuntimeRequirementStatus = Generated.RuntimeRequirementStatus;
+export type RuntimeInstallKind = Generated.RuntimeInstallKind;
 export type IngestionMode = Generated.IngestionMode;
 export type CaptureContractName = Generated.CaptureContractName;
 export type CaptureContractInvariant = Generated.CaptureContractInvariant;
@@ -110,7 +111,7 @@ export {
 
 /** Approved current runtime contract-set identity; update only with a release. */
 export const CAPTURE_CONTRACT_SET_SHA256 =
-  'a60c281c787818dd392c828b14f056c32f29b16a9ebd976a0771a79fd55e8237';
+  '8894886e038fc05ea59d4eb0af5c9fc9fb0de2e0702b65b263f928422906f958';
 
 export interface RuntimeDiscovery {
   readonly ready: RuntimeReady;

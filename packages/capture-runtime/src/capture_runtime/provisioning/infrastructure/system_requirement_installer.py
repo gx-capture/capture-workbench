@@ -18,6 +18,7 @@ from capture_runtime.constants import (
 from capture_runtime.constants.requirements import RETIRED_STRUCTURING_REQUIREMENT_IDS
 from capture_runtime.contracts import (
     RuntimeArtifactDescriptor,
+    RuntimeInstallKind,
     RuntimeRequirement,
     RuntimeRequirementStatus,
 )
@@ -54,6 +55,16 @@ def _artifact_descriptor(worker: EngineArtifactDescriptor) -> RuntimeArtifactDes
         bytes=worker.bytes,
         sha256=worker.sha256,
     )
+
+
+def _offer(
+    install_kind: RuntimeInstallKind, download_bytes: int | None, detail: str | None
+) -> tuple[RuntimeInstallKind, int | None, str | None]:
+    """A reuse checks the files already on disk, so it has nothing to download."""
+
+    if install_kind == RuntimeInstallKind.REUSE:
+        return install_kind, None, "The installed files are checked again for this release."
+    return install_kind, download_bytes, detail
 
 
 _ENGINE_UNIT_IDS = frozenset(
@@ -134,13 +145,17 @@ class SystemRequirementInstaller:
         ):
             if not is_enabled(requirement_id):
                 continue
+            install_kind: RuntimeInstallKind | None = None
+            delivery: EngineRequirementDescriptor | EngineContentDescriptor | None
             try:
                 if self._engine_manager is None:
                     raise EngineCatalogError("engine manager is unavailable")
                 descriptor = self._engine_manager.requirement(requirement_id)
                 if descriptor.contents:
-                    status, artifact, download_bytes, detail = self._listed_content_requirement(
-                        self._engine_manager, requirement_id, descriptor
+                    status, artifact, download_bytes, detail, delivery = (
+                        self._listed_content_requirement(
+                            self._engine_manager, requirement_id, descriptor
+                        )
                     )
                 else:
                     active = self._engine_manager.is_installed(requirement_id) or None
@@ -167,6 +182,11 @@ class SystemRequirementInstaller:
                         if not descriptor.complete
                         else "Pinned worker and direct model files are available for installation."
                     )
+                    delivery = descriptor
+                if status == RuntimeRequirementStatus.INSTALLABLE and delivery is not None:
+                    install_kind, download_bytes, detail = _offer(
+                        self._engine_manager.install_kind_for(delivery), download_bytes, detail
+                    )
             except EngineCatalogError:
                 status = RuntimeRequirementStatus.UNAVAILABLE
                 artifact = None
@@ -184,6 +204,7 @@ class SystemRequirementInstaller:
                     detail=detail,
                     artifact=artifact,
                     download_bytes=download_bytes,
+                    install_kind=install_kind,
                 )
             )
 
@@ -213,6 +234,7 @@ class SystemRequirementInstaller:
         RuntimeArtifactDescriptor | None,
         int | None,
         str | None,
+        EngineContentDescriptor | None,
     ]:
         """Status and size for a requirement that publishes cuda and cpu contents.
 
@@ -240,6 +262,7 @@ class SystemRequirementInstaller:
                 None,
                 None,
                 f"No {content_id} content is published for this runtime release.",
+                None,
             )
         worker = (
             delivery.worker_artifact() if delivery.complete and not delivery.model_only else None
@@ -279,6 +302,7 @@ class SystemRequirementInstaller:
             artifact,
             self._listed_download_bytes(manager, delivery, installed=installed),
             detail,
+            delivery,
         )
 
     async def install(
@@ -307,6 +331,26 @@ class SystemRequirementInstaller:
             )
             return
         raise ValueError(f"unknown requirementId: {requirement_id}")
+
+    async def reuse(
+        self,
+        requirement_id: str,
+        *,
+        cancel_event: asyncio.Event,
+        report_progress: Callable[[float], None],
+    ) -> None:
+        if self._engine_manager is None or requirement_id not in _ENGINE_UNIT_IDS:
+            raise ValueError(f"requirement is not an engine install unit: {requirement_id}")
+        await self._engine_manager.reuse(
+            requirement_id, cancel_event=cancel_event, report_progress=report_progress
+        )
+
+    def install_kind(self, requirement_id: str) -> RuntimeInstallKind | None:
+        """What installing does now; None for requirements this runtime does not install itself."""
+
+        if self._engine_manager is None or requirement_id not in _ENGINE_UNIT_IDS:
+            return None
+        return self._engine_manager.install_kind(requirement_id)
 
     def is_uninstallable(self, requirement_id: str) -> bool:
         return self._engine_manager is not None and requirement_id in _ENGINE_UNIT_IDS

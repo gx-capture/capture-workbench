@@ -26,6 +26,7 @@ from capture_runtime.contracts import (
     RawCaptureSegment,
     RuntimeInstallation,
     RuntimeInstallationStatus,
+    RuntimeInstallKind,
     RuntimeRequirement,
     RuntimeRequirements,
     RuntimeRequirementStatus,
@@ -158,6 +159,7 @@ def wire_samples() -> dict[str, Any]:
         updated_at=CREATED,
         download_bytes=10_480_000_000,
         downloaded_bytes=2_950_000_000,
+        install_kind=RuntimeInstallKind.UPDATE,
     )
     document_operation = CaptureOperation(
         capture_id="capture-document",

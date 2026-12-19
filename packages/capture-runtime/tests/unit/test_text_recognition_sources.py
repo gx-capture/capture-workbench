@@ -37,20 +37,31 @@ def _sha256(value: bytes) -> str:
 
 
 def test_text_recognition_generator_reproduces_exact_tracked_bytes() -> None:
-    expected = generator.build_files()
-    actual_paths = {
-        path.relative_to(FIXTURE_ROOT).as_posix()
+    tracked = {
+        path.relative_to(FIXTURE_ROOT).as_posix(): path.read_bytes()
         for path in FIXTURE_ROOT.rglob("*")
         if path.is_file()
     }
-    assert actual_paths == set(expected)
-    for relative, content in expected.items():
-        assert (FIXTURE_ROOT / relative).read_bytes() == content
+    assert tracked in generator.accepted_outputs()
+
+
+def test_the_generator_records_no_release_in_the_profile_or_the_provenance() -> None:
+    files = generator.build_files()
+    for relative in ("model/pipeline.json", "provenance/text-recognition.json"):
+        assert "releaseVersion" not in json.loads(files[relative])
+
+
+def test_a_pinned_snapshot_is_accepted_only_while_it_names_the_current_release() -> None:
+    current, pinned = generator.accepted_outputs()
+    assert json.loads(pinned["model/pipeline.json"])["releaseVersion"] == RUNTIME_VERSION
+    assert current == generator.build_files()
+    stale = generator.build_files(release_version="0.0.1-synthetic")
+    assert stale not in generator.accepted_outputs()
 
 
 def test_text_recognition_provenance_binds_bytes_and_fixed_revisions() -> None:
     provenance = json.loads((FIXTURE_ROOT / "provenance/text-recognition.json").read_text("utf-8"))
-    assert provenance["releaseVersion"] == RUNTIME_VERSION
+    assert provenance.get("releaseVersion", RUNTIME_VERSION) == RUNTIME_VERSION
     assert provenance["stage"] == "text-recognition"
     assert provenance["licensePath"] == "licenses/LICENSE.txt"
     assert provenance["noticePath"] == "licenses/NOTICE.txt"

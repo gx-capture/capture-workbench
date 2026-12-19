@@ -10,6 +10,7 @@ import shutil
 import stat
 import unicodedata
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -282,7 +283,14 @@ def verify_extracted_artifact(
     descriptor: EngineArtifactDescriptor,
     *,
     limits: ArtifactValidationLimits = DEFAULT_ARTIFACT_VALIDATION_LIMITS,
+    cancel_event: asyncio.Event | None = None,
+    verified: Callable[[int], None] | None = None,
 ) -> None:
+    """Hash every extracted worker file against the archive's files manifest.
+
+    ``verified`` receives the size of each file once its hash matched.
+    """
+
     manifest = root / limits.files_manifest_name
     if not manifest.is_file():
         raise EngineInstallationError("installed engine files manifest is missing")
@@ -320,9 +328,12 @@ def verify_extracted_artifact(
             raise EngineInstallationError("installed engine manifest size/checksum is invalid")
         if (
             path.stat().st_size != size
-            or sha256_file(path, chunk_bytes=limits.download_chunk_bytes) != digest
+            or sha256_file(path, chunk_bytes=limits.download_chunk_bytes, cancel_event=cancel_event)
+            != digest
         ):
             raise EngineInstallationError("installed engine file checksum changed")
+        if verified is not None:
+            verified(size)
         expected_paths.add(relative)
         total += path.stat().st_size
     actual_paths = {item.relative_to(root).as_posix() for item in root.rglob("*") if item.is_file()}
@@ -336,7 +347,10 @@ def verify_direct_model_files(
     *,
     limits: ArtifactValidationLimits = DEFAULT_ARTIFACT_VALIDATION_LIMITS,
     cancel_event: asyncio.Event | None = None,
+    verified: Callable[[int], None] | None = None,
 ) -> None:
+    """Hash every direct model file; ``verified`` receives each matched file's size."""
+
     if not root.is_dir() or root.is_symlink():
         raise EngineInstallationError("installed direct model root is missing or unsafe")
     expected = {item.path: item for item in descriptor.files}
@@ -363,6 +377,8 @@ def verify_direct_model_files(
             raise EngineInstallationError(
                 "installed direct file exceeds the 4 GiB single-file limit"
             )
+        if verified is not None:
+            verified(item.bytes)
         total += item.bytes
         if total > limits.max_total_model_bytes:
             raise EngineInstallationError("installed direct models exceed aggregate limit")
