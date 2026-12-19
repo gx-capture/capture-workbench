@@ -849,13 +849,6 @@
   {
     "tool": "ruff",
     "rule": "C901",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_projection.py",
-    "symbol": "OcrPipeline._normalize_observation",
-    "value": 23
-  },
-  {
-    "tool": "ruff",
-    "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_region_lineage.py",
     "symbol": "validate_region_sources",
     "value": 18
@@ -1479,13 +1472,6 @@
   {
     "tool": "ruff",
     "rule": "PLR0915",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_projection.py",
-    "symbol": "OcrPipeline._normalize_observation",
-    "value": 67
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_worker_result.py",
     "symbol": "_parse_ocr_page",
     "value": 75
@@ -1831,48 +1817,6 @@
     "rule": "PLR1702",
     "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_paddle_normalization.py",
     "symbol": "_paddle_payload",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_projection.py",
-    "symbol": "OcrPipeline._normalize_observation",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_projection.py",
-    "symbol": "OcrPipeline._normalize_observation",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_projection.py",
-    "symbol": "OcrPipeline._normalize_observation",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_projection.py",
-    "symbol": "OcrPipeline._normalize_observation",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_projection.py",
-    "symbol": "OcrPipeline._normalize_observation",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_projection.py",
-    "symbol": "OcrPipeline._normalize_observation",
     "value": 4
   },
   {

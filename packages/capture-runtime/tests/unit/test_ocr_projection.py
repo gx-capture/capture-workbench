@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -24,6 +25,7 @@ from capture_runtime.contracts import (
 )
 from capture_runtime.ocr.infrastructure.ocr_page_result import OcrRegion, OcrTextResult
 from capture_runtime.ocr.infrastructure.ocr_projection import (
+    OcrBoxInput,
     OcrEngineFailure,
     OcrEngineRequest,
     OcrEngineRun,
@@ -54,6 +56,41 @@ def _engine() -> OcrProvenance:
         device="directml",
         profile_id="ocr-pipeline-v1",
         profile_spec_sha256="c" * 64,
+    )
+
+
+def _page_manifest() -> OcrPageManifest:
+    return OcrPageManifest(page=1, raster_width=120, raster_height=80, raster_scale=1)
+
+
+def _other_engine() -> OcrProvenance:
+    return OcrProvenance(
+        status="resolved",
+        engine="text-recognition",
+        model="other-model",
+        model_digest="sha256:" + "d" * 64,
+        device="directml",
+        profile_id="ocr-pipeline-v1",
+        profile_spec_sha256="c" * 64,
+    )
+
+
+def _normalized_page(
+    observation: object,
+    *,
+    expected: OcrPageManifest | None = None,
+    use_manifest_raster: bool = False,
+    raster_scale_override: float | None = None,
+    provenance_override: OcrProvenance | None = None,
+) -> OcrPageInput:
+    # None means "use the resolved engine". A test that must pass no override
+    # calls OcrPipeline._normalize_observation directly.
+    return OcrPipeline()._normalize_observation(
+        _page_manifest() if expected is None else expected,
+        observation,
+        use_manifest_raster=use_manifest_raster,
+        raster_scale_override=raster_scale_override,
+        provenance_override=_engine() if provenance_override is None else provenance_override,
     )
 
 
@@ -1262,3 +1299,379 @@ def test_projection_contract_requires_ascending_source_page_numbers(pages: list[
     legacy_contract["contractSha256"] = legacy_contract.pop("contractSetSha256")
     with pytest.raises(ValidationError):
         CaptureOcrProjection.model_validate(legacy_contract)
+
+
+def test_region_geometry_uses_polygon_or_corner_rectangle() -> None:
+    polygon = ((1.0, 2.0), (3.0, 2.0), (3.5, 4.0), (1.0, 4.0))
+    page = _normalized_page(
+        SimpleNamespace(
+            text="  page text  ",
+            confidence=0.4,
+            region_confidences=(2.0,),
+            boxes=((1, 1, 2, 2),),
+            regions=(
+                SimpleNamespace(
+                    text="  poly  ", confidence=0.25, polygon=polygon, box=(9, 9, 12, 12)
+                ),
+                SimpleNamespace(text="rect", confidence=None, box=(10, 20, 40, 50)),
+                SimpleNamespace(text="empty", confidence=0.0, polygon=(), box=(1, 1, 3, 3)),
+                SimpleNamespace(text="skip", confidence=0.5),
+                SimpleNamespace(polygon=((5, 5), (6, 5), (6, 6), (5, 6))),
+            ),
+            status="recognized",
+            provenance=_engine(),
+        )
+    )
+
+    assert page.text == "page text"
+    assert page.confidence is None
+    assert page.page == 1
+    assert page.status is OcrPageStatus.RECOGNIZED
+    assert page.provenance == _engine()
+    assert page.region_confidences == (0.25, 0.0, 0.5)
+    assert page.boxes == (
+        OcrBoxInput(polygon=polygon, text="poly", confidence=0.25),
+        OcrBoxInput(
+            polygon=((10.0, 20.0), (40.0, 20.0), (40.0, 50.0), (10.0, 50.0)),
+            text="rect",
+            confidence=None,
+        ),
+        OcrBoxInput(
+            polygon=((1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)),
+            text="empty",
+            confidence=0.0,
+        ),
+        OcrBoxInput(
+            polygon=((5.0, 5.0), (6.0, 5.0), (6.0, 6.0), (5.0, 6.0)),
+            text="page text",
+            confidence=None,
+        ),
+    )
+
+
+def test_region_geometry_checks_text_and_confidence_before_polygon() -> None:
+    with pytest.raises(OcrProjectionError, match="OCR engine page text is invalid"):
+        _normalized_page(SimpleNamespace(text=None, regions=(SimpleNamespace(text=1),)))
+    with pytest.raises(OcrProjectionError, match="OCR region text is invalid"):
+        _normalized_page(
+            SimpleNamespace(
+                text="page",
+                confidence=2,
+                regions=(SimpleNamespace(text=1, polygon=((1, 1), (2, 1), (2, 2), (1, 2))),),
+            )
+        )
+    with pytest.raises(OcrProjectionError, match="OCR engine confidence is invalid"):
+        _normalized_page(
+            SimpleNamespace(
+                text="page",
+                regions=(SimpleNamespace(text="t", confidence=2, polygon=(-1, 0, 2, 2)),),
+            )
+        )
+
+
+def test_rectangle_geometry_uses_size_or_normalized_box() -> None:
+    owned = ((2.0, 3.0), (8.0, 3.0), (8.0, 9.0), (2.0, 4.0))
+    page = _normalized_page(
+        SimpleNamespace(
+            text="  line  ",
+            confidence=0.7,
+            page=1,
+            region_confidences=(1, None, 0.8),
+            boxes=(
+                (10, 20, 30, 40),
+                OcrBoxInput(polygon=owned, text="  owned  ", confidence=0.2),
+                (1, 1, 2, 2),
+            ),
+            status="recognized",
+            provenance=_engine(),
+        )
+    )
+
+    assert page.text == "line"
+    assert page.confidence is None
+    assert page.region_confidences == (1.0, 0.8)
+    assert page.boxes == (
+        OcrBoxInput(
+            polygon=((10.0, 20.0), (40.0, 20.0), (40.0, 60.0), (10.0, 60.0)),
+            text="line",
+            confidence=1.0,
+        ),
+        OcrBoxInput(polygon=owned, text="owned", confidence=0.2),
+        OcrBoxInput(
+            polygon=((1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)),
+            text="line",
+            confidence=0.8,
+        ),
+    )
+
+    stored = _normalized_page(
+        SimpleNamespace(
+            text="line",
+            boxes=(OcrBoxInput(polygon=owned, text="owned", confidence=0.2),),
+            provenance=_engine(),
+        )
+    )
+    assert stored.region_confidences == ()
+    assert stored.boxes[0].confidence == 0.2
+
+
+def test_rectangle_geometry_checks_polygon_before_confidence() -> None:
+    with pytest.raises(OcrProjectionError, match="OCR polygon is invalid"):
+        _normalized_page(
+            SimpleNamespace(text="line", boxes=((10, 20, 0, 5),), region_confidences=(2,))
+        )
+    with pytest.raises(OcrProjectionError, match="OCR engine confidence is invalid"):
+        _normalized_page(
+            SimpleNamespace(
+                text="line",
+                boxes=((10, 20, 30, 40),),
+                region_confidences=(0.5, 2),
+            )
+        )
+    with pytest.raises(OcrProjectionError, match="OCR box text is invalid"):
+        _normalized_page(
+            SimpleNamespace(
+                text="line",
+                boxes=(
+                    OcrBoxInput(
+                        polygon=((1, 1), (2, 1), (2, 2), (1, 2)), text="  ", confidence=0.2
+                    ),
+                ),
+            )
+        )
+
+
+def test_empty_regions_ignore_boxes_and_read_region_confidences() -> None:
+    page = _normalized_page(
+        SimpleNamespace(
+            text="kept",
+            regions=(),
+            boxes=((10, 20, 30, 40),),
+            region_confidences=(0.3, None),
+            provenance=_engine(),
+        )
+    )
+
+    assert page.boxes == ()
+    assert page.region_confidences == (0.3,)
+    with pytest.raises(OcrProjectionError, match="OCR engine confidence is invalid"):
+        _normalized_page(
+            SimpleNamespace(
+                text="kept", regions=(), region_confidences=(2.0,), provenance=_engine()
+            )
+        )
+
+
+def test_page_input_skips_geometry_conversion_and_strips_text() -> None:
+    original = OcrPageInput(
+        page=1,
+        text="kept",
+        raster_width=120,
+        raster_height=80,
+        raster_scale=1,
+        boxes=((10, 20, 30, 40),),
+        region_confidences=(0.5,),
+        provenance=_engine(),
+    )
+    spaced = OcrPageInput(
+        page=1,
+        text="  kept  ",
+        raster_width=120,
+        raster_height=80,
+        raster_scale=1,
+        boxes=((10, 20, 30, 40),),
+        provenance=_engine(),
+    )
+
+    assert _normalized_page(original) is original
+    stripped = _normalized_page(spaced)
+    assert stripped is not spaced
+    assert stripped.text == "kept"
+    assert stripped.boxes == ((10, 20, 30, 40),)
+    with pytest.raises(OcrProjectionError, match="OCR page metadata does not match the manifest"):
+        _normalized_page(
+            OcrPageInput(
+                page=1,
+                text="kept",
+                raster_width=10,
+                raster_height=10,
+                raster_scale=1,
+                provenance=_engine(),
+            ),
+            use_manifest_raster=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "observation",
+    [
+        SimpleNamespace(
+            text="text",
+            regions=(
+                SimpleNamespace(
+                    text="text",
+                    confidence=0.5,
+                    polygon=((1, 1), (2, 1), (2, 2), (1, 2)),
+                ),
+            ),
+            raster_width=121,
+            provenance=_engine(),
+        ),
+        SimpleNamespace(
+            text="text",
+            boxes=((10, 20, 30, 40),),
+            region_confidences=(0.5,),
+            raster_width=121,
+            provenance=_engine(),
+        ),
+        SimpleNamespace(
+            text="text",
+            boxes=((10, 20, 30, 40),),
+            raster_scale=2,
+            provenance=_engine(),
+        ),
+        OcrPageInput(
+            page=2,
+            text="text",
+            raster_width=120,
+            raster_height=80,
+            raster_scale=1,
+            provenance=_engine(),
+        ),
+    ],
+)
+def test_each_observation_shares_the_manifest_mismatch(observation: object) -> None:
+    with pytest.raises(OcrProjectionError, match="OCR page metadata does not match the manifest"):
+        _normalized_page(observation)
+
+
+def test_manifest_check_runs_after_status_and_before_raster_bounds() -> None:
+    with pytest.raises(OcrProjectionError, match="OCR engine page status is invalid"):
+        _normalized_page(
+            SimpleNamespace(text="page", status="nope", raster_width=1, provenance=_engine())
+        )
+    with pytest.raises(OcrProjectionError, match="OCR page metadata does not match the manifest"):
+        _normalized_page(
+            SimpleNamespace(
+                text="page",
+                boxes=((0, 0, 10, 90),),
+                raster_width=121,
+                provenance=_engine(),
+            )
+        )
+    with pytest.raises(
+        OcrProjectionError, match="OCR polygon must stay inside the raw raster bounds"
+    ):
+        _normalized_page(
+            SimpleNamespace(text="page", boxes=((0, 0, 10, 90),), provenance=_engine())
+        )
+    with pytest.raises(OcrProjectionError, match="OCR page metadata does not match the manifest"):
+        _normalized_page(
+            SimpleNamespace(text="page", raster_scale=1, provenance=_engine()),
+            raster_scale_override=0.0,
+        )
+
+
+def test_manifest_raster_policy_and_scale_override() -> None:
+    differing = SimpleNamespace(
+        text="page",
+        raster_width=10,
+        raster_height=10,
+        raster_scale=4,
+        provenance=_engine(),
+    )
+
+    forced = _normalized_page(differing, use_manifest_raster=True, raster_scale_override=1)
+    assert (forced.raster_width, forced.raster_height, forced.raster_scale) == (120, 80, 1)
+    with pytest.raises(OcrProjectionError, match="OCR page metadata does not match the manifest"):
+        _normalized_page(differing, use_manifest_raster=True, raster_scale_override=2)
+    with pytest.raises(OcrProjectionError, match="OCR page metadata does not match the manifest"):
+        _normalized_page(differing, use_manifest_raster=False, raster_scale_override=1)
+
+    fallback = _normalized_page(
+        SimpleNamespace(text="page", raster_width=0, raster_height=None, provenance=_engine())
+    )
+    assert (fallback.raster_width, fallback.raster_height, fallback.raster_scale) == (120, 80, 1)
+
+    manifest = _page_manifest()
+    progress: list[dict[str, object]] = []
+
+    class RectangleEngine:
+        def recognize(self, request: OcrEngineRequest) -> OcrEngineRun:
+            page = request.observe(
+                manifest,
+                SimpleNamespace(
+                    text="line",
+                    boxes=((10, 20, 30, 40),),
+                    region_confidences=(0.5,),
+                    raster_width=120,
+                    raster_height=80,
+                    raster_scale=4,
+                    provenance=_engine(),
+                ),
+                _engine(),
+            )
+            return OcrEngineRun(pages=(page,), provenance=_engine())
+
+    projection = OcrPipeline().extract(
+        _streaming_request((manifest,), progress, lambda: False),
+        RectangleEngine(),
+    )
+    assert isinstance(projection, CaptureOcrProjection)
+    assert projection.pages[0].raster.scale == 1
+    assert projection.pages[0].confidence == pytest.approx(0.5)
+    assert [(point.x, point.y) for point in projection.pages[0].boxes[0].polygon] == [
+        (10, 20),
+        (40, 20),
+        (40, 60),
+        (10, 60),
+    ]
+
+
+def test_observation_provenance_prefers_an_object_then_identity_then_override() -> None:
+    identity = SimpleNamespace(
+        text="hi",
+        model="pp-ocrv6-medium",
+        digest="sha256:" + "b" * 64,
+        device="directml",
+        profile_id="ocr-pipeline-v1",
+        profile_spec_sha256="c" * 64,
+    )
+    failure = OperationFailure(
+        code="ocr_page_failed",
+        message="OCR page processing failed.",
+        stage="extraction",
+        retryable=False,
+    )
+
+    assert _normalized_page(identity, provenance_override=_other_engine()).provenance == _engine()
+    assert (
+        _normalized_page(
+            SimpleNamespace(text="hi", provenance=_engine(), model=""),
+            provenance_override=_other_engine(),
+        ).provenance
+        == _engine()
+    )
+    assert _normalized_page(
+        SimpleNamespace(text="hi"), provenance_override=_other_engine()
+    ).provenance == (_other_engine())
+    failed = _normalized_page(
+        SimpleNamespace(
+            text="", status="failed", failure=failure, page_number=9, provenance=_engine()
+        )
+    )
+    assert failed.failure is failure
+    assert failed.status is OcrPageStatus.FAILED
+    assert failed.page == 1
+    with pytest.raises(OcrProjectionError, match="OCR observation model identity is unavailable"):
+        _normalized_page(
+            SimpleNamespace(text="hi", model="", digest="sha256:" + "b" * 64, device="directml")
+        )
+    with pytest.raises(ValidationError, match="require resolved provenance"):
+        OcrPipeline()._normalize_observation(_page_manifest(), SimpleNamespace(text="hi"))
+    unstored = OcrPipeline()._normalize_observation(
+        _page_manifest(),
+        SimpleNamespace(text="", status="failed", failure=failure),
+    )
+    assert unstored.provenance is None
+    assert unstored.failure is failure
