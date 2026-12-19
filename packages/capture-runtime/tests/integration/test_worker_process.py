@@ -15,7 +15,11 @@ from capture_runtime.contracts import OcrAdapterClass, OcrComputeMode
 from capture_runtime.diagnostic_log import configure_diagnostic_log, record_worker_failure
 from capture_runtime.ocr.infrastructure.ocr_worker_result import OcrWorkerFailure
 from capture_runtime.worker_client import InstalledEngine
-from capture_runtime.worker_contracts import WorkerProtocolError, WorkerResponse
+from capture_runtime.worker_contracts import (
+    MAX_WORKER_OUTPUT_BYTES,
+    WorkerProtocolError,
+    WorkerResponse,
+)
 from capture_runtime.worker_process import (
     WORKER_TERMINATE_GRACE_SECONDS,
     WorkerCancelledError,
@@ -1983,6 +1987,76 @@ serve(handle, persistent={warm!r})
             else:
                 await owner.request(worker, "run", {}, timeout_seconds=10)
         assert raised.value.code == "speech_recognition_gpu_unavailable"
+        assert owner.active_process_count == 0
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize(
+    ("frame_bytes", "expected_message"),
+    [
+        (b"not-json\n", "worker response is not one UTF-8 JSON line"),
+        (b"\xff\n", "worker response is not one UTF-8 JSON line"),
+        (b'{"ok":true}', "worker response exceeds the framing limit"),
+        (
+            b'{"kind":"progress","protocolVersion":"1","requestId":"wrong","payload":{}}\n',
+            "worker progress requestId does not match request",
+        ),
+        (
+            b'{"protocolVersion":"1","requestId":"wrong","ok":true,"result":{},"error":null}\n',
+            "worker response requestId does not match request",
+        ),
+    ],
+)
+def test_worker_frame_decoding_rejects_invalid_frames(
+    tmp_path: Path, warm: bool, frame_bytes: bytes, expected_message: str
+) -> None:
+    worker = tmp_path / "invalid_frame_worker.py"
+    worker.write_text(
+        f"""import sys
+sys.stdin.buffer.readline()
+sys.stdout.buffer.write({frame_bytes!r})
+sys.stdout.buffer.flush()
+""",
+        encoding="utf-8",
+    )
+
+    async def scenario() -> None:
+        owner = WorkerProcess()
+        with pytest.raises(WorkerProtocolError, match=expected_message):
+            if warm:
+                await owner.request_warm(worker, "run", {}, idle_seconds=30, timeout_seconds=10)
+            else:
+                await owner.request(worker, "run", {}, timeout_seconds=10)
+        assert owner.active_process_count == 0
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("warm", [False, True])
+def test_worker_frame_decoding_rejects_a_complete_line_over_the_limit(
+    tmp_path: Path, warm: bool
+) -> None:
+    # The reader accepts two bytes more than the limit, so a newline-terminated
+    # line one byte over it reaches the frame check.
+    worker = tmp_path / "oversized_frame_worker.py"
+    worker.write_text(
+        f"""import sys
+sys.stdin.buffer.readline()
+sys.stdout.buffer.write(b"x" * {MAX_WORKER_OUTPUT_BYTES} + b"\\n")
+sys.stdout.buffer.flush()
+""",
+        encoding="utf-8",
+    )
+
+    async def scenario() -> None:
+        owner = WorkerProcess()
+        with pytest.raises(WorkerProtocolError, match="worker response exceeds the framing limit"):
+            if warm:
+                await owner.request_warm(worker, "run", {}, idle_seconds=30, timeout_seconds=10)
+            else:
+                await owner.request(worker, "run", {}, timeout_seconds=10)
         assert owner.active_process_count == 0
 
     asyncio.run(scenario())

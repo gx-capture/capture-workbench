@@ -1,37 +1,6 @@
 /** Generated from the private worker-stage policy source; do not edit. */
-export const WORKER_STAGE_POLICY_SCHEMA_VERSION = "1" as const;
 export const MAX_WORKER_DIAGNOSTIC_STAGES = 32 as const;
 export const MAX_WORKER_DIAGNOSTIC_STAGE_LENGTH = 128 as const;
-export const WORKER_STAGE_EXCEPTION_NAMES = new Set<string>([
-  "arithmeticerror",
-  "assertionerror",
-  "attributeerror",
-  "connectionerror",
-  "engineruntimeunavailableerror",
-  "eoferror",
-  "filenotfounderror",
-  "importerror",
-  "indexerror",
-  "keyerror",
-  "memoryerror",
-  "modulenotfounderror",
-  "nameerror",
-  "notexisterror",
-  "notimplementederror",
-  "ocrexecutionevidenceerror",
-  "ocrinferencecleanuperror",
-  "oserror",
-  "overflowerror",
-  "paddleresultnormalizationerror",
-  "permissionerror",
-  "runtimeerror",
-  "timeouterror",
-  "typeerror",
-  "unknown",
-  "unknownexecutionprovidererror",
-  "valueerror",
-  "zerodivisionerror",
-]);
 export const WORKER_STAGE_EXACT_STAGES = new Set<string>([
   "diarization-assets-probe-complete",
   "diarization-assets-probe-start",

@@ -205,14 +205,12 @@ def run_baseline(
     from capture_runtime.ocr.infrastructure.ocr_execution_evidence import (
         PaddleOcrExecutionEvidenceAdapter,
     )
-    from capture_runtime.ocr.infrastructure.ocr_onnx_adapter import (
-        OnnxOcrAdapter,
-        _default_paddle_pipeline,
-    )
+    from capture_runtime.ocr.infrastructure.ocr_onnx_adapter import OnnxOcrAdapter
     from capture_runtime.ocr.infrastructure.ocr_paddle_normalization import (
         _paddle_payload,
         paddle_results_sequence,
     )
+    from capture_runtime.ocr.infrastructure.ocr_pipeline_session import _default_paddle_pipeline
     from capture_runtime.ocr.infrastructure.ocr_profile import (
         load_profile_spec,
         validate_model_artifacts,
