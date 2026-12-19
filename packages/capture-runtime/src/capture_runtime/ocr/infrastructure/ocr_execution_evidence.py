@@ -370,8 +370,9 @@ class PaddleOcrExecutionEvidenceAdapter:
             try:
                 evidence = self._evidence_from_graph_assignments(sessions, reading)
             finally:
-                # Graph evidence does not read the profiles as evidence, but they
-                # are still closed, deleted and proven absent, whatever happened.
+                # With graph evidence the profiles are still parsed and validated,
+                # then deleted and proven absent, whatever happened; only their
+                # node counts are not used as evidence.
                 if not reading.recording_off:
                     self._close_profiles_after_graph_reading(sessions, reading.unknown_provider)
             if evidence is not None:

@@ -16,6 +16,7 @@ from PIL import Image
 
 import capture_runtime.ocr.domain.page.models as page_models
 import capture_runtime.ocr.infrastructure.ocr_execution_evidence as execution_evidence
+import capture_runtime.ocr.infrastructure.ocr_execution_profile_files as profile_files
 import capture_runtime.ocr.infrastructure.ocr_paddle_normalization as paddle_normalization
 import capture_runtime.ocr.infrastructure.ocr_pipeline_session as pipeline_session
 from capture_runtime._worker_payloads import WorkerRunResult, WorkerSegment
@@ -2798,8 +2799,15 @@ def test_ort_profile_copy_fallback_reads_the_copy_and_deletes_the_open_source(
         copies.append((Path(str(source)), Path(str(destination))))
         return original_copyfile(source, destination, *args, **kwargs)
 
+    ticks = iter(range(0, 1000, 2))
     monkeypatch.setattr(Path, "rename", rename)
     monkeypatch.setattr(shutil, "copyfile", copyfile)
+    # Each clock reading is two seconds later, so the rename deadline passes at once.
+    monkeypatch.setattr(
+        profile_files,
+        "time",
+        SimpleNamespace(monotonic=lambda: float(next(ticks)), sleep=lambda _seconds: None),
+    )
     pipeline = SimpleNamespace(
         paddlex_pipeline=SimpleNamespace(
             text_det_model=SimpleNamespace(runner=SimpleNamespace(session=Session())),
@@ -2935,6 +2943,65 @@ def test_ort_graph_unknown_provider_lists_cleanup_failures_after_it(
     ]
     assert raised.value.cleanup_verified is False
     assert isinstance(raised.value.__cause__, EngineRuntimeUnavailableError)
+
+
+def test_ort_graph_unknown_provider_before_a_later_session_failure_still_leads(
+    tmp_path: Path,
+) -> None:
+    # Session 1 fails after session 0 showed an unknown provider; the cleanup
+    # failure is still reported after graph_unknown_provider.
+    missing_path = tmp_path / "ocr-profile_1.json"
+    valid_path = tmp_path / "ocr-profile_2.json"
+    valid_path.write_text("[]", encoding="utf-8")
+
+    class Assignment:
+        ep_name = "CUDAExecutionProvider"
+
+        def get_nodes(self) -> list[object]:
+            return [object()]
+
+    class Session:
+        def __init__(self, profile_path: Path, assignments: object) -> None:
+            self.profile_path = profile_path
+            self.assignments = assignments
+
+        def get_providers(self) -> list[str]:
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+        def disable_fallback(self) -> None:
+            return None
+
+        def get_provider_graph_assignment_info(self) -> object:
+            return self.assignments
+
+        def end_profiling(self) -> str:
+            return str(self.profile_path)
+
+    pipeline = SimpleNamespace(
+        paddlex_pipeline=SimpleNamespace(
+            text_det_model=SimpleNamespace(
+                runner=SimpleNamespace(session=Session(missing_path, [Assignment()]))
+            ),
+            text_rec_model=SimpleNamespace(
+                runner=SimpleNamespace(session=Session(valid_path, "not a list"))
+            ),
+        )
+    )
+    evidence_adapter = execution_evidence.PaddleOcrExecutionEvidenceAdapter(
+        tmp_path / "ocr-profile"
+    )
+    evidence_adapter.prepare(pipeline)
+
+    with pytest.raises(execution_evidence.OcrExecutionEvidenceError) as raised:
+        evidence_adapter.finalize(pipeline)
+
+    assert [(failure.code, failure.session_index) for failure in raised.value.failures] == [
+        ("graph_unknown_provider", None),
+        ("profile_missing", 0),
+    ]
+    assert raised.value.cleanup_verified is True
+    assert "unknown provider" in str(raised.value.__cause__)
+    assert not tuple(tmp_path.glob("ocr-profile_*.json"))
 
 
 class _StaticOcrEvidenceAdapter:
