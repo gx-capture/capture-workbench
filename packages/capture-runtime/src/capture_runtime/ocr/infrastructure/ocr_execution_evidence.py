@@ -13,6 +13,7 @@ import json
 import re
 import stat
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -147,6 +148,39 @@ class _UnknownExecutionProviderError(EngineRuntimeUnavailableError):
 
     def __init__(self) -> None:
         super().__init__("OCR execution evidence has an unknown provider.")
+
+
+@dataclass(slots=True)
+class _GraphAssignmentReading:
+    """What one graph-assignment read found that finalize's cleanup and result depend on."""
+
+    recording_off: bool = False
+    unknown_provider: _UnknownExecutionProviderError | None = None
+
+
+def _session_graph_assignments(session: Any) -> list[Any] | None:
+    """Return one session's graph assignments, or None when ORT did not record them."""
+
+    get_assignments = session.get_provider_graph_assignment_info
+    try:
+        session_assignments = get_assignments()
+    except Exception as error:
+        if _is_ort_graph_assignment_unavailable(error):
+            # PaddleX 3.7 cannot set ORT's internal graph assignment recording
+            # option through its public engine_config.  In that supported case,
+            # use the already-configured execution profile.  This is
+            # deliberately a selection fallback only: the profile parser
+            # remains the same fail-closed evidence path and no profile is
+            # trusted before prediction has completed.
+            return None
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence could not be read from ONNX Runtime."
+        ) from error
+    if not isinstance(session_assignments, list):
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence has an invalid ONNX Runtime graph assignment."
+        )
+    return session_assignments
 
 
 def _provider_node_counts(provider: object) -> tuple[int, int]:
@@ -332,104 +366,112 @@ class PaddleOcrExecutionEvidenceAdapter:
             callable(getattr(session, "get_provider_graph_assignment_info", None))
             for session in sessions
         ):
-            assignments: list[Any] = []
-            session_proofs: list[OcrSessionDeviceProof] = []
-            graph_evidence_unavailable = False
-            assignment_error: _UnknownExecutionProviderError | None = None
+            reading = _GraphAssignmentReading()
             try:
-                for session_index, session in enumerate(sessions):
-                    get_assignments = session.get_provider_graph_assignment_info
-                    try:
-                        session_assignments = get_assignments()
-                    except Exception as error:
-                        if _is_ort_graph_assignment_unavailable(error):
-                            # PaddleX 3.7 cannot set ORT's internal graph
-                            # assignment recording option through its public
-                            # engine_config.  In that supported case, use the
-                            # already-configured execution profile.  This is
-                            # deliberately a selection fallback only: the
-                            # profile parser remains the same fail-closed
-                            # evidence path and no profile is trusted before
-                            # prediction has completed.
-                            graph_evidence_unavailable = True
-                            evidence = self._profile_evidence(
-                                sessions, ran_sessions_only=ran_sessions_only
-                            )
-                            self._mark_finalized()
-                            return evidence
-                        raise EngineRuntimeUnavailableError(
-                            "DML execution evidence could not be read from ONNX Runtime."
-                        ) from error
-                    if not isinstance(session_assignments, list):
-                        raise EngineRuntimeUnavailableError(
-                            "DML execution evidence has an invalid ONNX Runtime graph assignment."
-                        )
-                    assignments.extend(session_assignments)
-                    try:
-                        session_evidence = _assignment_evidence(session_assignments)
-                    except _UnknownExecutionProviderError as error:
-                        assignment_error = error
-                        continue
-                    if self._expected_device_id is not None:
-                        if session_evidence.dml_node_count < 1:
-                            raise EngineRuntimeUnavailableError(
-                                "DML execution evidence contained zero assigned DML nodes."
-                            )
-                        session_proofs.append(
-                            OcrSessionDeviceProof(
-                                session_index=session_index,
-                                providers=(
-                                    "DmlExecutionProvider",
-                                    "CPUExecutionProvider",
-                                ),
-                                dml_device_id=(
-                                    self._session_device_ids[session_index]
-                                    if session_index < len(self._session_device_ids)
-                                    else None
-                                ),
-                                fallback_disabled=True,
-                                dml_node_count=session_evidence.dml_node_count,
-                                evidence_source=session_evidence.source,
-                                cpu_node_count=session_evidence.cpu_node_count,
-                            )
-                        )
-                try:
-                    evidence = _assignment_evidence(assignments)
-                except _UnknownExecutionProviderError as error:
-                    assignment_error = error
+                evidence = self._evidence_from_graph_assignments(sessions, reading)
             finally:
-                if not graph_evidence_unavailable:
-                    try:
-                        self._close_profiles(sessions, read_profiles=True)
-                    except OcrExecutionEvidenceError as cleanup_error:
-                        if assignment_error is None:
-                            raise
-                        raise OcrExecutionEvidenceError(
-                            [
-                                OcrExecutionEvidenceFailure("graph_unknown_provider"),
-                                *cleanup_error.failures,
-                            ],
-                            cleanup_verified=cleanup_error.cleanup_verified,
-                        ) from assignment_error
-            if assignment_error is not None:
+                # Graph evidence does not read the profiles as evidence, but they
+                # are still closed, deleted and proven absent, whatever happened.
+                if not reading.recording_off:
+                    self._close_profiles_after_graph_reading(sessions, reading.unknown_provider)
+            if evidence is not None:
+                self._mark_finalized()
+                return evidence
+            if not reading.recording_off:
+                # Only an unknown provider leaves a recorded graph without evidence.
                 self._mark_finalized()
                 raise OcrExecutionEvidenceError(
                     [OcrExecutionEvidenceFailure("graph_unknown_provider")],
                     cleanup_verified=True,
-                ) from assignment_error
-            self._mark_finalized()
-            if session_proofs:
-                evidence = OcrExecutionEvidence(
-                    dml_node_count=evidence.dml_node_count,
-                    cpu_node_count=evidence.cpu_node_count,
-                    source=evidence.source,
-                    session_device_proofs=tuple(session_proofs),
-                )
-            return evidence
+                ) from reading.unknown_provider
 
         evidence = self._profile_evidence(sessions, ran_sessions_only=ran_sessions_only)
         self._mark_finalized()
         return evidence
+
+    def _evidence_from_graph_assignments(
+        self, sessions: tuple[Any, ...], reading: _GraphAssignmentReading
+    ) -> OcrExecutionEvidence | None:
+        """Count the nodes ORT assigned to each provider, in every session.
+
+        Returns None, for finalize to read the profiles instead, when ORT did
+        not record the assignments (``reading.recording_off``), and None when a
+        provider is unknown (``reading.unknown_provider``). After an unknown
+        provider the remaining sessions are still read, so a later failure is
+        not hidden.
+        """
+
+        assignments: list[Any] = []
+        session_proofs: list[OcrSessionDeviceProof] = []
+        for session_index, session in enumerate(sessions):
+            session_assignments = _session_graph_assignments(session)
+            if session_assignments is None:
+                reading.recording_off = True
+                return None
+            assignments.extend(session_assignments)
+            try:
+                session_evidence = _assignment_evidence(session_assignments)
+            except _UnknownExecutionProviderError as error:
+                reading.unknown_provider = error
+                continue
+            if self._expected_device_id is not None:
+                session_proofs.append(self._graph_session_proof(session_index, session_evidence))
+        try:
+            evidence = _assignment_evidence(assignments)
+        except _UnknownExecutionProviderError as error:
+            reading.unknown_provider = error
+        if reading.unknown_provider is not None:
+            return None
+        if not session_proofs:
+            return evidence
+        return OcrExecutionEvidence(
+            dml_node_count=evidence.dml_node_count,
+            cpu_node_count=evidence.cpu_node_count,
+            source=evidence.source,
+            session_device_proofs=tuple(session_proofs),
+        )
+
+    def _graph_session_proof(
+        self, session_index: int, session_evidence: OcrExecutionEvidence
+    ) -> OcrSessionDeviceProof:
+        if session_evidence.dml_node_count < 1:
+            raise EngineRuntimeUnavailableError(
+                "DML execution evidence contained zero assigned DML nodes."
+            )
+        return OcrSessionDeviceProof(
+            session_index=session_index,
+            providers=("DmlExecutionProvider", "CPUExecutionProvider"),
+            dml_device_id=self._session_device_id(session_index),
+            fallback_disabled=True,
+            dml_node_count=session_evidence.dml_node_count,
+            evidence_source=session_evidence.source,
+            cpu_node_count=session_evidence.cpu_node_count,
+        )
+
+    def _session_device_id(self, session_index: int) -> int | None:
+        if session_index < len(self._session_device_ids):
+            return self._session_device_ids[session_index]
+        return None
+
+    def _close_profiles_after_graph_reading(
+        self,
+        sessions: tuple[Any, ...],
+        unknown_provider: _UnknownExecutionProviderError | None,
+    ) -> None:
+        """Close the profiles; an unknown provider is listed before the cleanup failures."""
+
+        try:
+            self._close_profiles(sessions, read_profiles=True)
+        except OcrExecutionEvidenceError as cleanup_error:
+            if unknown_provider is None:
+                raise
+            raise OcrExecutionEvidenceError(
+                [
+                    OcrExecutionEvidenceFailure("graph_unknown_provider"),
+                    *cleanup_error.failures,
+                ],
+                cleanup_verified=cleanup_error.cleanup_verified,
+            ) from unknown_provider
 
     def abort(self, pipeline: Any | None = None) -> None:
         """Close all prepared sessions and prove owned profiles are absent.
@@ -525,11 +567,7 @@ class PaddleOcrExecutionEvidenceAdapter:
                 OcrSessionDeviceProof(
                     session_index=index,
                     providers=("DmlExecutionProvider", "CPUExecutionProvider"),
-                    dml_device_id=(
-                        self._session_device_ids[index]
-                        if index < len(self._session_device_ids)
-                        else None
-                    ),
+                    dml_device_id=self._session_device_id(index),
                     fallback_disabled=True,
                     dml_node_count=session_counts[index][0],
                     evidence_source="ort-profile",
