@@ -95,16 +95,28 @@ GUTTER = 1.5  # Where two panes meet, each keeps its padding. Text closer than t
 RUNNING = 4  # A time, date, badge, read mark or short label is narrower. A line of text is wider.
 FACING = 3  # Rows that must show running text on both sides. Fewer can be chance.
 SPREAD = 0.25  # Share of the free stretch these rows must span. One card or header is shorter.
+LEVEL = 0.25  # Cells of one grid row share their top and bottom this closely. Panes do by chance.
 
 
 def facing(left, right, unit):
-    """Count rows where running text stands beside running text, and measure
-    the height they span. Two boxes are beside each other when they overlap
-    over half the height of the shorter one. Each side counts its own rows,
-    and the smaller count is the answer."""
+    """Count rows where a line of one side stands beside a line of the other,
+    and measure the height they span. Two boxes are beside each other when
+    they overlap over half the height of the shorter one. Each side counts its
+    own rows, and the smaller count is the answer.
+
+    A grid row does not count. Its cells (answer choices, form fields, table
+    cells) are level with each other and more than GUTTER apart, and it holds
+    a third cell besides the two that face each other. Such a row continues
+    across the strip, so it says nothing about panes."""
     sides = [[b for b in side if b[2] - b[0] > RUNNING * unit] for side in (left, right)]
 
+    def cells(a, b):
+        level = abs(a[1] - b[1]) <= LEVEL * unit and abs(a[3] - b[3]) <= LEVEL * unit
+        return level and max(a[0], b[0]) - min(a[2], b[2]) > GUTTER * unit
+
     def beside(a, b):
+        if cells(a, b) and any(cells(a, c) and cells(b, c) for side in sides for c in side):
+            return False
         return min(a[3], b[3]) - max(a[1], b[1]) > min(a[3] - a[1], b[3] - b[1]) / 2
 
     met = [
@@ -139,7 +151,8 @@ def pane_gutter(boxes, top, bottom):
     3. Both panes carry lines of text at the same heights. In one conversation
        the sides take turns: a bubble has at most its time, read mark or
        avatar initials beside it. At least FACING rows must have running text
-       on both sides of the strip.
+       on both sides of the strip. A grid row of three or more level cells
+       does not count (see facing).
     4. Panes meet all along the boundary, so these rows lie apart. They must
        span more than SPREAD of the free stretch. The lines of one card, header
        or small table sit together, however long the empty strip beside them.
@@ -181,9 +194,11 @@ def parallel_order(boxes, indices, top, bottom):
     and a channel-style conversation with avatar, name, time, full-width lines
     and indented replies. Each is one flow. A pane of short labels only (folder
     tree, icon captions) or a column of times stays mixed with its neighbour.
-    A table or form also stays, unless two of its columns hold long lines
-    over more than half the height. Then it has the geometry of page columns
-    and is read column by column.
+    A grid stays too when its rows hold three or more long cells (answer
+    choices, a table), and so do three or more page columns whose lines are
+    level row by row. A table or form with exactly two columns of long lines
+    over more than half the height has the geometry of two page columns and is
+    read column by column.
     """
     gutter = pane_gutter([boxes[i] for i in indices], top, bottom) if indices else None
     if gutter is None:
@@ -206,7 +221,9 @@ def replay(regions, height, ordering):
         return []
     boxes = [bounds(r["polygon"]) for r in regions]
     if ordering == "order-parallel":
-        return [regions[i] for i in parallel_order(boxes, list(range(len(boxes))), 0, height)]
+        # The text extent stands for the page: the runtime's reading order has no page size.
+        extent = min(b[1] for b in boxes), max(b[3] for b in boxes)
+        return [regions[i] for i in parallel_order(boxes, list(range(len(boxes))), *extent)]
     groups = rows(boxes)
     split = column_split(boxes, groups, height) if ordering == "order-columns" else None
     if split is None:

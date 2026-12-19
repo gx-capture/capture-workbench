@@ -23,6 +23,8 @@
 
 `ComputePlanPolicy` 依既有排名及逐顯卡 assessment 選擇裝置；較高順位證據不明時不退回較低順位或 CPU。`OcrPage` 與 `PageRegion` 保留頁面文字與幾何。`PageReadingOrder` 使用完整的 `ReadingPlan` 演算法，含直書、多欄、振假名與不完整幾何的保守退路。`DirectMlExecutionEvidence` 與 `SessionDeviceProof` 驗證實際節點與裝置證據。
 
+橫排頁面優先處理振假名。若校正偏斜後，垂直空白寬於 1.5 個行高且延伸超過區域高度的一半，兩側又有至少三列長文字相對、分布超過空白長度的四分之一，就由左至右逐一讀完各面板或各欄。上下橫跨的標題列與工具列仍在原位。單一對話、時間欄、短標籤與局部卡片維持原順序。同一列若有三個以上上下緣對齊、彼此相隔超過 1.5 個行高的長格（選項列、表單欄位、表格列），這一列不算面板的證據，因此這類格狀版面與三欄以上各行對齊的頁面也維持原順序。表格或表單若恰有兩欄長文字符合相同條件，仍會按欄讀取。面板已經依序排列時，計畫維持未套用。
+
 ```mermaid
 classDiagram
   ComputePlanPolicy --> ComputePlanSelection
