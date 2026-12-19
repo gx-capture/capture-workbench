@@ -551,6 +551,25 @@ def _page_manifest(value: object) -> tuple[OcrPageManifest, ...]:
     return tuple(manifest)
 
 
+def _run_pipeline(payload: dict[str, Any]) -> OcrPipeline:
+    """Check a run request's identity before any file is read."""
+
+    if set(payload) - {"verticalReaderPath"} != {
+        "requirementId",
+        "artifactVersion",
+        "modelPath",
+        "sourcePath",
+        "mediaType",
+        "runtimeVersion",
+        "options",
+    }:
+        raise ValueError("OCR worker payload fields are invalid")
+    pipeline = OcrPipeline(runtime_version=_runtime_version(payload))
+    if payload["requirementId"] != "text-recognition":
+        raise ValueError("OCR requirementId is invalid")
+    return pipeline
+
+
 def _run(
     request: WorkerRequest,
     cancellation: Event,
@@ -562,18 +581,7 @@ def _run(
         raise ValueError("OCR verticalReaderPath is invalid")
     vertical_reader_dir = _model_path(vertical_reader_value, required=False)
     payload = request.payload
-    if set(payload) - {"verticalReaderPath"} != {
-        "requirementId",
-        "artifactVersion",
-        "modelPath",
-        "sourcePath",
-        "mediaType",
-        "runtimeVersion",
-        "options",
-    }:
-        raise ValueError("OCR worker payload fields are invalid")
-    if payload["requirementId"] != "text-recognition":
-        raise ValueError("OCR requirementId is invalid")
+    pipeline = _run_pipeline(payload)
     model_path = _model_path(payload["modelPath"], required=True)
     assert model_path is not None
     source_value = payload["sourcePath"]
@@ -702,9 +710,7 @@ def _run(
         adapter.adopt_session(retained)
         del retained
     try:
-        final_payload = _run_adapter(
-            adapter, images, ocr_request, OcrPipeline(runtime_version=_runtime_version(payload))
-        )
+        final_payload = _run_adapter(adapter, images, ocr_request, pipeline)
         reusable_session = getattr(adapter, "reusable_session", None)
         _reusable_session = reusable_session() if callable(reusable_session) else None
         return final_payload

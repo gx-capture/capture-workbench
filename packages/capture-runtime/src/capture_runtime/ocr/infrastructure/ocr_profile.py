@@ -212,11 +212,17 @@ def _validate_document(document: object) -> dict[str, Any]:
         "artifacts",
         "verticalReader",
     }
-    if set(profile) != expected:
+    # releaseVersion names the release whose model-source snapshot produced the
+    # profile. It is part of the profile bytes, and so of its identity, but is
+    # never compared with this process's version: the OCR worker does not carry
+    # the release version (#579). A snapshot without it is valid too.
+    if set(profile) - {"releaseVersion"} != expected:
         raise EngineRuntimeUnavailableError(
             "OCR canonical profile fields drifted: "
             f"expected {sorted(expected)}, found {sorted(profile)}."
         )
+    if not isinstance(profile.get("releaseVersion", ""), str):
+        raise EngineRuntimeUnavailableError("OCR profile release version is invalid.")
     if profile["algorithm"] != PROFILE_ALGORITHM:
         raise EngineRuntimeUnavailableError("OCR profile algorithm is not canonical.")
     if profile["schemaVersion"] != "3":
