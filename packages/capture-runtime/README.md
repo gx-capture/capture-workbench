@@ -219,7 +219,9 @@ file names, paths, URLs, and source content are excluded.
 A `worker-failure` line ends with the worker's own error when it was an
 operating system error: `workerErrorType` is `OSError` or one of its built-in
 subclasses, and `osErrorNumber` is the operating system's error number (on
-Windows the Win32 error code when the error carries one, otherwise `errno`).
+Windows the Win32 error code when the error carries one, otherwise `errno`;
+when the error carries neither, as an error raised by a Rust library such as
+safetensors, the number in the `(os error N)` suffix of its message).
 The worker writes them on stderr as `capture-worker-error:<type>[:<number>]`;
 the runtime drops a value it cannot validate, and never records the error's
 message. Both are `none` for other errors and for workers that predate the

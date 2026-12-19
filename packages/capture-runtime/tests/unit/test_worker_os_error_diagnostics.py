@@ -83,6 +83,67 @@ def test_a_dependencys_os_error_is_reported_as_its_nearest_built_in_type() -> No
     assert worker_error_marker(error) == "capture-worker-error:FileNotFoundError:2"
 
 
+def _rust_error(message: str) -> OSError:
+    """What a Rust library such as safetensors raises: no errno and no winerror."""
+
+    error = OSError(message)
+    assert (error.errno, getattr(error, "winerror", None)) == (None, None)
+    return error
+
+
+def test_a_rust_os_error_reports_the_number_at_the_end_of_its_message(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    error = _rust_error(
+        f"{_PRIVATE}: The paging file is too small for this operation to complete. (os error 1455)"
+    )
+
+    report_worker_error(error)
+
+    err = capsys.readouterr().err
+    assert err == "\ncapture-worker-error:OSError:1455\n"
+    assert "secret-user" not in err
+    assert parse_worker_error_marker(err) == WorkerOsError("OSError", 1455)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (
+            _WindowsError(12, "Access is denied. (os error 5)", _PRIVATE),
+            "capture-worker-error:OSError:1455",
+        ),
+        (
+            FileNotFoundError(2, "No such file or directory (os error 1455)", _PRIVATE),
+            "capture-worker-error:FileNotFoundError:2",
+        ),
+    ],
+)
+def test_winerror_and_errno_come_before_the_message(error: OSError, expected: str) -> None:
+    assert worker_error_marker(error) == expected
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"The paging file is too small: {_PRIVATE}",
+        "The paging file is too small. (os error )",
+        "The paging file is too small. (os error -1455)",
+        "The paging file is too small. (os error 0x5AF)",
+        "The paging file is too small. (os error 4294967296)",
+        "The paging file is too small. (os error 99999999999)",
+        "The paging file is too small. (os error ١٤٥٥)",
+        f"The paging file is too small. (os error 1455): {_PRIVATE}",
+        "(os error 1455",
+        "",
+    ],
+)
+def test_a_rust_os_error_without_a_valid_trailing_number_reports_its_type_only(
+    message: str,
+) -> None:
+    assert worker_error_marker(_rust_error(message)) == "capture-worker-error:OSError"
+
+
 @pytest.mark.parametrize(
     "error", [RuntimeError(_PRIVATE), MemoryError(), ValueError(_PRIVATE), KeyError(_PRIVATE)]
 )

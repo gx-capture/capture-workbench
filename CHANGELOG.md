@@ -23,6 +23,11 @@ runtime, package lock, Python host, desktop host, and browser host versions.
 
 ### Fixed
 
+- The runtime diagnostic log now records `osErrorNumber` for an operating
+  system error raised by a Rust library, such as safetensors failing to open a
+  model file. Such an error has neither `winerror` nor `errno`; the number
+  now comes from the `(os error N)` suffix of its message, and nothing else of
+  the message is read.
 - Both clients now check the runtime version in the handshake and in OCR
   results by the compatibility policy (same major, and same minor while 0.x),
   where the Python client required the exact release version and the TypeScript
