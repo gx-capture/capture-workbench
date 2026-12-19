@@ -34,6 +34,16 @@
       "title": "RuntimeArtifactDescriptor",
       "type": "object"
     },
+    "RuntimeInstallKind": {
+      "description": "What installing a runtime-catalog engine does on this computer.\n\n``install``: nothing of the requirement is installed. ``update``: an earlier\ndelivery is installed and the new one differs, so the changed files are\ndownloaded. ``reuse``: an earlier delivery with the same content is\ninstalled; installing checks its files again and downloads nothing.",
+      "enum": [
+        "install",
+        "update",
+        "reuse"
+      ],
+      "title": "RuntimeInstallKind",
+      "type": "string"
+    },
     "RuntimeRequirement": {
       "additionalProperties": false,
       "properties": {
@@ -121,6 +131,17 @@
           ],
           "default": null,
           "title": "Downloadbytes"
+        },
+        "installKind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuntimeInstallKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
