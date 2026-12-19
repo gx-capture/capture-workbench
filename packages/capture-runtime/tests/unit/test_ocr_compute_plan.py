@@ -300,6 +300,57 @@ def test_plan_evidence_rejects_a_session_with_wrong_or_noncanonical_device_id(
 
 
 @pytest.mark.parametrize(
+    ("reported_device_id", "expected_device_id"),
+    [(True, 1), (False, 0)],
+)
+def test_plan_evidence_rejects_bool_device_id(
+    tmp_path, reported_device_id: bool, expected_device_id: int
+) -> None:
+    stages: list[str] = []
+
+    class Session:
+        def get_providers(self) -> list[str]:
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+        def get_provider_options(self) -> dict[str, dict[str, object]]:
+            return {"DmlExecutionProvider": {"device_id": reported_device_id}}
+
+        def disable_fallback(self) -> None:
+            return None
+
+    adapter = PaddleOcrExecutionEvidenceAdapter(
+        tmp_path / "ocr-profile", stage_reporter=stages.append
+    )
+    with pytest.raises(EngineRuntimeUnavailableError, match="DML session device_id is invalid"):
+        adapter.prepare(_pipeline_for_session(Session()), expected_device_id=expected_device_id)
+    assert "ocr-dml-device-id-mismatch" in stages
+
+
+@pytest.mark.parametrize("reported_device_id", ["abc", "1a", "-1", ""])
+def test_plan_evidence_rejects_non_decimal_string_device_id(
+    tmp_path, reported_device_id: str
+) -> None:
+    stages: list[str] = []
+
+    class Session:
+        def get_providers(self) -> list[str]:
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+        def get_provider_options(self) -> dict[str, dict[str, object]]:
+            return {"DmlExecutionProvider": {"device_id": reported_device_id}}
+
+        def disable_fallback(self) -> None:
+            return None
+
+    adapter = PaddleOcrExecutionEvidenceAdapter(
+        tmp_path / "ocr-profile", stage_reporter=stages.append
+    )
+    with pytest.raises(EngineRuntimeUnavailableError, match="DML session device_id is invalid"):
+        adapter.prepare(_pipeline_for_session(Session()), expected_device_id=1)
+    assert "ocr-dml-device-id-mismatch" in stages
+
+
+@pytest.mark.parametrize(
     "provider_options",
     [{}, {"DmlExecutionProvider": {}}],
     ids=["empty-provider-options", "missing-device-id"],
