@@ -337,6 +337,10 @@ export function collectReleaseVersionEntries(
       'packages/capture-runtime/src/capture_runtime/assets/engine-catalog.json',
       'runtimeVersion',
     ],
+    [
+      'packages/capture-runtime/src/capture_runtime/assets/ocr-profile.json',
+      'releaseVersion',
+    ],
   ] as const)
     add(entries, path + ':' + field, json(root, path)[field]);
   for (const [path, expression] of [
@@ -730,6 +734,15 @@ function addReleaseSourceEntries(
 
   const profilePath =
     'packages/capture-runtime/src/capture_runtime/assets/ocr-profile.json';
+  addExpectedJson(
+    entries,
+    'release.ocr-profile',
+    'release',
+    root,
+    profilePath,
+    'releaseVersion',
+    loadReleaseIntent(root).releaseVersion,
+  );
   addExpectedJson(
     entries,
     'ocr-profile.version',

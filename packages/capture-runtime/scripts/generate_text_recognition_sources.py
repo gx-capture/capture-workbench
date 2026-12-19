@@ -438,6 +438,7 @@ def build_files() -> dict[str, bytes]:
                     "resize": "bounded-lanczos",
                 },
             },
+            "releaseVersion": RELEASE_VERSION,
             "schemaVersion": "3",
             "verticalReader": VERTICAL_READER,
         }
