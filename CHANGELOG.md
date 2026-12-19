@@ -21,6 +21,13 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+### Fixed
+
+- Both clients now check the runtime version in the handshake and in OCR
+  results by the compatibility policy (same major, and same minor while 0.x),
+  where the Python client required the exact release version and the TypeScript
+  client did not check it in the handshake.
+
 ## 0.14.1
 
 A patch release: recordings without speaker identification no longer lose or

@@ -1,5 +1,5 @@
 import { validateCaptureDocument, validateCaptureExtraction } from './capture-document-validation.js';
-import { RUNTIME_VERSION } from './contracts.js';
+import { isSameRuntimeMinor } from './private/runtime-version.js';
 import {
   CaptureAuthenticationError,
   CaptureRemoteError,
@@ -175,7 +175,7 @@ function validateRuntimeReady(record: Record<string, unknown>): void {
     compute['apiVersion'] !== '2.0' ||
     compute['schemaVersion'] !== '1' ||
     compute['service'] !== 'capture-runtime' ||
-    compute['runtimeVersion'] !== RUNTIME_VERSION ||
+    !isSameRuntimeMinor(compute['runtimeVersion']) ||
     compute['contractSetVersion'] !== '2' ||
     typeof compute['contractSetSha256'] !== 'string' ||
     !/^[0-9a-f]{64}$/u.test(compute['contractSetSha256']) ||
@@ -265,7 +265,7 @@ function validateCaptureOcrProjection(record: Record<string, unknown>): void {
       'Capture Runtime returned an OCR projection with an invalid processedPageCount.',
     );
   }
-  if (record['runtimeVersion'] !== RUNTIME_VERSION) {
+  if (!isSameRuntimeMinor(record['runtimeVersion'])) {
     throw new CaptureRuntimeProtocolError(
       'Capture Runtime returned an OCR projection with an incompatible runtimeVersion.',
     );
