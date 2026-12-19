@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from capture_runtime.contracts import EXPECTED_TERMS_ADAPTER, SPOKEN_LANGUAGES, CaptureEventType
 from capture_runtime.problem_registry import failure_retryable
-from capture_runtime.processing_error import SpeechGpuUnavailable
+from capture_runtime.processing_error import SpeechGpuUnavailable, SpeechRecognitionMemoryExhausted
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
     ProgressiveSessionEvent,
@@ -158,6 +158,12 @@ class SpeechSessionProtocol:
             )
         except SpeechGpuUnavailable as error:
             self._terminal = True
+            return [self._error(error.code, str(error))]
+        except SpeechRecognitionMemoryExhausted as error:
+            self._terminal = True
+            # The error that ran out of memory names its number in the diagnostic log.
+            if self.failure_reporter is not None and error.__cause__ is not None:
+                self.failure_reporter(error.__cause__)
             return [self._error(error.code, str(error))]
         except SpeechSessionProtocolError as error:
             self._terminal = error.code in {"session_cancelled", "session_failed"}

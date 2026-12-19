@@ -6,9 +6,11 @@ adapter. Heavy dependencies stay lazy and all pretrained paths are installed ass
 
 from __future__ import annotations
 
+import errno
 import gc
 import importlib.util
 import itertools
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -18,7 +20,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, Unpack, cast
 
-from capture_runtime.processing_error import SpeechGpuUnavailable
+from capture_runtime.processing_error import (
+    CaptureProcessingError,
+    SpeechGpuUnavailable,
+    SpeechRecognitionMemoryExhausted,
+)
 from capture_runtime.speech.application.use_cases import DetectRepetitionLoop, expected_terms_prompt
 from capture_runtime.speech.domain import (
     LOOP_MAX_PERIOD,
@@ -35,6 +41,7 @@ from capture_runtime.speech.domain.transcript.models import (
     SpeechRecognitionResult,
     UnfinishedChunk,
 )
+from capture_runtime.speech.infrastructure.available_commit import available_commit_bytes
 from capture_runtime.speech.infrastructure.digital_pauses import (
     SAMPLE_RATE,
     SpeechTimeline,
@@ -52,6 +59,7 @@ from capture_runtime.worker_probe import (
     directory_digest,
 )
 from capture_runtime.worker_stage_policy import (
+    os_error_number,
     sanitize_worker_stage,
     speech_model_load_stage,
     speech_output_stage,
@@ -59,6 +67,22 @@ from capture_runtime.worker_stage_policy import (
 )
 
 MAX_CHUNK_MS = (ASR_CHUNK_SECONDS + CHUNK_CUT_MARGIN_SECONDS) * 1000
+# A session worker keeps both models for its next window. Below this much free system
+# commit it releases the other model before loading one. Measured for #515 with
+# tea-asr-1.1 on CUDA, where Windows charges a worker's GPU memory to its commit: the
+# aligner's 1.71 GiB of bf16 weights are committed once while the file opens and again on
+# the GPU, and alignment adds about 0.5 GiB; reloading the recognizer beside the aligner
+# took about 3.9 GiB more, its 3.85 GiB of weights included, and failed with Windows
+# error 1455 when 3.2 GiB were free.
+ALIGNER_LOAD_COMMIT_RESERVE_BYTES = 5 * 1024**3 // 2
+RECOGNIZER_LOAD_COMMIT_RESERVE_BYTES = 9 * 1024**3 // 2
+_MODEL_LOAD_COMMIT_RESERVE_BYTES = {
+    "aligner": ALIGNER_LOAD_COMMIT_RESERVE_BYTES,
+    "recognizer": RECOGNIZER_LOAD_COMMIT_RESERVE_BYTES,
+}
+# Windows errors that say an allocation could not be committed: not enough memory (8),
+# out of memory (14), and the commit limit reached (1455, the paging file is too small).
+_WINDOWS_MEMORY_ERRORS = frozenset({8, 14, 1455})
 # After shortening, words on both sides of a longer pause are separate utterances.
 MAX_PAUSE_IN_SENTENCE_MS = 5_000
 RETRY_MIN_SECONDS = 5
@@ -230,6 +254,39 @@ class _Background:
         if self._error is not None:
             raise self._error
         return self._result
+
+
+def _memory_exhausted(error: BaseException) -> bool:
+    """Whether a failure, or an error it was raised from, ran out of memory.
+
+    An allocation that failed (``MemoryError``), a GPU out of memory, or an OSError
+    whose number says memory could not be committed. A Rust library's OSError has
+    its number only in its message; ``os_error_number`` reads it from there.
+    """
+
+    current: BaseException | None = error
+    for _ in range(4):
+        if current is None:
+            return False
+        if isinstance(current, MemoryError) or any(
+            kind.__name__ == "OutOfMemoryError" for kind in type(current).__mro__
+        ):
+            return True
+        if isinstance(current, OSError) and _memory_os_error(current):
+            return True
+        current = current.__cause__
+    return False
+
+
+def _memory_os_error(error: OSError) -> bool:
+    if error.errno == errno.ENOMEM:
+        return True
+    windows = sys.platform == "win32"
+    # On Windows a number set as errno alone is a C library errno, not a Windows error.
+    if windows and getattr(error, "winerror", None) is None and error.errno is not None:
+        return False
+    number = os_error_number(error)
+    return number in _WINDOWS_MEMORY_ERRORS if windows else number == errno.ENOMEM
 
 
 def _release(torch: Any, device: str) -> None:
@@ -426,6 +483,7 @@ class _DeviceOptions(TypedDict, total=False):
     require_gpu: bool
     allow_cpu_fallback: bool
     one_model_resident: bool
+    available_commit: Callable[[], int | None]
 
 
 class TeaAsrAdapter:
@@ -484,8 +542,10 @@ class TeaAsrAdapter:
         # Windows the GPU memory a worker holds also counts against its commit
         # charge, and loading the aligner beside the recognizer raised that peak by
         # about 1.8 GiB, enough to reach the commit limit (Windows error 1455, #515).
-        # A session worker keeps both models for its next window instead.
+        # A session worker keeps both models for its next window instead, unless the
+        # system's free commit before a load is below that model's reserve.
         self.one_model_resident = device_options.get("one_model_resident", False)
+        self._available_commit = device_options.get("available_commit", available_commit_bytes)
         # The default spoken language. TEA-ASR is a Taiwan Mandarin model; its card recommends
         # forcing Chinese, which also keeps dense Chinese-English code-switching from being
         # translated into English. A capture can name another language per call.
@@ -522,7 +582,8 @@ class TeaAsrAdapter:
     ) -> tuple[Any, Any]:
         """Load a model once per worker; drop the other one if both do not fit on the GPU.
 
-        With ``one_model_resident`` the other one is dropped before every load.
+        With ``one_model_resident`` the other one is dropped before every load;
+        otherwise when the system's free commit is low (see ``_commit_is_low``).
         """
 
         cached = self._models.get(role)
@@ -531,7 +592,7 @@ class TeaAsrAdapter:
         # A model of this role loaded for another key must not stay alive during the load.
         cached = None
         self._models.pop(role, None)
-        if self.one_model_resident and self._models:
+        if self._models and (self.one_model_resident or self._commit_is_low(role)):
             self._models.clear()
             _release(torch, device)
         try:
@@ -545,6 +606,15 @@ class TeaAsrAdapter:
             processor, model = load()
         self._models[role] = (key, processor, model)
         return processor, model
+
+    def _commit_is_low(self, role: str) -> bool:
+        """Whether the system's free commit is below what loading ``role`` needs beside another.
+
+        Where it is not read, both models stay as before.
+        """
+
+        available = self._available_commit()
+        return available is not None and available < _MODEL_LOAD_COMMIT_RESERVE_BYTES[role]
 
     def _reject_uninstalled_model(self) -> None:
         """A cpu content has no TEA-ASR 1.1 checkpoint. Do not substitute mini."""
@@ -669,6 +739,12 @@ class TeaAsrAdapter:
             return replace(result, elapsed_ms=round((time.perf_counter() - started) * 1000))
         except _ProgressError as error:
             callback_error = error.__cause__
+        except CaptureProcessingError:
+            raise
+        except Exception as error:
+            if not _memory_exhausted(error):
+                raise
+            raise SpeechRecognitionMemoryExhausted() from error
         # Preserve the callback's original exception without exposing our retry marker.
         assert callback_error is not None
         raise callback_error

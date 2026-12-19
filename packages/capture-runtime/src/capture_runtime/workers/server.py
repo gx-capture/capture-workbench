@@ -13,7 +13,7 @@ from contextlib import suppress
 from functools import partial
 from typing import Any
 
-from capture_runtime.processing_error import SpeechGpuUnavailable
+from capture_runtime.processing_error import SpeechGpuUnavailable, SpeechRecognitionMemoryExhausted
 from capture_runtime.worker_contracts import (
     MAX_WORKER_INPUT_BYTES,
     WORKER_PROTOCOL_VERSION,
@@ -32,6 +32,12 @@ INPUT_CHUNK_BYTES = 64 * 1024
 
 
 def _operation_failure(request_id: str, error: Exception) -> None:
+    if isinstance(error, SpeechRecognitionMemoryExhausted):
+        # The error that ran out of memory names its number in the diagnostic log.
+        if error.__cause__ is not None:
+            report_worker_error(error.__cause__)
+        _failure(request_id, error.code, str(error), retryable=error.retryable)
+        return
     if isinstance(error, SpeechGpuUnavailable):
         _failure(request_id, error.code, str(error), retryable=error.retryable)
         return

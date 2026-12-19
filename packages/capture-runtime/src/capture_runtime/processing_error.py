@@ -34,6 +34,23 @@ class CaptureProcessingError(RuntimeError):
         return cls(message, code=code, retryable=failure_retryable(code), stage=stage)
 
 
+class SpeechRecognitionMemoryExhausted(CaptureProcessingError):
+    """The speech recognition worker could not get the memory it needed.
+
+    Raised from the error that ran out of memory, which stays its cause for the
+    runtime's diagnostic log.
+    """
+
+    CODE = "speech_recognition_memory_exhausted"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Speech recognition ran out of memory.",
+            code=self.CODE,
+            retryable=failure_retryable(self.CODE),
+        )
+
+
 class SpeechGpuUnavailable(CaptureProcessingError):
     CODE = "speech_recognition_gpu_unavailable"
 

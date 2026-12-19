@@ -288,6 +288,21 @@ describe('CaptureRuntimeClient', () => {
     expect(CAPTURE_CONTRACT_SET_SHA256).toBe(digest);
     expect(packageManifest.contractSetSha256).toBe(digest);
   });
+  it('bundles the speech_recognition_memory_exhausted failure code in the contract set', () => {
+    const bundled = JSON.parse(
+      readFileSync(
+        resolve(
+          process.cwd(),
+          'packages/capture-runtime-client/src/private/assets/contract-set.json',
+        ),
+        'utf8',
+      ),
+    ) as { failureCodes?: Array<{ code: string; message: string }> };
+    expect(bundled.failureCodes).toContainEqual({
+      code: 'speech_recognition_memory_exhausted',
+      message: 'Speech recognition ran out of memory.',
+    });
+  });
   it('requests only v2 runtime paths and hides generated codec exports', async () => {
     const requestedPaths: string[] = [];
     const innerTransport = new InMemoryRuntimeTransport(

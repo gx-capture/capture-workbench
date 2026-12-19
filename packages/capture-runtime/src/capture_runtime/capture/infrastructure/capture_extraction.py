@@ -100,7 +100,10 @@ from capture_runtime.ocr.infrastructure.ocr_worker_result import (
     WorkerOcrProgress,
 )
 from capture_runtime.pdf_page_selection import is_ascending_page_numbers
-from capture_runtime.processing_error import SpeechGpuUnavailable
+from capture_runtime.processing_error import (
+    SpeechGpuUnavailable,
+    SpeechRecognitionMemoryExhausted,
+)
 from capture_runtime.provisioning.infrastructure.engine_catalog import EngineCatalogError
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_model_not_installed_message,
@@ -187,6 +190,7 @@ class OcrSourcePreflightError(RuntimeError):
 
 RecordingWorkerFailureCode = Literal[
     "speech_recognition_worker_failed",
+    "speech_recognition_memory_exhausted",
     "speaker_identification_worker_failed",
 ]
 
@@ -926,6 +930,10 @@ class StandaloneRuntimeCaptureExtractor:
         except WorkerExecutionError as error:
             if error.code == SpeechGpuUnavailable.CODE:
                 raise SpeechGpuUnavailable() from error
+            if error.code == SpeechRecognitionMemoryExhausted.CODE:
+                raise RecordingWorkerFailure(
+                    "speech_recognition_memory_exhausted", error.diagnostics
+                ) from error
             raise RecordingWorkerFailure(
                 "speech_recognition_worker_failed", error.diagnostics
             ) from error

@@ -14,6 +14,7 @@ export interface RecordingOptionMessages {
   readonly asrGpuOnly: string;
   readonly asrGpuOnlyHint: string;
   readonly asrGpuUnavailable: string;
+  readonly asrMemoryExhausted: string;
 }
 
 export const RECORDING_OPTION_MESSAGES: Readonly<Record<DesktopLocale, RecordingOptionMessages>> = {
@@ -30,6 +31,7 @@ export const RECORDING_OPTION_MESSAGES: Readonly<Record<DesktopLocale, Recording
     asrGpuOnly: '只用 GPU 辨識',
     asrGpuOnlyHint: 'GPU 無法使用時直接失敗，不改用較慢的 CPU。',
     asrGpuUnavailable: 'GPU 無法使用，這段錄音沒有轉錄。請確認 GPU 可用後重新開始，或重新加入這段錄音並取消「只用 GPU 辨識」。',
+    asrMemoryExhausted: '記憶體不足，這段錄音沒有轉錄。請關閉其他程式後按「重新開始」。',
   },
   en: {
     asrLanguageLabel: 'Language',
@@ -44,5 +46,6 @@ export const RECORDING_OPTION_MESSAGES: Readonly<Record<DesktopLocale, Recording
     asrGpuOnly: 'Use only the GPU for speech recognition',
     asrGpuOnlyHint: 'If the GPU is unavailable, transcription fails without switching to the slower CPU.',
     asrGpuUnavailable: 'The GPU was unavailable, so this recording was not transcribed. Check that the GPU is available and start again, or turn off “Use only the GPU for speech recognition” and add the recording again.',
+    asrMemoryExhausted: 'There was not enough memory, so this recording was not transcribed. Close other programs, then choose Start again.',
   },
 };

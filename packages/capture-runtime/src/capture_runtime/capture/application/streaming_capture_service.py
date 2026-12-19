@@ -131,6 +131,7 @@ _CAPTURE_CANCELLED = "The capture was cancelled."
 _EXTRACTION_FAILED = "Capture extraction failed."
 _RECORDING_WORKER_FAILED = {
     "speech_recognition_worker_failed": "The speech recognition worker failed.",
+    "speech_recognition_memory_exhausted": "Speech recognition ran out of memory.",
     "speaker_identification_worker_failed": "The speaker identification worker failed.",
 }
 

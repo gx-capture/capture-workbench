@@ -125,11 +125,11 @@ Runtime 不提供語音辨識的信心值。量測中有許多讀起來通順的
 
 整段辨識（`identifySpeakers` 為 true）的 worker 辨識一次就結束，同時只保留一個模型：辨識完成後先釋放語音辨識模型，再載入時間對齊模型。以 `tea-asr-1.1`、`cuda` 內容辨識 5 分鐘錄音，worker 的私有認可記憶體峰值約 7.8 GiB，出現在辨識時；兩個模型同時保留時約 9.5 GiB，出現在對齊時。文字、段落與單字時間都相同，耗時不變。`cpu` 內容（`tea-asr-1.1-mini`）辨識 1 分鐘錄音時，峰值由約 10.2 GiB 降為約 6.9 GiB，輸出同樣不變。
 
-分窗辨識（不辨識說話者）的 worker 為下一個窗保留兩個模型，載入時間對齊模型後峰值約 9.5 至 9.9 GiB。同時只保留一個模型可把峰值降到約 8.2 GiB，但每個窗都要重新載入兩個模型，40 分鐘錄音的耗時約增加 65%；是否改變尚待決定（#515）。
+分窗辨識（不辨識說話者）的 worker 仍為下一個窗保留兩個模型。另一個模型常駐時要載入模型之前，worker 讀取系統的可用認可記憶體（認可上限減去已認可總量，Windows 由 `GetPerformanceInfo` 取得），低於要載入的模型所需的保留量時才先釋放另一個模型：時間對齊模型 2.5 GiB（`ALIGNER_LOAD_COMMIT_RESERVE_BYTES`，權重 1.71 GiB 在開檔時與在 GPU 上各計入一次，對齊約再需 0.5 GiB），語音辨識模型 4.5 GiB（`RECOGNIZER_LOAD_COMMIT_RESERVE_BYTES`，在時間對齊模型常駐時重新載入約需 3.9 GiB，含 3.85 GiB 的權重）。記憶體充裕時，常駐行為與耗時都不變；非 Windows 環境不讀取可用認可記憶體（GPU 記憶體不計入程序的認可記憶體），行為維持不變。整段辨識的 worker 同時只保留一個模型。以 `tea-asr-1.1`、`cuda` 內容分 4 個窗辨識 5 分鐘錄音（2026-12-20）：記憶體充裕時峰值約 9.7 GiB，文字、段落時間與耗時（約 49 秒）都與原本相同；在每個程序 8.5 GiB 的認可記憶體上限下，以該上限計算可用認可記憶體時，worker 每次載入前都釋放另一個模型，峰值約 7.9 GiB，文字與段落時間相同，耗時約 80 秒；未釋放時，載入時間對齊模型以錯誤代碼 1455 失敗，擷取回報 `speech_recognition_memory_exhausted`。
 
-2026-11-27 重現 #493 時使用 `cuda` 內容，在實體記憶體為 32 GB 的機器上，32 筆擷取中有 2 筆因 worker 以 `OSError` 結束而失敗，當時全系統認可記憶體用量為 45 至 52 GB，顯示記憶體仍有餘裕。2026-12-20 以每個程序 8.5 GiB 的認可記憶體上限重現同一失敗：兩個模型同時保留時，載入時間對齊模型的檔案失敗，作業系統錯誤代碼為 1455（`ERROR_COMMITMENT_LIMIT`，分頁檔太小）；同時只保留一個模型的 worker 在同一上限下完成。全系統的失敗推測是分頁檔還來不及擴大，系統認可記憶體用量就已達上限；失敗代碼維持不變。
+2026-11-27 重現 #493 時使用 `cuda` 內容，在實體記憶體為 32 GB 的機器上，32 筆擷取中有 2 筆因 worker 以 `OSError` 結束而失敗，當時全系統認可記憶體用量為 45 至 52 GB，顯示記憶體仍有餘裕。2026-12-20 以每個程序 8.5 GiB 的認可記憶體上限重現同一失敗：兩個模型同時保留時，載入時間對齊模型的檔案失敗，作業系統錯誤代碼為 1455（`ERROR_COMMITMENT_LIMIT`，分頁檔太小）；同時只保留一個模型的 worker 在同一上限下完成。全系統的失敗推測是分頁檔還來不及擴大，系統認可記憶體用量就已達上限。
 
-啟用說話者分離時，這類失敗回報 `speech_recognition_worker_failed`（`retryable=false`），未啟用時回報 `session_failed`（`retryable=true`）。worker 失敗即結束該筆擷取，runtime 不會在同一筆擷取內重試。重現時立即重新擷取通常能成功，主機可提供讓使用者重新開始擷取的選項。
+無論是否啟用說話者分離（整段辨識或分窗辨識），語音辨識 worker 無法取得所需記憶體時，兩條路徑一律回報 `speech_recognition_memory_exhausted`（階段 `extraction`，`retryable=true`）。涵蓋的原因：作業系統錯誤代碼表示無法認可記憶體（Windows 1455 `ERROR_COMMITMENT_LIMIT`，即達到認可上限、分頁檔太小，以及 Windows 8、14；其他系統為 `ENOMEM`；Rust 程式庫的錯誤只在訊息結尾的 `(os error N)` 帶有代碼，也一併判讀）、Python `MemoryError`，以及 CPU 後援未處理的 GPU（CUDA）記憶體不足（停用 CPU 後援時）。要求只用 GPU 時，GPU 記憶體不足仍回報 `speech_recognition_gpu_unavailable`。診斷記錄照舊記下原本例外的類型與作業系統錯誤代碼。其他 worker 失敗仍維持 `speech_recognition_worker_failed`（`retryable=false`）與 `session_failed`（`retryable=true`）。worker 失敗即結束該筆擷取，runtime 不會在同一筆擷取內重試；主機可提供讓使用者重新開始擷取的選項。
 
 ## Finalized recording decoding
 

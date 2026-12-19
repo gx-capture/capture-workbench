@@ -51,6 +51,30 @@ def test_a_speech_recognition_worker_failure_names_its_worker(
     assert caught.value.diagnostics.stage_sequence == ("speech-model-load-cpu-failed-unknown",)
 
 
+def test_a_speech_recognition_worker_that_ran_out_of_memory_keeps_its_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    diagnostics = WorkerFailureDiagnostics(
+        stage_sequence=("speech-transcription-call-complete",),
+        failure_class="response-error",
+        worker_error_type="OSError",
+        os_error_number=1455,
+    )
+
+    async def run(self: Any, *args: Any, **kwargs: Any) -> Any:
+        raise WorkerExecutionError(
+            "speech_recognition_memory_exhausted: Speech recognition ran out of memory.",
+            code="speech_recognition_memory_exhausted",
+            diagnostics=diagnostics,
+        )
+
+    monkeypatch.setattr(_WorkerClient, "run", run)
+    with pytest.raises(RecordingWorkerFailure) as caught:
+        _extract(tmp_path, installed={"speech-recognition", "diarization"}, identify_speakers=True)
+    assert caught.value.code == "speech_recognition_memory_exhausted"
+    assert caught.value.diagnostics == diagnostics
+
+
 def test_a_speaker_identification_worker_failure_names_its_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
