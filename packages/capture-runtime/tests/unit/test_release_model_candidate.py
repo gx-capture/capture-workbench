@@ -14,7 +14,7 @@ from PIL import Image
 
 from capture_runtime._worker_payloads import WorkerProbeResult, WorkerRunResult, WorkerSegment
 from capture_runtime.capture.infrastructure.capture_worker_client import WorkerClient
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.provisioning.infrastructure import engine_installation
 from capture_runtime.provisioning.infrastructure.engine_catalog import (
     EngineArtifactDescriptor,

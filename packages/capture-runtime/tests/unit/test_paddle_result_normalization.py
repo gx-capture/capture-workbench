@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 
 import capture_runtime.ocr.domain.page.models as page_models
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.ocr.infrastructure.ocr_onnx_adapter import OnnxOcrAdapter
 from capture_runtime.ocr.infrastructure.ocr_paddle_normalization import (
     PaddleResultNormalizationError,
@@ -62,6 +63,7 @@ class _EmptyProbe:
 
 def _cpu_plan():
     selection = OcrComputePlan(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256="a" * 64,
         worker_sha256="b" * 64,
         capability_probe=_EmptyProbe(),

@@ -11,6 +11,7 @@ import ocr_screenshot_vlm as vlm
 from ocr_screenshot_geometry import bounds, match
 from PIL import Image, ImageOps, ImageStat
 
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contract_set import load_contract_set
 from capture_runtime.ocr.application.use_cases import OrderPageRegions
 from capture_runtime.ocr.infrastructure.image_normalization import (
@@ -55,7 +56,9 @@ def engine(args, params, stack):
         else None
     )
     selection = OcrComputePlan(
-        contract_set_sha256=load_contract_set().sha256, capability_probe=probe
+        runtime_version=RUNTIME_VERSION,
+        contract_set_sha256=load_contract_set().sha256,
+        capability_probe=probe,
     ).select()
     if selection is None or (selection.execution_plan.mode.value == "gpu") == cpu:
         raise RuntimeError("Requested OCR device unavailable")

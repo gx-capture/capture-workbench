@@ -7,7 +7,7 @@ import av.filter
 import pytest
 
 import capture_runtime.workers.speech_recognition_main as speech_main
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.processing_error import SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_content_allows_model,

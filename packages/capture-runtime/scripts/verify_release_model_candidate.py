@@ -24,6 +24,7 @@ from model_source_lock import (
 )
 
 from capture_runtime.capture.infrastructure.capture_worker_client import WorkerClient
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contract_set import load_contract_set
 from capture_runtime.ocr.infrastructure.image_normalization import normalize_image_content
 from capture_runtime.ocr.infrastructure.ocr_projection import OcrPipeline, image_page_manifest
@@ -663,7 +664,9 @@ async def verify_candidate(
                         "computePlan": selection.execution_plan.to_dict(),
                         "maxImagePixels": max_image_pixels,
                         "renderScale": render_scale,
-                        "pageManifest": OcrPipeline().serialize_manifest((page,)),
+                        "pageManifest": OcrPipeline(
+                            runtime_version=RUNTIME_VERSION
+                        ).serialize_manifest((page,)),
                     }
                 else:
                     run_options = _speech_run_options(fixture)

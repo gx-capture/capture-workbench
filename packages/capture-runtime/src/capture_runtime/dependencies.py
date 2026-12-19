@@ -24,6 +24,7 @@ from capture_runtime.constants import (
     TEXT_RECOGNITION_REQUIREMENT_ID,
     VERTICAL_READER_REQUIREMENT_ID,
 )
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contract_set import ContractSet, load_contract_set
 from capture_runtime.contracts import StructuringMode
 from capture_runtime.ocr.infrastructure.ocr_preflight import OcrComputePreflight
@@ -140,6 +141,7 @@ def build_runtime_dependencies(
     )
     active_ocr_preflight = ocr_preflight or OcrComputePreflight(
         contract_set_sha256=runtime_contract_set.sha256,
+        runtime_version=RUNTIME_VERSION,
         worker_probe=lambda: engine_manager.ocr_compute_preflight(
             contract_set_sha256=runtime_contract_set.sha256,
         ),

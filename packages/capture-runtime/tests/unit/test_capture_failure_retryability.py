@@ -34,7 +34,7 @@ from capture_runtime.capture.infrastructure.streaming_repository import (
     StreamingTransitionError,
 )
 from capture_runtime.clock import SystemClock
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureSource,
     CaptureSourceKind,
@@ -469,7 +469,7 @@ def test_an_ocr_worker_failure_reports_its_decision(kind: str) -> None:
         def recognize(self, _request: OcrEngineRequest) -> OcrEngineRun:
             raise OcrEngineFailure(kind=kind)  # type: ignore[arg-type]
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(manifest, [], lambda: False), FailingEngine()
     )
     assert isinstance(outcome, OcrTerminalOutcome)
@@ -504,7 +504,9 @@ def test_ocr_of_empty_pages_reports_the_decision_of_no_text() -> None:
             pages = tuple(_observed_page(request, page, "") for page in (1, 2))
             return OcrEngineRun(pages=pages, provenance=_ocr_provenance())
 
-    outcome = OcrPipeline().extract(_streaming_request(_MANIFEST, [], lambda: False), EmptyEngine())
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
+        _streaming_request(_MANIFEST, [], lambda: False), EmptyEngine()
+    )
     assert not isinstance(outcome, OcrTerminalOutcome)
     assert outcome.status.value == "completed"
     assert outcome.failure is None
@@ -521,7 +523,7 @@ def test_a_page_that_fails_in_ocr_reports_its_decision() -> None:
             request.fail_page(_MANIFEST[1])
             raise OcrEngineFailure(kind="worker")
 
-    OcrPipeline().extract(
+    OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(_MANIFEST, progress, lambda: False), FailingPageEngine()
     )
     failed_page = progress[-1]["page"]

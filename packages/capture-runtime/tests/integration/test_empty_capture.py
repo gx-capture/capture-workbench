@@ -13,6 +13,7 @@ from capture_runtime.capture.domain.size_policy import DOCUMENT_MAX_UPLOAD_BYTES
 from capture_runtime.capture.infrastructure.capture_extraction import CaptureExtractionOutcome
 from capture_runtime.capture.infrastructure.source_sniffing import sniff_source
 from capture_runtime.capture.infrastructure.streaming_repository import StreamingRepository
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureEventType,
@@ -72,7 +73,7 @@ def test_empty_capture_completes_with_document_and_no_structuring(
             ) -> CaptureExtractionOutcome:
                 projection = None
                 if path == "ocr":
-                    projection = OcrPipeline().build(
+                    projection = OcrPipeline(runtime_version=RUNTIME_VERSION).build(
                         capture_id="empty-capture",
                         source=source,
                         provenance=engine,

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from capture_runtime._worker_payloads import WorkerProbeResult
 from capture_runtime.constants.requirements import TEXT_RECOGNITION_REQUIREMENT_ID
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import OcrComputePreflight
 from capture_runtime.install_progress import DownloadProgress
 from capture_runtime.ocr.infrastructure.ocr_preflight import OcrComputeSelection
@@ -664,7 +665,10 @@ class EngineInstallationManager:
                 )
             except Exception:
                 return None
-            if selection.readiness.contract_set_sha256 != contract_set_sha256:
+            if (
+                selection.readiness.contract_set_sha256 != contract_set_sha256
+                or selection.readiness.runtime_version != RUNTIME_VERSION
+            ):
                 return None
             if engine.worker_sha256 is not None and (
                 selection.execution_plan.worker_sha256 != engine.worker_sha256
@@ -720,7 +724,10 @@ class EngineInstallationManager:
                 decision = OcrComputePreflight.model_validate(payload)
             except Exception:
                 return None
-            if decision.contract_set_sha256 != contract_set_sha256:
+            if (
+                decision.contract_set_sha256 != contract_set_sha256
+                or decision.runtime_version != RUNTIME_VERSION
+            ):
                 return None
             if engine.worker_sha256 is not None and decision.worker_sha256 != engine.worker_sha256:
                 return None

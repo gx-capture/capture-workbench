@@ -7,7 +7,7 @@ from pathlib import Path
 
 from worker_archive import build_worker_archive, worker_build_environment
 
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 
 
 def main() -> None:

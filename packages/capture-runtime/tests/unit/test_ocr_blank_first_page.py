@@ -22,7 +22,7 @@ import pytest
 from PIL import Image
 
 import capture_runtime.workers.ocr_main as ocr_main
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import OcrAdapterClass
 from capture_runtime.ocr.infrastructure.ocr_execution_evidence import (
     PaddleOcrExecutionEvidenceAdapter,
@@ -70,6 +70,7 @@ def _gpu_plan_dict() -> dict[str, object]:
         assessment="positive-usable",
     )
     selection = OcrComputePlan(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256="a" * 64,
         worker_sha256="b" * 64,
         capability_probe=_StaticProbe(
@@ -230,6 +231,7 @@ class _Worker:
                     "modelPath": str(self.model_path),
                     "sourcePath": str(self.source),
                     "mediaType": "application/pdf",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {
                         "computePlan": _gpu_plan_dict(),
                         "maxPages": 30,
@@ -426,7 +428,7 @@ def test_a_result_without_closed_evidence_has_no_provenance(
 
     assert pending.provenance is None
     with pytest.raises(OcrProjectionError, match="evidence is still open"):
-        OcrPipeline().observation_provenance(pending)
+        OcrPipeline(runtime_version=RUNTIME_VERSION).observation_provenance(pending)
 
     adapter.discard_open_evidence()
     assert not list(tmp_path.glob("ocr-profile*"))

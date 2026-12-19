@@ -23,6 +23,7 @@ from capture_runtime.capture.infrastructure.source_sniffing import SniffedSource
 from capture_runtime.capture.infrastructure.streaming_repository import StreamingRepository
 from capture_runtime.clock import Clock
 from capture_runtime.config import ExtractionRuntimeConfig
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureSourceKind,
     CaptureStatus,
@@ -111,7 +112,7 @@ def test_streaming_ocr_failure_records_private_artifact_before_public_projection
                     stage="extraction",
                     retryable=True,
                 )
-                projection = OcrPipeline().failed(
+                projection = OcrPipeline(runtime_version=RUNTIME_VERSION).failed(
                     capture_id=source.sha256,
                     source=source,
                     failure=public_failure,

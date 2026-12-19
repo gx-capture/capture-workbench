@@ -286,6 +286,7 @@ def test_ocr_retains_document_ceiling(tmp_path: Path) -> None:
             "modelPath": str(model),
             "sourcePath": str(source),
             "mediaType": "image/png",
+            "runtimeVersion": "9.9.9",
             "options": {},
         },
     )

@@ -1386,8 +1386,10 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   only `model-sources/text-recognition/` (source snapshot), push it with the annotated tag
   `capture-runtime-model-sources-v<version>`, then put its SHA in
   `TEXT_RECOGNITION_SOURCE_COMMIT`, then run `scripts/model_source_lock.py repin-text-recognition` to recompute the digests and byte counts of the
-  first-party files from the committed bytes (`pipeline.json` and the
-  provenance record the release version), and copy `text-recognition/model/pipeline.json` to
+  first-party files from the committed bytes (the provenance record carries
+  the release version; `pipeline.json`, the OCR profile, does not since #579,
+  so its bytes and profile id change only when the profile does), and copy
+  `text-recognition/model/pipeline.json` to
   `src/capture_runtime/assets/ocr-profile.json` (from 0.11.0 its profile id
   reads `ocr-<16 hex>`, e.g. `ocr-c3a409ecfd46b9ab`). The lock's approval record
   changes only with the owner's consent. The lock is public: `approvedBy` is
@@ -1455,6 +1457,13 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   To check it, build a worker twice with `--skip-nx-cache` from the same
   commit, compare the files manifests first, then the archive and part SHA-256
   values and lengths, then the catalog's worker descriptors (issue #478).
+- Worker archives do not contain the release version (#579): no worker imports
+  `constants/runtime_version.py` (an import-linter contract), the runtime
+  sends its version in the OCR preflight and run requests, and the OCR profile
+  has no `releaseVersion`. A worker whose inputs did not change therefore has
+  the same SHA-256 after a version bump; only its file name carries the
+  version, which is why `runtime_version.py` stays in `workerArchiveInputs`
+  and a bump still rebuilds the worker (to the same bytes).
 - Each worker build is cached on its own named input in
   `packages/capture-runtime/project.json` (its entry's import closure, data and
   notices, its spec and build script, and the shared archive inputs), so a

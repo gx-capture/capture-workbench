@@ -18,7 +18,7 @@ from model_source_lock import (
 )
 
 from capture_runtime.artifact_parts import JoinedParts, archive_parts
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.provisioning.infrastructure.engine_catalog import (
     EngineCatalog,
     canonical_json_bytes,

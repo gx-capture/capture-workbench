@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contract_set import (
     CONTRACT_ASSET_PATH,
     CONTRACT_ASSET_SHA256_PATH,
@@ -283,7 +283,7 @@ def test_executable_packaging_embeds_contract_bytes_and_digest() -> None:
 
 
 def test_contract_set_does_not_change_with_the_release_version() -> None:
-    from capture_runtime.constants import RUNTIME_VERSION
+    from capture_runtime.constants.runtime_version import RUNTIME_VERSION
     from capture_runtime.contracts import (
         CaptureSourceKind,
         RuntimeCapabilities,
@@ -307,7 +307,9 @@ def test_contract_set_does_not_change_with_the_release_version() -> None:
         supports_progressive_recording=False,
     )
     ready = RuntimeReady.model_validate(
-        RuntimeReady(ready=True, capabilities=capabilities).model_dump(mode="json", by_alias=True)
+        RuntimeReady(
+            runtime_version=RUNTIME_VERSION, ready=True, capabilities=capabilities
+        ).model_dump(mode="json", by_alias=True)
         | {"runtimeVersion": "12.34.56"}
     )
     assert ready.runtime_version == "12.34.56"

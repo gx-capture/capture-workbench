@@ -16,7 +16,7 @@ from typing import BinaryIO
 import httpx
 import pytest
 
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.provisioning.infrastructure import (
     _engine_installation_download as download_module,
 )

@@ -574,6 +574,7 @@ class OcrComputePlan:
         self,
         *,
         contract_set_sha256: str,
+        runtime_version: str,
         worker_sha256: str | None = None,
         capability_probe: OcrGpuCapabilityProbe | None = None,
     ) -> None:
@@ -582,6 +583,9 @@ class OcrComputePlan:
         if worker_sha256 is not None and not _SHA256_RE.fullmatch(worker_sha256):
             raise ValueError("worker digest is invalid")
         self._contract_set_sha256 = contract_set_sha256
+        # The runtime's version, supplied by the runtime: the OCR worker archive
+        # does not carry it, so an unchanged worker stays byte-identical (#579).
+        self._runtime_version = runtime_version
         self._worker_sha256 = worker_sha256
         self._capability_probe = capability_probe or NativeOcrGpuCapabilityProbe()
 
@@ -730,6 +734,7 @@ class OcrComputePlan:
             plan_sha256=_digest(plan_values),
         )
         readiness = OcrComputePreflightContract(
+            runtime_version=self._runtime_version,
             contract_set_sha256=self._contract_set_sha256,
             worker_sha256=self._worker_sha256,
             mode=OcrComputeMode.GPU,
@@ -780,6 +785,7 @@ class OcrComputePlan:
             plan_sha256=_digest(plan_values),
         )
         readiness = OcrComputePreflightContract(
+            runtime_version=self._runtime_version,
             contract_set_sha256=self._contract_set_sha256,
             worker_sha256=self._worker_sha256,
             mode=OcrComputeMode.CPU_FALLBACK,
@@ -946,10 +952,12 @@ class OcrComputePreflight:
         self,
         *,
         contract_set_sha256: str,
+        runtime_version: str,
         capability_probe: OcrGpuCapabilityProbe | None = None,
         worker_probe: Callable[[], Awaitable[object]] | None = None,
     ) -> None:
         self._contract_set_sha256 = contract_set_sha256
+        self._runtime_version = runtime_version
         self._capability_probe = capability_probe or NativeOcrGpuCapabilityProbe()
         self._worker_probe = worker_probe
 
@@ -958,6 +966,7 @@ class OcrComputePreflight:
 
         selection = OcrComputePlan(
             contract_set_sha256=self._contract_set_sha256,
+            runtime_version=self._runtime_version,
             capability_probe=self._capability_probe,
         ).select()
         return None if selection is None else selection.readiness
@@ -991,7 +1000,10 @@ class OcrComputePreflight:
                 return None
         except Exception:
             return None
-        if decision.contract_set_sha256 != self._contract_set_sha256:
+        if (
+            decision.contract_set_sha256 != self._contract_set_sha256
+            or decision.runtime_version != self._runtime_version
+        ):
             return None
         return decision
 

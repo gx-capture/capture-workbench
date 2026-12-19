@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from capture_runtime.app import create_app
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contract_set import load_contract_set
 from capture_runtime.contracts import (
     OcrAdapterClass,
@@ -144,6 +144,7 @@ def test_v2_runtime_ready_reports_authenticated_ocr_compute_decision(settings_fa
     settings = settings_factory()
     contract_set = load_contract_set()
     preflight = OcrComputePreflight(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=contract_set.sha256,
         capability_probe=StaticCapabilityProbe(),
     )
@@ -179,6 +180,7 @@ def test_v2_runtime_ready_uses_worker_owned_compute_preflight(
     settings = settings_factory()
     contract_set = load_contract_set()
     decision = OcrComputePreflightContract(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=contract_set.sha256,
         mode=OcrComputeMode.GPU,
         adapter_class=OcrAdapterClass.INTEGRATED,

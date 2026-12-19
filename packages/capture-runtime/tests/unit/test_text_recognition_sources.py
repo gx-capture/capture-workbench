@@ -10,7 +10,7 @@ from types import ModuleType
 
 import pypdfium2 as pdfium
 
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 
 SCRIPT_PATH = (
     Path(__file__).resolve().parents[2] / "scripts" / "generate_text_recognition_sources.py"

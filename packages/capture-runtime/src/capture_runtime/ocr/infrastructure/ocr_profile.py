@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, Unpack, cast
 
-from capture_runtime.constants import RUNTIME_VERSION
 from capture_runtime.contracts import OcrAdapterClass
 from capture_runtime.ocr.infrastructure.ocr_detector_input_limit import detector_input_limit
 from capture_runtime.ocr.infrastructure.ocr_vertical_routing import vertical_reader_declaration
@@ -209,7 +208,6 @@ def _validate_document(document: object) -> dict[str, Any]:
         "orientation",
         "preprocessing",
         "paddle",
-        "releaseVersion",
         "schemaVersion",
         "artifacts",
         "verticalReader",
@@ -223,8 +221,6 @@ def _validate_document(document: object) -> dict[str, Any]:
         raise EngineRuntimeUnavailableError("OCR profile algorithm is not canonical.")
     if profile["schemaVersion"] != "3":
         raise EngineRuntimeUnavailableError("OCR profile schema version is unsupported.")
-    if profile["releaseVersion"] != RUNTIME_VERSION:
-        raise EngineRuntimeUnavailableError("OCR profile release version is unsynchronized.")
     if profile["model"] != "pp-ocrv6-medium":
         raise EngineRuntimeUnavailableError("OCR profile model is not PP-OCRv6.")
     if profile["device"] != "directml":

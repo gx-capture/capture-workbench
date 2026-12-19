@@ -24,10 +24,10 @@ from capture_runtime.capture.infrastructure.capture_extraction import CaptureExt
 from capture_runtime.clock import Clock
 from capture_runtime.config import RuntimeSettings
 from capture_runtime.constants import (
-    RUNTIME_VERSION,
     SPEECH_SESSION_TEMP_DIR_PREFIX,
     WORKER_TEMP_PREFIXES,
 )
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contract_set import (
     ContractSet,
     ContractSetError,

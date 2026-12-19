@@ -32,11 +32,12 @@ from capture_runtime.capture.infrastructure.capture_extraction import (
 from capture_runtime.capture.infrastructure.streaming_repository import StreamingRepository
 from capture_runtime.clock import SystemClock
 from capture_runtime.config import ExtractionRuntimeConfig, RuntimeSettings
-from capture_runtime.constants import MAX_RUNTIME_ARTIFACT_BYTES, RUNTIME_VERSION
+from capture_runtime.constants import MAX_RUNTIME_ARTIFACT_BYTES
 from capture_runtime.constants.requirements import (
     TEXT_RECOGNITION_REQUIREMENT_ID,
     VERTICAL_READER_REQUIREMENT_ID,
 )
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureEventType,
@@ -597,6 +598,7 @@ def test_ocr_compute_preflight_uses_one_cached_worker_probe_after_install(
     # extracted executable after archive verification.
     worker_executable_sha256 = hashlib.sha256(b"worker-engine-1").hexdigest()
     decision = OcrComputePreflight(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=contract_set_sha256,
         worker_sha256=worker_executable_sha256,
         mode=OcrComputeMode.GPU,
@@ -634,8 +636,45 @@ def test_ocr_compute_preflight_is_unavailable_when_worker_identity_mismatches_ca
     catalog, sources = _catalog(tmp_path)
     contract_set_sha256 = "a" * 64
     decision = OcrComputePreflight(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=contract_set_sha256,
         worker_sha256="b" * 64,
+        mode=OcrComputeMode.GPU,
+        adapter_class=OcrAdapterClass.DEDICATED,
+        user_notice_required=False,
+    )
+    worker = ComputePreflightWorkerClient(decision)
+    manager = EngineInstallationManager(
+        tmp_path / "engines",
+        catalog,
+        worker_client=worker,  # type: ignore[arg-type]
+        downloader=CopyDownloader(sources),
+        model_downloader=CopyModelDownloader(sources),
+    )
+    asyncio.run(
+        manager.install(
+            "text-recognition",
+            cancel_event=asyncio.Event(),
+            report_progress=lambda _value: None,
+        )
+    )
+
+    assert (
+        asyncio.run(manager.ocr_compute_preflight(contract_set_sha256=contract_set_sha256)) is None
+    )
+
+
+def test_ocr_compute_preflight_is_unavailable_for_another_runtime_version(
+    tmp_path: Path,
+) -> None:
+    # The worker answers with the version the runtime sent; any other version
+    # means the decision was not made for this runtime.
+    catalog, sources = _catalog(tmp_path)
+    contract_set_sha256 = "a" * 64
+    decision = OcrComputePreflight(
+        runtime_version="9.9.9",
+        contract_set_sha256=contract_set_sha256,
+        worker_sha256=hashlib.sha256(b"worker-engine-1").hexdigest(),
         mode=OcrComputeMode.GPU,
         adapter_class=OcrAdapterClass.DEDICATED,
         user_notice_required=False,
