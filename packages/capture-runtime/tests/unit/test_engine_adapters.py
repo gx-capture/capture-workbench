@@ -770,6 +770,8 @@ def _vertical_page_adapter(
     horizontal_lines: int = 0,
     column_text: str = "縦書きの本文の第{index}行です。",
     score: float = 0.9,
+    provider_evidence_adapter: object | None = None,
+    events: list[str] | None = None,
 ) -> tuple[OnnxOcrAdapter, bytes, list[str], list[int]]:
     model_dir = tmp_path / "ocr"
     _write_ocr_models(model_dir)
@@ -796,13 +798,31 @@ def _vertical_page_adapter(
         created.append(1)
         return reader
 
+    class ClosingPipeline(Pipeline):
+        """Records release so a test can see that abort ran while this pipeline was open."""
+
+        def __init__(self) -> None:
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+            assert events is not None
+            events.append("close")
+
+    def pipeline_factory(**_kwargs: object) -> Pipeline:
+        if events is None:
+            return Pipeline()
+        events.append("construct")
+        return ClosingPipeline()
+
     image = BytesIO()
     Image.new("RGB", (400, 480), "white").save(image, format="PNG")
     adapter = OnnxOcrAdapter(
         model_dir,
         execution_plan=_cpu_plan(),
-        pipeline_factory=lambda **_kwargs: Pipeline(),
+        pipeline_factory=pipeline_factory,
         provider_resolver=lambda: ["CPUExecutionProvider"],
+        provider_evidence_adapter=provider_evidence_adapter,
         vertical_reader_factory=None if reader is None else factory,
     )
     return adapter, image.getvalue(), texts, created
@@ -1139,6 +1159,269 @@ def test_onnx_adapter_reading_order_failure_does_not_return_original_success(
     else:
         with pytest.raises(RuntimeError, match="reading-order invariant failed"):
             adapter.extract_png(b"fake-image-for-pipeline")
+
+
+def _evidence_abort_while_pipeline_is_open(
+    events: list[str], closed_at_abort: list[bool], *, cleanup_fails: bool = True
+) -> object:
+    """Abort records whether the pipeline is still open, then fails the cleanup if asked."""
+
+    class Evidence:
+        def abort(self, pipeline: object) -> None:
+            closed_at_abort.append(bool(getattr(pipeline, "closed", True)))
+            events.append("abort")
+            if cleanup_fails:
+                raise execution_evidence.OcrExecutionEvidenceError(
+                    [execution_evidence.OcrExecutionEvidenceFailure("profile_cleanup_failed")],
+                    cleanup_verified=False,
+                )
+
+    return Evidence()
+
+
+def _horizontal_page_with_evidence_abort(
+    tmp_path: Path,
+    *,
+    cleanup_fails: bool = True,
+    alignment_records: tuple[object, ...] | None = None,
+) -> tuple[OnnxOcrAdapter, list[str], list[bool], list[object]]:
+    model_dir = tmp_path / "ocr"
+    _write_ocr_models(model_dir)
+    events: list[str] = []
+    closed_at_abort: list[bool] = []
+    held: list[object] = []
+
+    class Pipeline:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def predict(self, _source: str) -> list[dict[str, object]]:
+            return [
+                {
+                    "res": {
+                        "rec_texts": ["valid"],
+                        "rec_scores": [0.9],
+                        "rec_boxes": [[0, 0, 80, 20]],
+                    }
+                }
+            ]
+
+        def close(self) -> None:
+            self.closed = True
+            events.append("close")
+
+    def factory(**_kwargs: object) -> Pipeline:
+        events.append("construct")
+        pipeline = Pipeline()
+        held.append(pipeline)
+        return pipeline
+
+    class Collector:
+        records = alignment_records
+
+        def __init__(self, _pipeline: object) -> None:
+            pass
+
+        def __enter__(self) -> Collector:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    adapter = OnnxOcrAdapter(
+        model_dir,
+        execution_plan=_cpu_plan(),
+        pipeline_factory=factory,
+        provider_resolver=lambda: ["CPUExecutionProvider"],
+        provider_evidence_adapter=_evidence_abort_while_pipeline_is_open(
+            events, closed_at_abort, cleanup_fails=cleanup_fails
+        ),
+        alignment_collector_factory=None if alignment_records is None else Collector,
+    )
+    return adapter, events, closed_at_abort, held
+
+
+def _assert_phase_aborts_before_release(
+    raised: pytest.ExceptionInfo[execution_evidence.OcrInferenceCleanupError],
+    *,
+    code: str,
+    cause_message: str,
+    events: list[str],
+    closed_at_abort: list[bool],
+    held: list[object],
+) -> None:
+    assert raised.value.primary_code == code
+    assert isinstance(raised.value.__cause__, RuntimeError)
+    assert str(raised.value.__cause__) == cause_message
+    # Cleanup failed, so the pipeline stays open: abort has run and release has not.
+    assert closed_at_abort == [False]
+    assert events == ["construct", "abort"]
+    assert getattr(held[0], "closed", True) is False
+
+
+@pytest.mark.parametrize("target", ["directory_digest", "_png_dimensions"])
+def test_page_raster_failure_aborts_evidence_before_release_as_ocr_provenance_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    adapter, events, closed_at_abort, held = _horizontal_page_with_evidence_abort(tmp_path)
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("page raster failed")
+
+    monkeypatch.setattr(f"capture_runtime.ocr.infrastructure.ocr_onnx_adapter.{target}", refuse)
+    with pytest.raises(execution_evidence.OcrInferenceCleanupError) as raised:
+        adapter.extract_png(b"fake-image-for-pipeline")
+    _assert_phase_aborts_before_release(
+        raised,
+        code="ocr_provenance_failed",
+        cause_message="page raster failed",
+        events=events,
+        closed_at_abort=closed_at_abort,
+        held=held,
+    )
+
+
+def test_non_canonical_alignment_aborts_evidence_before_release_as_ocr_composite_split_failed(
+    tmp_path: Path,
+) -> None:
+    _payload, observations = _composite_adapter_observations()
+    # A record from a second page leaves the canonical single-PNG alignment path.
+    records = (replace(observations[0], page_index=1), *observations[1:])
+    adapter, events, closed_at_abort, held = _horizontal_page_with_evidence_abort(
+        tmp_path, alignment_records=records
+    )
+
+    with pytest.raises(execution_evidence.OcrInferenceCleanupError) as raised:
+        adapter.extract_png(b"fake-image-for-pipeline")
+    _assert_phase_aborts_before_release(
+        raised,
+        code="ocr_composite_split_failed",
+        cause_message="OCR alignment requires the canonical single-PNG, single-result path.",
+        events=events,
+        closed_at_abort=closed_at_abort,
+        held=held,
+    )
+
+
+def test_composite_split_failure_aborts_evidence_before_release_as_ocr_composite_split_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter, events, closed_at_abort, held = _horizontal_page_with_evidence_abort(tmp_path)
+
+    def refuse_composite(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("composite split failed")
+
+    monkeypatch.setattr(
+        "capture_runtime.ocr.infrastructure.ocr_onnx_adapter.compose_aligned_regions",
+        refuse_composite,
+    )
+    with pytest.raises(execution_evidence.OcrInferenceCleanupError) as raised:
+        adapter.extract_png(b"fake-image-for-pipeline")
+    _assert_phase_aborts_before_release(
+        raised,
+        code="ocr_composite_split_failed",
+        cause_message="composite split failed",
+        events=events,
+        closed_at_abort=closed_at_abort,
+        held=held,
+    )
+
+
+def test_reading_order_failure_aborts_evidence_before_release_as_ocr_reading_order_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter, events, closed_at_abort, held = _horizontal_page_with_evidence_abort(tmp_path)
+
+    def refuse_reading_order(_regions: object, **_kwargs: object) -> object:
+        raise RuntimeError("reading-order invariant failed")
+
+    monkeypatch.setattr(page_models, "plan_reading_order", refuse_reading_order)
+    with pytest.raises(execution_evidence.OcrInferenceCleanupError) as raised:
+        adapter.extract_png(b"fake-image-for-pipeline")
+    _assert_phase_aborts_before_release(
+        raised,
+        code="ocr_reading_order_failed",
+        cause_message="reading-order invariant failed",
+        events=events,
+        closed_at_abort=closed_at_abort,
+        held=held,
+    )
+
+
+def test_vertical_reader_failure_aborts_evidence_before_release_as_ocr_vertical_reader_failed(
+    tmp_path: Path,
+) -> None:
+    events: list[str] = []
+    closed_at_abort: list[bool] = []
+    reader = _Reader(RuntimeError("session failed"))
+    adapter, png, _texts, _created = _vertical_page_adapter(
+        tmp_path,
+        reader,
+        provider_evidence_adapter=_evidence_abort_while_pipeline_is_open(events, closed_at_abort),
+        events=events,
+    )
+
+    with pytest.raises(execution_evidence.OcrInferenceCleanupError) as raised:
+        adapter.extract_png(png)
+
+    assert raised.value.primary_code == "ocr_vertical_reader_failed"
+    assert isinstance(raised.value.__cause__, RuntimeError)
+    assert str(raised.value.__cause__) == "session failed"
+    assert closed_at_abort == [False]
+    assert events == ["construct", "abort"]
+
+
+def test_provenance_failure_aborts_evidence_before_release_as_ocr_provenance_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter, events, closed_at_abort, held = _horizontal_page_with_evidence_abort(tmp_path)
+
+    def refuse_provenance(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("provenance failed")
+
+    monkeypatch.setattr(
+        "capture_runtime.ocr.infrastructure.ocr_onnx_adapter.OcrProvenance",
+        refuse_provenance,
+    )
+    with pytest.raises(execution_evidence.OcrInferenceCleanupError) as raised:
+        adapter.extract_png(b"fake-image-for-pipeline")
+    _assert_phase_aborts_before_release(
+        raised,
+        code="ocr_provenance_failed",
+        cause_message="provenance failed",
+        events=events,
+        closed_at_abort=closed_at_abort,
+        held=held,
+    )
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "capture_runtime.ocr.infrastructure.ocr_onnx_adapter.compose_aligned_regions",
+        "capture_runtime.ocr.domain.page.models.plan_reading_order",
+        "capture_runtime.ocr.infrastructure.ocr_onnx_adapter.OcrProvenance",
+    ],
+)
+def test_a_page_assembly_failure_ends_its_evidence_before_it_closes_the_pipeline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    adapter, events, closed_at_abort, held = _horizontal_page_with_evidence_abort(
+        tmp_path, cleanup_fails=False
+    )
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("page assembly failed")
+
+    monkeypatch.setattr(target, refuse)
+    # A successful cleanup leaves the page's own failure as the error.
+    with pytest.raises(RuntimeError, match="page assembly failed"):
+        adapter.extract_png(b"fake-image-for-pipeline")
+
+    # Profile cleanup reads the sessions, so it runs while the pipeline is still open.
+    assert closed_at_abort == [False]
+    assert events == ["construct", "abort", "close"]
+    assert getattr(held[0], "closed", False) is True
 
 
 def test_paddle_adapter_preserves_predictor_polygon_order_and_coordinates(
