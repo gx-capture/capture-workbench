@@ -19,6 +19,7 @@ from capture_runtime.speech.infrastructure.speech_session import (
 from capture_runtime.worker_process import WorkerFailureDiagnostics, _worker_diagnostics
 from capture_runtime.worker_stage_policy import (
     WorkerOsError,
+    os_error_number,
     parse_worker_error_marker,
     worker_error_marker,
 )
@@ -123,12 +124,48 @@ def test_winerror_and_errno_come_before_the_message(error: OSError, expected: st
     assert worker_error_marker(error) == expected
 
 
+class _OutOfRangeWindowsError(OSError):
+    winerror = 2**32
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError(-1, "Access is denied. (os error 5)"),
+        OSError(True, "Access is denied. (os error 5)"),
+        _OutOfRangeWindowsError("Access is denied. (os error 5)"),
+    ],
+)
+def test_an_invalid_carried_number_is_not_replaced_by_the_message(error: OSError) -> None:
+    # errno True makes Python pick PermissionError; only the missing number matters here.
+    marker = worker_error_marker(error)
+    assert marker is not None
+    assert marker == f"capture-worker-error:{marker.split(':')[1]}"
+    assert os_error_number(error) is None
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("The operation completed. (os error 0)", 0),
+        ("Unknown error. (os error 4294967295)", 0xFFFF_FFFF),
+        ("Access is denied. (os error 5) \n", 5),
+    ],
+)
+def test_a_rust_os_error_reports_each_number_in_range(message: str, expected: int) -> None:
+    assert worker_error_marker(_rust_error(message)) == f"capture-worker-error:OSError:{expected}"
+
+
 @pytest.mark.parametrize(
     "message",
     [
         f"The paging file is too small: {_PRIVATE}",
         "The paging file is too small. (os error )",
         "The paging file is too small. (os error -1455)",
+        "The paging file is too small. (os error - 1455)",
+        "The paging file is too small. (os error 10000000000)",
+        "The paging file is too small. (OS error 1455)",
+        "The paging file is too small. (os error  1455)",
         "The paging file is too small. (os error 0x5AF)",
         "The paging file is too small. (os error 4294967296)",
         "The paging file is too small. (os error 99999999999)",
