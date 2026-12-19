@@ -1455,6 +1455,25 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   To check it, build a worker twice with `--skip-nx-cache` from the same
   commit, compare the files manifests first, then the archive and part SHA-256
   values and lengths, then the catalog's worker descriptors (issue #478).
+- Worker code does not contain the release version (#579): no worker imports
+  `constants/runtime_version.py` (an import-linter contract) and the runtime
+  sends its version in the OCR preflight and run requests. The speech and
+  diarization workers therefore keep the same SHA-256 after a version bump
+  when their inputs did not change; only the file name carries the version,
+  which is why `runtime_version.py` stays in `workerArchiveInputs` and a bump
+  still rebuilds them (to the same bytes). The OCR worker also packages the
+  OCR profile, which still records `releaseVersion` from the model-source
+  snapshot (the runtime tolerates the field and never compares it), so it
+  still changes with every snapshot.
+- Next release after #579 step 2 (0.15.0): the text recognition snapshot still
+  carries `releaseVersion` (profile and provenance record), so the release
+  regenerates it as usual, tags it `capture-runtime-model-sources-v<version>`,
+  repins the lock, copies the profile, and runs the full local
+  `verify-release-model-candidate` (the OCR worker changed). To make the OCR
+  worker archive stable from then on, generate that snapshot's
+  `pipeline.json` without `releaseVersion` (the runtime accepts a profile
+  with or without it); whether the provenance record keeps it is decision D6
+  in `.agents/PLANS/installed-engine-reuse.md`.
 - Each worker build is cached on its own named input in
   `packages/capture-runtime/project.json` (its entry's import closure, data and
   notices, its spec and build script, and the shared archive inputs), so a

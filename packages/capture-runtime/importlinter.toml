@@ -991,3 +991,17 @@ ignore_imports = [
   "capture_runtime.capture.infrastructure.capture_extraction -> capture_runtime.ocr.infrastructure.ocr_execution_proof",
   "capture_runtime.capture.application.streaming_capture_service -> capture_runtime.ocr.infrastructure.ocr_execution_proof",
 ]
+
+# A worker archive must be byte-identical across releases that do not change the
+# worker, so no worker imports the release version; the runtime supplies it (#579).
+[[tool.importlinter.contracts]]
+name = "Engine workers do not carry the release version"
+type = "forbidden"
+source_modules = [
+  "capture_runtime.workers.ocr_main",
+  "capture_runtime.workers.speech_recognition_main",
+  "capture_runtime.workers.diarization_main",
+]
+forbidden_modules = [
+  "capture_runtime.constants.runtime_version",
+]

@@ -156,3 +156,18 @@ def test_detector_config_rejects_unexpected_kwargs() -> None:
         profile.verify_paddle_kwargs(
             kwargs, model_dir=Path("."), device_id=None, use_dml=False, profile_file_prefix=None
         )
+
+
+def test_profile_release_version_is_never_compared_with_the_runtime(tmp_path: Path) -> None:
+    # The OCR worker does not carry the release version (#579): a profile from
+    # another release's snapshot, or one without the field, loads unchanged.
+    source = json.loads(CANONICAL_PROFILE_PATH.read_text(encoding="utf-8"))
+    for name, document in (
+        ("other-release.json", {**source, "releaseVersion": "0.0.1"}),
+        ("no-release.json", {k: v for k, v in source.items() if k != "releaseVersion"}),
+    ):
+        path = tmp_path / name
+        path.write_bytes(
+            (json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+        )
+        assert load_profile_spec(path).profile_id.startswith("ocr-")

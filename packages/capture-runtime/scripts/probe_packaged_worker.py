@@ -13,7 +13,7 @@ from pathlib import Path
 
 from worker_archive import ensure_worker_tree
 
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.worker_contracts import WorkerRequest, WorkerResponse
 
 

@@ -32,6 +32,26 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   results by the compatibility policy (same major, and same minor while 0.x),
   where the Python client required the exact release version and the TypeScript
   client did not check it in the handshake.
+- The speech recognition worker for recordings with speaker identification
+  now holds one model at a time: it releases the recognizer before it loads
+  the aligner. On Windows the GPU memory a worker holds also counts against
+  its commit charge, so its peak drops from about 9.5 to 7.8 GiB with
+  `tea-asr-1.1` on CUDA, and a commit limit that stopped the aligner's load
+  with Windows error 1455 is no longer reached. Text, segment and word times
+  are unchanged; on the `cpu` content the peak drops from about 10.2 to
+  6.9 GiB. Recordings without speaker identification keep both models
+  for the next window, as before.
+
+### Changed
+
+- Engine worker code no longer contains the release version, so the speech
+  and diarization worker archives keep the same SHA-256 in the next release
+  when they did not change (step 2 of reusing installed engines after an
+  update, #579; step 1, the real download size, shipped in 0.14.1). The
+  runtime now sends its version to the OCR worker, and the OCR profile's
+  `releaseVersion` is no longer compared with the runtime version. The OCR
+  worker archive becomes stable once the next model-source snapshot drops
+  that field. The contract set is unchanged.
 
 ## 0.14.1
 

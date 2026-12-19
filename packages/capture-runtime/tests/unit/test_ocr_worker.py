@@ -17,7 +17,7 @@ from PIL import Image
 
 import capture_runtime.workers.ocr_main as ocr_main
 from capture_runtime._worker_payloads import WorkerResultError
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     OcrAdapterClass,
     OcrComputeMode,
@@ -83,6 +83,7 @@ def _gpu_plan_dict() -> dict[str, object]:
         assessment="positive-usable",
     )
     selection = OcrComputePlan(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256="a" * 64,
         worker_sha256="b" * 64,
         capability_probe=_StaticProbe(
@@ -500,6 +501,7 @@ def test_ocr_compute_preflight_uses_worker_capability_probe_without_model_initia
                 "artifactVersion": RUNTIME_VERSION,
                 "modelPath": None,
                 "contractSetSha256": "a" * 64,
+                "runtimeVersion": RUNTIME_VERSION,
                 "options": {},
             },
         ),
@@ -508,6 +510,7 @@ def test_ocr_compute_preflight_uses_worker_capability_probe_without_model_initia
 
     expected_worker_sha256 = hashlib.sha256(Path(ocr_main.__file__).read_bytes()).hexdigest()
     expected_readiness = OcrComputePreflight(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256="a" * 64,
         worker_sha256=expected_worker_sha256,
         mode=OcrComputeMode.GPU,
@@ -521,6 +524,40 @@ def test_ocr_compute_preflight_uses_worker_capability_probe_without_model_initia
         parse_ocr_compute_preflight(result).model_dump(mode="json", by_alias=True)
         == expected_readiness
     )
+
+
+def test_ocr_compute_preflight_reports_the_runtime_version_the_runtime_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class StaticProbe:
+        def probe(self) -> OcrGpuCapabilitySnapshot:
+            return OcrGpuCapabilitySnapshot()
+
+    monkeypatch.setattr(ocr_main, "NativeOcrGpuCapabilityProbe", StaticProbe)
+
+    def preflight(runtime_version: object) -> dict[str, object]:
+        return ocr_main.handle(
+            WorkerRequest(
+                request_id="ocr-runtime-version-test",
+                operation="preflight",
+                payload={
+                    "requirementId": "text-recognition",
+                    "artifactVersion": "fixture",
+                    "modelPath": None,
+                    "contractSetSha256": "a" * 64,
+                    "runtimeVersion": runtime_version,
+                    "options": {},
+                },
+            ),
+            Event(),
+        )
+
+    readiness = preflight("9.9.9")["readiness"]
+    assert isinstance(readiness, dict)
+    assert readiness["runtimeVersion"] == "9.9.9"
+    for invalid in ("", "9.9", "9.9.9-beta", 990, None):
+        with pytest.raises(ValueError, match="runtimeVersion is invalid"):
+            preflight(invalid)
 
 
 @pytest.mark.parametrize(
@@ -561,6 +598,7 @@ def test_ocr_compute_preflight_worker_reports_typed_cpu_reason(
                 "artifactVersion": RUNTIME_VERSION,
                 "modelPath": None,
                 "contractSetSha256": "a" * 64,
+                "runtimeVersion": RUNTIME_VERSION,
                 "options": {},
             },
         ),
@@ -596,6 +634,7 @@ def test_ocr_compute_preflight_rejects_a_catalog_worker_digest_mismatch() -> Non
                     "artifactVersion": RUNTIME_VERSION,
                     "modelPath": None,
                     "contractSetSha256": "a" * 64,
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {},
                     "expectedWorkerSha256": "0" * 64,
                 },
@@ -615,6 +654,7 @@ def test_ocr_compute_preflight_rejects_retired_device_id_only_request() -> None:
                     "artifactVersion": RUNTIME_VERSION,
                     "modelPath": None,
                     "contractSetSha256": "a" * 64,
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {"deviceId": 0},
                 },
             ),
@@ -663,6 +703,7 @@ def test_ocr_worker_does_not_emit_header_or_pages_before_dml_evidence(
                     "modelPath": str(model_path),
                     "sourcePath": str(source),
                     "mediaType": "application/pdf",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {
                         "computePlan": _gpu_plan_dict(),
                         "maxPages": 1,
@@ -728,6 +769,7 @@ def test_ocr_worker_rejects_unproven_dml_result_before_emitting_header(
                     "modelPath": str(model_path),
                     "sourcePath": str(source),
                     "mediaType": "image/png",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {
                         "computePlan": _gpu_plan_dict(),
                         "maxImagePixels": 1,
@@ -805,6 +847,7 @@ def test_ocr_worker_cancellation_after_page_one_prevents_second_recognition(
                     "modelPath": str(model_path),
                     "sourcePath": str(source),
                     "mediaType": "application/pdf",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {
                         "computePlan": _gpu_plan_dict(),
                         "maxPages": 2,
@@ -1116,6 +1159,7 @@ def test_ocr_worker_provenance_change_emits_failed_page_without_success(
                     "modelPath": str(model_path),
                     "sourcePath": str(source),
                     "mediaType": "application/pdf",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {
                         "computePlan": _gpu_plan_dict(),
                         "maxPages": 2,
@@ -1219,6 +1263,7 @@ def test_ocr_worker_round_trips_reading_plan_without_changing_region_contract(
                 profile["dictionary"]["sha256"] = artifact["sha256"]
         (model_path / "pipeline.json").write_bytes(canonical_json_bytes(profile))
         selection = OcrComputePlan(
+            runtime_version=RUNTIME_VERSION,
             contract_set_sha256="a" * 64,
             worker_sha256="b" * 64,
             capability_probe=_StaticProbe(OcrGpuCapabilitySnapshot()),
@@ -1264,6 +1309,7 @@ def test_ocr_worker_round_trips_reading_plan_without_changing_region_contract(
                 "modelPath": str(model_path),
                 "sourcePath": str(source),
                 "mediaType": "image/png",
+                "runtimeVersion": RUNTIME_VERSION,
                 "options": {
                     "computePlan": compute_plan,
                     "maxImagePixels": 320 * 320,
@@ -1388,6 +1434,7 @@ def test_ocr_worker_handle_output_round_trips_mixed_pages_and_progress_consisten
                 "modelPath": str(model_path),
                 "sourcePath": str(source),
                 "mediaType": "application/pdf",
+                "runtimeVersion": RUNTIME_VERSION,
                 "options": {
                     "computePlan": _gpu_plan_dict(),
                     "maxPages": 3,
@@ -1465,6 +1512,7 @@ def test_ocr_worker_rejects_out_of_order_or_duplicate_page_stream(
                     "modelPath": str(model_path),
                     "sourcePath": str(source),
                     "mediaType": "application/pdf",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {
                         "computePlan": _gpu_plan_dict(),
                         "maxPages": 2,
@@ -1639,6 +1687,7 @@ def test_ocr_pdf_renders_one_page_at_a_time(
                 "modelPath": str(model_path),
                 "sourcePath": str(source),
                 "mediaType": "application/pdf",
+                "runtimeVersion": RUNTIME_VERSION,
                 "options": {
                     "computePlan": _gpu_plan_dict(),
                     "maxPages": 3,
@@ -1971,6 +2020,7 @@ def test_ocr_worker_passes_requested_page_scope_from_explicit_worker_options(
                 "modelPath": str(model_path),
                 "sourcePath": str(source),
                 "mediaType": media_type,
+                "runtimeVersion": RUNTIME_VERSION,
                 "options": options,
             },
         ),
@@ -2037,6 +2087,7 @@ def test_ocr_worker_keeps_source_page_numbers_of_a_non_contiguous_selection(
                 "modelPath": str(model_path),
                 "sourcePath": str(source),
                 "mediaType": "application/pdf",
+                "runtimeVersion": RUNTIME_VERSION,
                 "options": {
                     "computePlan": _gpu_plan_dict(),
                     "maxPages": 4,
@@ -2089,6 +2140,7 @@ def test_ocr_worker_rejects_a_manifest_that_is_not_ascending(
                     "modelPath": str(model_path),
                     "sourcePath": str(source),
                     "mediaType": "application/pdf",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {
                         "computePlan": _gpu_plan_dict(),
                         "maxPages": 4,
@@ -2162,6 +2214,7 @@ def test_ocr_worker_records_requested_scope_before_selection_manifest_mismatch(
                     "modelPath": str(model_path),
                     "sourcePath": str(source),
                     "mediaType": "application/pdf",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {
                         "computePlan": _gpu_plan_dict(),
                         "maxPages": 2,
@@ -2226,6 +2279,7 @@ def test_ocr_worker_rejects_invalid_page_numbers_before_adapter_construction(
                     "modelPath": str(model_path),
                     "sourcePath": str(source),
                     "mediaType": "application/pdf",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {
                         "computePlan": _gpu_plan_dict(),
                         "maxPages": 3,
@@ -2293,6 +2347,7 @@ def test_ocr_run_without_recognized_text_returns_no_segments_and_empty_pages(
                 "modelPath": str(model_path),
                 "sourcePath": str(source),
                 "mediaType": "application/pdf",
+                "runtimeVersion": RUNTIME_VERSION,
                 "options": {
                     "computePlan": _gpu_plan_dict(),
                     "maxPages": 1,
@@ -2369,6 +2424,7 @@ def test_ocr_worker_passes_the_reader_unit_on_and_reports_when_it_is_missed(
         "modelPath": str(model_path),
         "sourcePath": str(source),
         "mediaType": "image/png",
+        "runtimeVersion": RUNTIME_VERSION,
         "options": {
             "computePlan": _gpu_plan_dict(),
             "pageManifest": [
@@ -2435,6 +2491,7 @@ def test_a_warm_ocr_worker_hands_each_runs_session_to_the_next(
         "modelPath": str(model_path),
         "sourcePath": str(source),
         "mediaType": "image/png",
+        "runtimeVersion": RUNTIME_VERSION,
         "options": {
             "computePlan": _gpu_plan_dict(),
             "pageManifest": [
@@ -2474,6 +2531,7 @@ def test_ocr_worker_rejects_an_invalid_reader_unit_path(tmp_path: Path, value: o
                     "modelPath": str(model_path),
                     "sourcePath": str(source),
                     "mediaType": "image/png",
+                    "runtimeVersion": RUNTIME_VERSION,
                     "options": {},
                     "verticalReaderPath": value,
                 },

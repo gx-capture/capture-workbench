@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import OcrAdapterClass, OcrComputeMode
 from capture_runtime.ocr.infrastructure.ocr_execution_evidence import (
     OcrSessionDeviceProof,
@@ -69,6 +70,7 @@ def _snapshot(
 
 def _plan(snapshot: OcrGpuCapabilitySnapshot, **kwargs: object):
     return OcrComputePlan(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=CONTRACT_SHA256,
         worker_sha256=WORKER_SHA256,
         capability_probe=StaticProbe(snapshot),
@@ -259,6 +261,7 @@ def test_ordinal_override_is_rejected_at_the_canonical_plan_boundary() -> None:
     )
     with pytest.raises(TypeError):
         OcrComputePlan(
+            runtime_version=RUNTIME_VERSION,
             contract_set_sha256=CONTRACT_SHA256,
             capability_probe=StaticProbe(
                 _snapshot(high=(gpu, integrated), ordinary=(integrated, gpu))

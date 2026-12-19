@@ -41,6 +41,7 @@ const INVENTORY_FILES = [
   'apps/capture-workbench-desktop/src-tauri/Cargo.toml',
   'apps/capture-workbench-desktop/src-tauri/tauri.conf.json',
   'packages/capture-runtime/src/capture_runtime/constants/versions.py',
+  'packages/capture-runtime/src/capture_runtime/constants/runtime_version.py',
   'packages/capture-runtime/scripts/model_source_lock.py',
   'packages/capture-runtime/scripts/generate_text_recognition_sources.py',
   'packages/capture-runtime/project.json',
@@ -279,7 +280,7 @@ test('inventory rejects missing source and duplicate hash identities', async () 
   await withFixture(async (root) => {
     const path = join(
       root,
-      'packages/capture-runtime/src/capture_runtime/constants/versions.py',
+      'packages/capture-runtime/src/capture_runtime/constants/runtime_version.py',
     );
     const before = await readFile(path, 'utf8');
     const missing = before.replace(
@@ -394,6 +395,7 @@ test('inventory rejects a self-consistent release and API drift against Phase2 d
     const paths = [
       'release/version.json',
       'packages/capture-runtime/src/capture_runtime/constants/versions.py',
+      'packages/capture-runtime/src/capture_runtime/constants/runtime_version.py',
       'packages/capture-workbench-ui/package.json',
       'packages/capture-runtime-client/package.json',
       'packages/capture-runtime-client-python/pyproject.toml',

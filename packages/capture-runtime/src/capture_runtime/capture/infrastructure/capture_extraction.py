@@ -41,6 +41,7 @@ from capture_runtime.constants import (
     VERTICAL_READER_REQUIREMENT_ID,
     WORKER_SOURCE_TEMP_PREFIX,
 )
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureOcrProjection,
@@ -466,7 +467,7 @@ class StandaloneRuntimeCaptureExtractor:
         self.speech_recognition_adapter = speech_recognition_adapter
         self.engine_manager = engine_manager
         self._contract_set_sha256 = contract_set_sha256
-        self.ocr_pipeline = OcrPipeline()
+        self.ocr_pipeline = OcrPipeline(runtime_version=RUNTIME_VERSION)
 
     async def release_warm_workers(self) -> None:
         """Close idle warm engine workers, freeing their GPU memory for another engine."""

@@ -15,7 +15,7 @@ from capture_runtime.capture.infrastructure.capture_extraction import (
 )
 from capture_runtime.clock import SystemClock
 from capture_runtime.config import ExtractionRuntimeConfig
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureDocument,
     CaptureSource,

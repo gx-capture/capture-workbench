@@ -6,6 +6,7 @@ import ctypes
 import pytest
 from pydantic import ValidationError
 
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     OcrAdapterClass,
     OcrComputeMode,
@@ -46,6 +47,7 @@ def _decision(
     dml_provider_available: bool,
 ) -> OcrComputePreflightContract:
     return OcrComputePreflight(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=CONTRACT_SHA256,
         capability_probe=StaticCapabilityProbe(
             OcrGpuCapabilitySnapshot(
@@ -184,6 +186,7 @@ def test_native_map_lease_reads_dxgi_factory_is_current_vtable_method(native_val
 def test_preflight_contract_rejects_inconsistent_gpu_notice() -> None:
     with pytest.raises(ValidationError):
         OcrComputePreflightContract(
+            runtime_version=RUNTIME_VERSION,
             contract_set_sha256=CONTRACT_SHA256,
             mode=OcrComputeMode.GPU,
             adapter_class=OcrAdapterClass.DEDICATED,
@@ -195,6 +198,7 @@ def test_preflight_contract_rejects_inconsistent_gpu_notice() -> None:
 
 def test_async_preflight_normalizes_worker_decision_and_rejects_contract_drift() -> None:
     decision = OcrComputePreflightContract(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=CONTRACT_SHA256,
         mode=OcrComputeMode.GPU,
         adapter_class=OcrAdapterClass.DEDICATED,
@@ -208,6 +212,7 @@ def test_async_preflight_normalizes_worker_decision_and_rejects_contract_drift()
         return decision.model_dump(mode="json", by_alias=True)
 
     preflight = OcrComputePreflight(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=CONTRACT_SHA256,
         worker_probe=worker_probe,
     )
@@ -218,7 +223,30 @@ def test_async_preflight_normalizes_worker_decision_and_rejects_contract_drift()
         return decision.model_copy(update={"contract_set_sha256": "b" * 64})
 
     unavailable = OcrComputePreflight(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=CONTRACT_SHA256,
         worker_probe=wrong_worker_probe,
     )
     assert asyncio.run(unavailable.decide_async()) is None
+
+
+def test_async_preflight_rejects_a_decision_for_another_runtime_version() -> None:
+    # The OCR worker does not carry the release version; it returns the one the
+    # runtime sent. A decision naming another version was not made for this runtime.
+    decision = OcrComputePreflightContract(
+        runtime_version="9.9.9",
+        contract_set_sha256=CONTRACT_SHA256,
+        mode=OcrComputeMode.GPU,
+        adapter_class=OcrAdapterClass.DEDICATED,
+        user_notice_required=False,
+    )
+
+    async def worker_probe() -> object:
+        return decision.model_dump(mode="json", by_alias=True)
+
+    preflight = OcrComputePreflight(
+        runtime_version="9.9.8",
+        contract_set_sha256=CONTRACT_SHA256,
+        worker_probe=worker_probe,
+    )
+    assert asyncio.run(preflight.decide_async()) is None

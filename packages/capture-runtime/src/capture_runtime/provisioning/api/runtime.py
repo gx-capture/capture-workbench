@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, status
 
 from capture_runtime.constants.requirements import RETIRED_STRUCTURING_REQUIREMENT_IDS
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureSourceKind,
     RuntimeCapabilities,
@@ -61,6 +62,7 @@ def register_runtime_routes(
         capture_service = dependencies.streaming_capture_service
         return RuntimeReady(
             ready=True,
+            runtime_version=RUNTIME_VERSION,
             capture_document_schema_sha256=CAPTURE_DOCUMENT_SCHEMA_RELEASE_SHA256,
             capabilities=RuntimeCapabilities(
                 capture_kinds=[

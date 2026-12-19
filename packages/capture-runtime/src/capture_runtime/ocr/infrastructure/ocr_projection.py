@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from capture_runtime.constants import API_VERSION, RUNTIME_VERSION
+from capture_runtime.constants import API_VERSION
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureOcrProjection,
@@ -291,10 +291,12 @@ class OcrPipeline:
     def __init__(
         self,
         *,
+        runtime_version: str,
         contract_set_sha256: str | None = None,
         default_provenance: OcrProvenance | None = None,
     ) -> None:
         self._builder = _OcrProjectionBuilder(
+            runtime_version=runtime_version,
             contract_set_sha256=contract_set_sha256,
             default_provenance=default_provenance,
         )
@@ -921,9 +923,13 @@ class _OcrProjectionBuilder:
     def __init__(
         self,
         *,
+        runtime_version: str,
         contract_set_sha256: str | None = None,
         default_provenance: OcrProvenance | None = None,
     ) -> None:
+        # Supplied by the runtime; the OCR worker, which also builds projections,
+        # does not carry the release version (#579).
+        self.runtime_version = runtime_version
         self.contract_set_sha256 = contract_set_sha256 or self._packaged_contract_set_sha256()
         self.default_provenance = default_provenance or self._fallback_provenance()
 
@@ -1043,7 +1049,7 @@ class _OcrProjectionBuilder:
             source=source,
             pages=projection_pages,
             processed_page_count=len(projection_pages),
-            runtime_version=RUNTIME_VERSION,
+            runtime_version=self.runtime_version,
             contract_set_sha256=self.contract_set_sha256,
             provenance=canonical_provenance,
             warnings=[value[:500] for value in dict.fromkeys(item for item in warnings if item)],

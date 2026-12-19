@@ -33,6 +33,7 @@ from capture_runtime._worker_payloads import (
 from capture_runtime._worker_payloads import (
     parse_words as _parse_words,
 )
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import OcrComputePreflight
 from capture_runtime.ocr.infrastructure.ocr_execution_proof import OcrExecutionDeviceProofV1
 from capture_runtime.ocr.infrastructure.ocr_preflight import OcrComputeSelection, OcrExecutionPlan
@@ -207,6 +208,7 @@ class OcrWorkerMethods:
             "artifactVersion": engine.artifact_version,
             "modelPath": None,
             "contractSetSha256": contract_set_sha256,
+            "runtimeVersion": RUNTIME_VERSION,
             "options": {},
         }
         if engine.worker_sha256 is not None:
@@ -234,6 +236,7 @@ class OcrWorkerMethods:
             "artifactVersion": engine.artifact_version,
             "modelPath": None,
             "contractSetSha256": contract_set_sha256,
+            "runtimeVersion": RUNTIME_VERSION,
             "options": {},
         }
         if engine.worker_sha256 is not None:
@@ -269,6 +272,7 @@ class OcrWorkerMethods:
             "modelPath": str(engine.model_dir),
             "sourcePath": str(source_path),
             "mediaType": media_type,
+            "runtimeVersion": RUNTIME_VERSION,
             "options": options,
         }
         if vertical_reader_dir is not None:
