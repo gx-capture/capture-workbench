@@ -34,7 +34,7 @@
 
 沒有片段時，主機與 runtime 結構化模式都直接完成擷取，不進入 `awaiting_structuring`，也不呼叫結構化供應者。完成結果仍有 `schemaVersion: "2"` 的文件：`rawSegments` 與 `blocks` 都是空陣列，`sourceText` 與 `targetText` 都是空字串，`structuringEngine` 為 `null`。有片段的文件仍須有非空文字與結構化引擎；兩個陣列逐一對應。Workbench 在文件或圖片的空結果顯示「沒有辨識到文字。」，錄音則顯示「沒有辨識到語音。」。
 
-Runtime 在 App 資料目錄下的 `logs/runtime-diagnostics.log` 寫入 UTF-8 診斷紀錄。單檔以 1 MiB 為輪替門檻，保留目前檔案及最多三份備份。每行記錄 UTC 時間與允許的欄位，涵蓋 runtime 啟動、worker 失敗、擷取終態，以及等候已請求取消的擷取結束時逾時（`cancelled-capture-wait-expired`）。擷取耗時自建立起算，至失敗或進入終態為止，以毫秒計。紀錄不包含權杖、個別擷取或來源的 ID、檔名、路徑、網址或來源內容。worker 失敗若是作業系統錯誤，該行最後另記 `workerErrorType`（`OSError` 或其內建子類別的名稱）與 `osErrorNumber`（作業系統的錯誤碼；在 Windows 上錯誤帶有 Win32 錯誤碼時記該碼，否則記 `errno`）。其他錯誤，以及早於這兩個欄位的 worker，兩欄皆記 `none`；runtime 無法驗證的值一律捨棄，錯誤訊息本身不記錄。
+Runtime 在 App 資料目錄下的 `logs/runtime-diagnostics.log` 寫入 UTF-8 診斷紀錄。單檔以 1 MiB 為輪替門檻，保留目前檔案及最多三份備份。每行記錄 UTC 時間與允許的欄位，涵蓋 runtime 啟動、worker 失敗、擷取終態，以及等候已請求取消的擷取結束時逾時（`cancelled-capture-wait-expired`）。擷取耗時自建立起算，至失敗或進入終態為止，以毫秒計。紀錄不包含權杖、個別擷取或來源的 ID、檔名、路徑、網址或來源內容。worker 失敗若是作業系統錯誤，該行最後另記 `workerErrorType`（`OSError` 或其內建子類別的名稱）與 `osErrorNumber`（作業系統的錯誤碼；在 Windows 上錯誤帶有 Win32 錯誤碼時記該碼，否則記 `errno`；兩者皆無時，例如 safetensors 等 Rust 程式庫引發的錯誤，記其訊息結尾 `(os error N)` 中的數字，訊息的其他部分不讀取）。其他錯誤，以及早於這兩個欄位的 worker，兩欄皆記 `none`；runtime 無法驗證的值一律捨棄，錯誤訊息本身不記錄。
 
 `Ingestion` 以 `append` 與 `finalize` 守住分塊順序、重送一致性、大小與摘要。`CaptureOperation` 管理合法轉換、主機提交與拉取結構化前置條件及終態事件。相同狀態可冪等重入，終態不可轉回活動狀態；非同步完成與取消的重播由 repository 在鎖內處理。唯一的回頭轉換是 `structuring` 回到 `awaiting_structuring`（`release_structuring`）：runtime 結構化供應者無法接受工作、回傳的結果通不過驗證，或這次呼叫以其他錯誤結束時，作業回到呼叫前的等待狀態，同一 `POST /v2/captures/{id}/structure` 可以重試，作業不會被記成失敗。取消不走這條回頭轉換，作業停在 `cancelled`。`CaptureCompleted` 保留完整完成時間，作為終止事件的時間來源。
 

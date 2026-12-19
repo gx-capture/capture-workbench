@@ -78,6 +78,8 @@ WORKER_OS_ERROR_TYPES: Final = frozenset(
 # A Windows error code is a DWORD; an errno is a small positive integer.
 MAX_OS_ERROR_NUMBER: Final = 0xFFFF_FFFF
 _OS_ERROR_NUMBER_PATTERN: Final = re.compile(r"[0-9]{1,10}")
+# How Rust's std::io::Error ends its message for an operating system error.
+_OS_ERROR_MESSAGE_SUFFIX: Final = re.compile(r"\(os error ([0-9]{1,10})\)\s*\Z")
 
 
 class WorkerOsError(NamedTuple):
@@ -96,13 +98,23 @@ def sanitize_os_error_number(value: object) -> int | None:
 
 
 def os_error_number(error: OSError) -> int | None:
-    """The operating system's number for an error: Windows' ``winerror`` when set, else errno."""
+    """The operating system's number for an error.
 
-    for value in (getattr(error, "winerror", None), error.errno):
+    Windows' ``winerror`` when set, else errno. When neither is set, the ``(os error N)``
+    suffix that a Rust library's error ends with: it reaches Python with neither
+    attribute. Only that number is read from the message, never the rest of it.
+    """
+
+    values = (getattr(error, "winerror", None), error.errno)
+    for value in values:
         number = sanitize_os_error_number(value)
         if number is not None:
             return number
-    return None
+    if values != (None, None):
+        # A number the error carries but that does not validate is not replaced by the message.
+        return None
+    suffix = _OS_ERROR_MESSAGE_SUFFIX.search(str(error))
+    return None if suffix is None else sanitize_os_error_number(int(suffix.group(1)))
 
 
 def worker_error_marker(error: object) -> str | None:
