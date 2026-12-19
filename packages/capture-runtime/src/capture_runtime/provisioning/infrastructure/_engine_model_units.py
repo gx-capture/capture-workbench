@@ -12,6 +12,7 @@ import json
 import shutil
 import stat
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
@@ -377,16 +378,25 @@ async def install_model_unit(
             await _file_operation(shutil.rmtree, staging, ignore_errors=True)
 
 
-def reuse_model_unit(
+@dataclass(frozen=True, slots=True)
+class ModelUnitReuse:
+    """What a reuse commits once every model file matched: the old and the new state."""
+
+    previous: dict[str, str]
+    state: dict[str, str]
+    record: dict[str, object]
+
+
+def verify_model_unit_for_reuse(
     root: Path,
     requirement: EngineRequirementDescriptor,
     cancel_event: asyncio.Event,
     report_progress: Callable[[float], None],
-) -> None:
-    """Hash the installed model files in full and record them for this release.
+) -> ModelUnitReuse:
+    """Hash the installed model files in full against this release's catalog.
 
     Raises EngineInstallationError when the state names other content or a file
-    differs. The state file replace is the only write that activates.
+    differs. Writes nothing: ``commit_model_unit_reuse`` activates.
     """
 
     delivery = _delivery(requirement)
@@ -406,14 +416,32 @@ def reuse_model_unit(
     verify_direct_model_files(model_root, delivery, cancel_event=cancel_event, verified=verified)
     if not before or _model_files_snapshot(model_root) != before:
         raise EngineInstallationError("installed model files changed while they were checked")
-    if cancel_event.is_set():
-        raise asyncio.CancelledError
     reused = _model_unit_state(requirement, install_directory=directory)
-    atomic_write_json(root / STATE_FILE_NAME, reused)
-    write_verification_record(
-        _verification_record_path(root, directory),
-        verification_record({**reused, "modelDelivery": delivery.to_dict()}, before),
+    return ModelUnitReuse(
+        previous=state,
+        state=reused,
+        record=verification_record({**reused, "modelDelivery": delivery.to_dict()}, before),
     )
+
+
+def commit_model_unit_reuse(root: Path, reuse: ModelUnitReuse, stop: asyncio.Event) -> None:
+    """Replace the state file, the only write that activates, unless stopped or changed."""
+
+    if stop.is_set():
+        raise asyncio.CancelledError
+    if _read_state(root) != reuse.previous:
+        raise EngineInstallationError("the installed model unit record changed")
+    atomic_write_json(root / STATE_FILE_NAME, reuse.state)
+    write_verification_record(
+        _verification_record_path(root, reuse.state["installDirectory"]), reuse.record
+    )
+
+
+def model_unit_names_delivery(root: Path, requirement: EngineRequirementDescriptor) -> bool:
+    """Whether the state is the one installing this delivery writes; reads no model file."""
+
+    state = _read_state(root)
+    return state is not None and _names_delivery(state, requirement)
 
 
 __all__ = [
@@ -421,9 +449,12 @@ __all__ = [
     "active_model_unit_dir",
     "install_model_unit",
     "model_unit_snapshot",
+    "ModelUnitReuse",
+    "commit_model_unit_reuse",
     "model_unit_install_kind",
+    "model_unit_names_delivery",
     "model_unit_state",
     "requirement_model_dir",
     "remove_inactive_model_unit_versions",
-    "reuse_model_unit",
+    "verify_model_unit_for_reuse",
 ]

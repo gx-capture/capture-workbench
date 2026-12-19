@@ -2489,3 +2489,16 @@ def test_decodes_install_kind_on_requirements_and_installations() -> None:
         RuntimeRequirement.model_validate(
             {**requirement, "status": "ready", "installKind": "reuse"}
         )
+    with pytest.raises(ValidationError):
+        RuntimeRequirement.model_validate(
+            {**requirement, "installKind": "reuse", "downloadBytes": 1000}
+        )
+    with pytest.raises(ValidationError):
+        RuntimeInstallation.model_validate(
+            {
+                **installation,
+                "installKind": "reuse",
+                "downloadBytes": 1000,
+                "downloadedBytes": 0,
+            }
+        )

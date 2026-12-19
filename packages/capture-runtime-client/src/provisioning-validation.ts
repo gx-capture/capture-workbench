@@ -12,6 +12,9 @@ export function validateRuntimeRequirement(
     throw new CaptureRuntimeProtocolError('Capture Runtime returned invalid RuntimeRequirement identity.');
   }
   validateInstallKind(record, 'RuntimeRequirement');
+  if (record['installKind'] === 'reuse' && record['downloadBytes'] != null) {
+    throw new CaptureRuntimeProtocolError('Capture Runtime returned RuntimeRequirement downloadBytes for a reuse.');
+  }
   if (record['installKind'] != null && record['status'] !== 'installable') {
     throw new CaptureRuntimeProtocolError(
       'Capture Runtime returned RuntimeRequirement installKind when status is not installable.',
@@ -40,6 +43,9 @@ export function validateRuntimeInstallation(
     );
   }
   validateInstallKind(record, 'RuntimeInstallation');
+  if (record['installKind'] === 'reuse' && total !== null) {
+    throw new CaptureRuntimeProtocolError('Capture Runtime returned RuntimeInstallation download bytes for a reuse.');
+  }
 }
 
 function validateInstallKind(

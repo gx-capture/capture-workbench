@@ -25,9 +25,16 @@ from capture_runtime.provisioning.application.installation_service import (
     TERMINAL_INSTALLATION_STATUSES,
     InstallationService,
 )
+from capture_runtime.provisioning.infrastructure import (
+    _engine_installation_artifacts as artifacts_module,
+)
 from capture_runtime.provisioning.infrastructure._engine_download_cache import (
     CachingDownloader,
     VerifiedDownloadCache,
+)
+from capture_runtime.provisioning.infrastructure._engine_model_units import (
+    commit_model_unit_reuse,
+    verify_model_unit_for_reuse,
 )
 from capture_runtime.provisioning.infrastructure.engine_catalog import (
     EngineCatalog,
@@ -196,17 +203,17 @@ def _rewrite_in_place(path: Path) -> None:
     assert path.stat().st_mtime_ns == metadata.st_mtime_ns
 
 
+@pytest.mark.parametrize(
+    "changed_file", ["model/model/model.bin", "worker/capture-engine-test.exe"]
+)
 def test_a_file_changed_in_place_with_the_same_size_and_times_is_not_reused(
-    tmp_path: Path,
+    tmp_path: Path, changed_file: str
 ) -> None:
     first, sources = _catalog(tmp_path)
     installed, _worker, _model = _manager(tmp_path, first, sources)
     _run(installed, TEXT, reuse=False)
     record_before = (tmp_path / "engines" / TEXT / "active.json").read_bytes()
-    changed = (
-        tmp_path / "engines" / TEXT / "versions" / "engine-1" / "model" / "model" / "model.bin"
-    )
-    _rewrite_in_place(changed)
+    _rewrite_in_place(tmp_path / "engines" / TEXT / "versions" / "engine-1" / changed_file)
 
     second = _release(first, "engine-2")
     manager, worker, model = _manager(tmp_path, second, sources)
@@ -256,9 +263,23 @@ def test_an_interrupted_reuse_keeps_the_previous_record_and_a_retry_reuses(
             _run(manager, TEXT, reuse=True)
     else:
         cancel = asyncio.Event()
-        cancel.set()
+        hashed: list[Path] = []
+        real_sha256_file = artifacts_module.sha256_file
+
+        def cancel_after_the_first_file(path: Path, **kwargs: object) -> str:
+            # The cancel arrives while the files are hashed, not before.
+            hashed.append(path)
+            digest = real_sha256_file(path, **kwargs)  # type: ignore[arg-type]
+            cancel.set()
+            return digest
+
+        monkeypatch.setattr(artifacts_module, "sha256_file", cancel_after_the_first_file)
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(manager.reuse(TEXT, cancel_event=cancel, report_progress=lambda _: None))
+        monkeypatch.setattr(artifacts_module, "sha256_file", real_sha256_file)
+        # The second file's hash stopped at its first chunk; the rest were never opened.
+        assert len(hashed) == 2
+        assert len(first.requirement(TEXT).model_delivery().files) > 1
 
     assert record_path.read_bytes() == record_before
     assert manager.active_engine(TEXT) is None
@@ -302,6 +323,29 @@ def test_an_earlier_record_without_an_identity_is_reused_after_a_full_hash(
     assert state.get("contentId") == payload.get("contentId")
     assert worker.calls == 0 and model.calls == 0
     assert manager.active_engine(requirement_id) is not None
+
+
+def test_an_earlier_record_whose_model_file_changed_is_an_update(tmp_path: Path) -> None:
+    first, sources = _catalog(tmp_path)
+    _run(_manager(tmp_path, first, sources)[0], TEXT, reuse=False)
+    path = tmp_path / "engines" / TEXT / "active.json"
+    payload = json.loads(path.read_text())
+    del payload["contentSha256"], payload["installDirectory"]
+    payload["stateVersion"] = "1"
+    path.write_text(json.dumps(payload))
+    second, changed_bytes = _change_model_file(first, sources, tmp_path)
+    manager, worker, model = _manager(tmp_path, second, sources)
+    # A version 1 record names only the worker archive, which did not change.
+    assert _listed(manager, TEXT).install_kind == RuntimeInstallKind.REUSE
+
+    with pytest.raises(EngineInstallationError, match="differ from this release"):
+        _run(manager, TEXT, reuse=True)
+
+    listed = _listed(manager, TEXT)
+    assert listed.install_kind == RuntimeInstallKind.UPDATE
+    assert listed.download_bytes == changed_bytes
+    assert json.loads(path.read_text()) == payload
+    assert worker.calls == 0 and model.calls == 0
 
 
 class _FailingModelDownloader(CopyModelDownloader):
@@ -483,6 +527,46 @@ def test_a_models_only_unit_from_another_release_is_reused_offline(tmp_path: Pat
     assert _listed(manager, READER).status == RuntimeRequirementStatus.READY
 
 
+def test_a_version_1_models_only_state_is_reused_and_recorded_as_version_2(
+    tmp_path: Path,
+) -> None:
+    first, sources = _model_unit_catalog(tmp_path)
+    _run(_manager(tmp_path, first, sources)[0], READER, reuse=False)
+    path = tmp_path / "engines" / READER / "active-model.json"
+    state = json.loads(path.read_text())
+    del state["contentSha256"], state["installDirectory"]
+    state["stateVersion"] = "1"
+    path.write_text(json.dumps(state))
+    assert _manager(tmp_path, first, sources)[0].active_model_unit(READER) is not None
+    manager, _worker, model = _manager(tmp_path, _release(first, "engine-2"), sources, offline=True)
+    assert _listed(manager, READER).install_kind == RuntimeInstallKind.REUSE
+
+    _run(manager, READER, reuse=True)
+
+    reused = json.loads(path.read_text())
+    assert reused["stateVersion"] == "2"
+    assert reused["installDirectory"] == "engine-1"
+    assert reused["artifactVersion"] == "engine-2"
+    assert model.calls == 0
+    assert manager.active_model_unit(READER) is not None
+
+
+def test_a_stop_after_the_models_only_check_activates_nothing(tmp_path: Path) -> None:
+    first, sources = _model_unit_catalog(tmp_path)
+    _run(_manager(tmp_path, first, sources)[0], READER, reuse=False)
+    root = tmp_path / "engines" / READER
+    before = (root / "active-model.json").read_bytes()
+    second = _release(first, "engine-2")
+    stop = asyncio.Event()
+    reuse = verify_model_unit_for_reuse(root, second.requirement(READER), stop, lambda _value: None)
+    stop.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        commit_model_unit_reuse(root, reuse, stop)
+
+    assert (root / "active-model.json").read_bytes() == before
+
+
 async def _scan(service: InstallationService, *requirement_ids: str) -> None:
     service.start(set(requirement_ids), set())
     scan = service._reuse_scan
@@ -559,15 +643,18 @@ def test_no_reuse_installation_starts_when_nothing_was_installed_before(tmp_path
     [
         ("nothing installed", RuntimeInstallKind.INSTALL),
         ("another release installed", RuntimeInstallKind.REUSE),
+        ("this release installed", None),
     ],
 )
 def test_an_installation_records_what_it_does_when_it_starts(
-    tmp_path: Path, prepare: str, expected: RuntimeInstallKind
+    tmp_path: Path, prepare: str, expected: RuntimeInstallKind | None
 ) -> None:
     first, sources = _catalog(tmp_path)
-    if prepare == "another release installed":
-        _run(_manager(tmp_path, first, sources)[0], TEXT, reuse=False)
-    manager, _worker, _model = _manager(tmp_path, _release(first, "engine-2"), sources)
+    second = _release(first, "engine-2")
+    if prepare != "nothing installed":
+        installed = second if prepare == "this release installed" else first
+        _run(_manager(tmp_path, installed, sources)[0], TEXT, reuse=False)
+    manager, _worker, _model = _manager(tmp_path, second, sources)
 
     async def scenario() -> InstallationService:
         service = _service(tmp_path, manager)
@@ -587,3 +674,106 @@ def test_an_installation_records_what_it_does_when_it_starts(
     assert job.status == RuntimeInstallationStatus.COMPLETED
     assert job.install_kind == expected
     assert manager.active_engine(TEXT) is not None
+
+
+def test_a_hosts_reuse_whose_files_differ_fails_without_downloading(tmp_path: Path) -> None:
+    first, sources = _catalog(tmp_path)
+    _run(_manager(tmp_path, first, sources)[0], TEXT, reuse=False)
+    _rewrite_in_place(
+        tmp_path / "engines" / TEXT / "versions" / "engine-1" / "model" / "model" / "model.bin"
+    )
+    manager, worker, model = _manager(tmp_path, _release(first, "engine-2"), sources, offline=True)
+
+    async def scenario() -> InstallationService:
+        service = _service(tmp_path, manager)
+        job = service.create(
+            idempotency_key="install-text", request_fingerprint="fingerprint", requirement_id=TEXT
+        )
+        assert job.install_kind == RuntimeInstallKind.REUSE
+        for _ in range(400):
+            if service.get(job.installation_id).status in TERMINAL_INSTALLATION_STATUSES:
+                break
+            await asyncio.sleep(0.01)
+        await service.shutdown()
+        return service
+
+    [job] = asyncio.run(scenario()).list()
+    assert job.status == RuntimeInstallationStatus.FAILED
+    assert job.download_bytes is None and job.downloaded_bytes is None
+    assert worker.calls == 0 and model.calls == 0
+    assert _listed(manager, TEXT).install_kind == RuntimeInstallKind.UPDATE
+
+
+def test_a_hosts_install_during_the_background_reuse_answers_with_that_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, sources = _catalog(tmp_path)
+    _run(_manager(tmp_path, first, sources)[0], TEXT, reuse=False)
+    manager, _worker, _model = _manager(tmp_path, _release(first, "engine-2"), sources)
+    real_reuse = manager.reuse
+    release = asyncio.Event()
+
+    async def held_reuse(*args: object, **kwargs: object) -> None:
+        await release.wait()
+        await real_reuse(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(manager, "reuse", held_reuse)
+
+    async def scenario() -> list[str]:
+        service = _service(tmp_path, manager)
+        service.start({TEXT}, set())
+        scan = service._reuse_scan
+        assert scan is not None
+        await scan
+        [background] = service.list()
+        answered = service.create(
+            idempotency_key="install-text", request_fingerprint="fingerprint", requirement_id=TEXT
+        )
+        release.set()
+        for _ in range(400):
+            if all(job.status in TERMINAL_INSTALLATION_STATUSES for job in service.list()):
+                break
+            await asyncio.sleep(0.01)
+        await service.shutdown()
+        return [background.installation_id, answered.installation_id, len(service.list())]
+
+    background, answered, count = asyncio.run(scenario())
+    assert answered == background
+    assert count == 1
+    assert manager.active_engine(TEXT) is not None
+
+
+class _StaleListing:
+    """Lists a reuse that is no longer one when the scan asks again."""
+
+    def __init__(self, manager: EngineInstallationManager) -> None:
+        self._installer = _installer(manager, TEXT)
+
+    def requirements(self, enabled_requirement_ids=None):
+        return self._installer.requirements(enabled_requirement_ids)
+
+    def install_kind(self, requirement_id: str) -> RuntimeInstallKind | None:
+        del requirement_id
+        return RuntimeInstallKind.INSTALL
+
+
+def test_the_start_scan_asks_again_before_it_queues_a_reuse(tmp_path: Path) -> None:
+    first, sources = _catalog(tmp_path)
+    _run(_manager(tmp_path, first, sources)[0], TEXT, reuse=False)
+    manager, _worker, _model = _manager(tmp_path, _release(first, "engine-2"), sources)
+    assert _listed(manager, TEXT).install_kind == RuntimeInstallKind.REUSE
+
+    async def scenario() -> list[object]:
+        repository = InstallationRepository(
+            tmp_path / "installations", clock=SystemClock(), retention_hours=24
+        )
+        service = InstallationService(
+            repository,
+            installer=_StaleListing(manager),  # type: ignore[arg-type]
+            clock=SystemClock(),
+        )
+        await _scan(service, TEXT)
+        await service.shutdown()
+        return list(service.list())
+
+    assert asyncio.run(scenario()) == []

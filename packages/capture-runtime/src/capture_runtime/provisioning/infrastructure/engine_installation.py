@@ -118,12 +118,14 @@ from ._engine_installation_residue import (
 from ._engine_model_units import (
     ModelUnitSnapshot,
     active_model_unit_dir,
+    commit_model_unit_reuse,
     install_model_unit,
     model_unit_install_kind,
+    model_unit_names_delivery,
     model_unit_snapshot,
     model_unit_state,
     requirement_model_dir,
-    reuse_model_unit,
+    verify_model_unit_for_reuse,
 )
 from ._engine_uninstall import (
     has_unit_files,
@@ -546,9 +548,19 @@ class EngineInstallationManager:
         """What installing does now, or None when nothing installable is published."""
 
         try:
-            delivery = self.install_delivery(self.requirement(requirement_id))
+            requirement = self.requirement(requirement_id)
+            delivery = self.install_delivery(requirement)
         except (EngineCatalogError, EngineInstallationError):
             return None
+        root = self._requirement_root(requirement_id)
+        if delivery.model_only:
+            if model_unit_names_delivery(root, requirement):
+                return None
+        else:
+            state = self._read_active_state(requirement_id)
+            if state is not None and state_names_delivery(state, delivery):
+                # Installed; or damaged, which installing repairs in place.
+                return None
         return self.install_kind_for(delivery)
 
     def install_kind_for(self, delivery: EngineDelivery) -> RuntimeInstallKind:
@@ -882,9 +894,10 @@ class EngineInstallationManager:
 
         try:
             if delivery.model_only:
-                await _cancellable_file_operation(
-                    stop, reuse_model_unit, root, requirement, stop, progress
+                reused = await _cancellable_file_operation(
+                    stop, verify_model_unit_for_reuse, root, requirement, stop, progress
                 )
+                await _commit_operation(commit_model_unit_reuse, root, reused, stop)
             else:
                 await self._reuse_engine(delivery, stop, progress)
         except EngineInstallationError:

@@ -82,3 +82,18 @@ def test_install_kind_is_only_on_an_installable_requirement(status: str) -> None
 def test_an_unknown_install_kind_is_rejected() -> None:
     with pytest.raises(ValidationError):
         RuntimeInstallation.model_validate({**_installation(), "installKind": "repair"})
+
+
+def test_a_reuse_has_no_download_bytes() -> None:
+    with pytest.raises(ValidationError, match="reuse downloads nothing"):
+        RuntimeRequirement.model_validate(
+            _requirement("installable", installKind="reuse", downloadBytes=1000)
+        )
+    with pytest.raises(ValidationError, match="reuse downloads nothing"):
+        RuntimeInstallation.model_validate(
+            _installation(downloadBytes=1000, downloadedBytes=0) | {"installKind": "reuse"}
+        )
+    update = RuntimeInstallation.model_validate(
+        _installation(downloadBytes=1000, downloadedBytes=0) | {"installKind": "update"}
+    )
+    assert update.download_bytes == 1000

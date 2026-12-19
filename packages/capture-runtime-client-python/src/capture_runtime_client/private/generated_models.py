@@ -607,6 +607,8 @@ class RuntimeRequirement(StrictModel):
             raise ValueError("kind must equal requirementId")
         if self.install_kind is not None and self.status != RuntimeRequirementStatus.INSTALLABLE:
             raise ValueError("installKind is present only when status is installable")
+        if self.install_kind == RuntimeInstallKind.REUSE and self.download_bytes is not None:
+            raise ValueError("a reuse downloads nothing, so it has no downloadBytes")
         return self
 
 
@@ -718,6 +720,8 @@ class RuntimeInstallation(StrictModel):
     def _validate_download(self) -> Self:
         if (self.download_bytes is None) != (self.downloaded_bytes is None):
             raise ValueError("downloadBytes and downloadedBytes are set together")
+        if self.install_kind == RuntimeInstallKind.REUSE and self.download_bytes is not None:
+            raise ValueError("a reuse downloads nothing, so it has no downloadBytes")
         if (
             self.download_bytes is not None
             and self.downloaded_bytes is not None

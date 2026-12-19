@@ -794,6 +794,16 @@ describe('CaptureRuntimeClient', () => {
     await expect(
       decodeRequirement({ ...requirement, status: 'ready', installKind: 'reuse' }),
     ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    await expect(
+      decodeRequirement({ ...requirement, installKind: 'reuse', downloadBytes: 1000 }),
+    ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    await expect(
+      decodeInstallation({ ...installation, installKind: 'reuse', downloadBytes: 1000, downloadedBytes: 0 }),
+    ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    expect(
+      (await decodeInstallation({ ...installation, installKind: 'update', downloadBytes: 1000, downloadedBytes: 0 }))
+        .downloadBytes,
+    ).toBe(1000);
   });
 
   it('reads page and media progress on an operation and rejects what does not fit its kind', async () => {

@@ -28,8 +28,11 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   automatic reuse of identical installed engines after an application update
   (#579): when a requirement's content identity (`contentSha256`) matches the
   installed delivery, the runtime re-hashes installed files in the background at
-  startup without re-downloading, and marks it ready once verified. Reusing
-  installed engines requires 0.15.0 clients (hosts must be on the same minor).
+  startup without re-downloading, and marks it ready once verified. A reuse
+  never downloads: if a file differs it fails and the requirement becomes an
+  `update` with its download size, so a `reuse` never carries `downloadBytes`.
+  Reusing installed engines requires 0.15.0 clients (hosts must be on the same
+  minor).
 
 ### Fixed
 
