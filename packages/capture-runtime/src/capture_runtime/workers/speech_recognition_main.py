@@ -326,6 +326,8 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
         require_gpu=require_gpu,
         allow_cpu_fallback=allow_cpu_fallback,
         word_timestamps=word_timestamps,
+        # This worker exits after one run: no later window needs the recognizer.
+        one_model_resident=True,
         stage_reporter=_report_stage,
         progress_reporter=None if progress is None else permille_reporter(progress),
     )

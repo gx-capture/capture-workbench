@@ -422,9 +422,10 @@ class _TranscriptionRequestOptions(TypedDict):
     prompt: NotRequired[str]
 
 
-class _GpuOptions(TypedDict, total=False):
+class _DeviceOptions(TypedDict, total=False):
     require_gpu: bool
     allow_cpu_fallback: bool
+    one_model_resident: bool
 
 
 class TeaAsrAdapter:
@@ -455,7 +456,7 @@ class TeaAsrAdapter:
         decoder: Callable[..., Any] = decode_audio,
         stage_reporter: Callable[[str], None] | None = None,
         progress_reporter: Callable[[int, int], None] | None = None,
-        **gpu_options: Unpack[_GpuOptions],
+        **device_options: Unpack[_DeviceOptions],
     ) -> None:
         self.models_dir = models_dir.resolve()
         self.primary_model, self.fallback_model = primary_model, fallback_model
@@ -472,13 +473,19 @@ class TeaAsrAdapter:
         if model not in {None, primary_provenance_model, fallback_provenance_model}:
             raise ValueError("Speech recognition model is invalid")
         self.chosen_model = model
-        self.require_gpu = gpu_options.get("require_gpu", False)
+        self.require_gpu = device_options.get("require_gpu", False)
         self._reject_uninstalled_model()
         self.prefer_gpu = self.require_gpu or prefer_gpu
         self.allow_cpu_fallback = (
-            gpu_options.get("allow_cpu_fallback", True) and not self.require_gpu
+            device_options.get("allow_cpu_fallback", True) and not self.require_gpu
         )
         self.max_duration_ms, self.word_timestamps = max_duration_ms, word_timestamps
+        # A worker that transcribes once and exits keeps one model at a time. On
+        # Windows the GPU memory a worker holds also counts against its commit
+        # charge, and loading the aligner beside the recognizer raised that peak by
+        # about 1.8 GiB, enough to reach the commit limit (Windows error 1455, #515).
+        # A session worker keeps both models for its next window instead.
+        self.one_model_resident = device_options.get("one_model_resident", False)
         # The default spoken language. TEA-ASR is a Taiwan Mandarin model; its card recommends
         # forcing Chinese, which also keeps dense Chinese-English code-switching from being
         # translated into English. A capture can name another language per call.
@@ -513,12 +520,18 @@ class TeaAsrAdapter:
         device: str,
         torch: Any,
     ) -> tuple[Any, Any]:
-        """Load a model once per worker; drop the other one if both do not fit on the GPU."""
+        """Load a model once per worker; drop the other one if both do not fit on the GPU.
+
+        With ``one_model_resident`` the other one is dropped before every load.
+        """
 
         cached = self._models.get(role)
         if cached is not None and cached[0] == key:
             return cached[1], cached[2]
         self._models.pop(role, None)
+        if self.one_model_resident and self._models:
+            self._models.clear()
+            _release(torch, device)
         try:
             processor, model = load()
         except Exception as error:
@@ -780,11 +793,11 @@ class TeaAsrAdapter:
         should_cancel: Callable[[], bool],
         **request_options: Unpack[_TranscriptionRequestOptions],
     ) -> SpeechRecognitionResult:
-        model = inputs = output = generated = None
+        processor = model = inputs = output = generated = None
 
         def cleanup() -> None:
-            nonlocal model, inputs, output, generated
-            model = inputs = output = generated = None
+            nonlocal processor, model, inputs, output, generated
+            processor = model = inputs = output = generated = None
             _release(torch, device)
 
         def check_cancel(*_args: Any, **_kwargs: Any) -> bool:
@@ -867,7 +880,8 @@ class TeaAsrAdapter:
             stage_ms["transcription"] = round((time.perf_counter() - started) * 1000)
             self._report_stage(speech_stage("transcription-call-complete"))
             # Release this window's inputs and token tensor before alignment. The
-            # recognizer stays loaded unless the aligner needs its GPU memory.
+            # recognizer stays loaded unless the aligner needs its GPU memory or the
+            # adapter keeps one model at a time.
             try:
                 cleanup()
             except Exception as error:

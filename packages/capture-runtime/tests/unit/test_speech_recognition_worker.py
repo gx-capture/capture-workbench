@@ -158,6 +158,8 @@ def test_worker_reports_actual_gpu_model_name_for_primary_directory(
     assert constructors[0]["fallback_model"] == "fallback"
     assert constructors[0]["primary_provenance_model"] == "tea-asr-1.1"
     assert constructors[0]["fallback_provenance_model"] == "tea-asr-1.1-mini"
+    # The one-shot worker exits after this run, so it keeps one model at a time (#515).
+    assert constructors[0]["one_model_resident"] is True
     assert result["provenance"] == {
         "engine": "speech-recognition",
         "model": "tea-asr-1.1",
@@ -336,6 +338,8 @@ def test_session_worker_runs_the_model_the_runtime_chose(
     assert constructors[0]["model"] == chosen
     # Without the words, a whole sentence at a window border is lost or repeated.
     assert constructors[0]["word_timestamps"] is True
+    # A session keeps both models loaded for its next window.
+    assert "one_model_resident" not in constructors[0]
 
 
 def test_worker_strict_cuda_failure_does_not_run_cpu_fallback(
