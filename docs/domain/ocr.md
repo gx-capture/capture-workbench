@@ -61,6 +61,8 @@ sequenceDiagram
 
 公開 port 以結構型別定義。投影讀取 `ExtractedPage` 的領域頁面欄位，adapter-only audit metadata 則保留於原結果。閱讀順序純演算法位於 domain；舊 infrastructure 匯入仍供已知呼叫端使用。執行證據沿用既有規則：必須觀察到 DML 節點，CPU bookkeeping 節點本身不代表 GPU 執行失敗。
 
+OCR pipeline 的生命週期（建立、接手同一 worker 前一次執行交付的 pipeline、釋放）由 `OcrPipelineSession` 負責，它不處理執行證據。執行證據的準備、確認與清理由 OCR adapter 依序進行：建立前後各檢查一次所選顯示卡在顯示卡對照中的身分，之後才準備證據。任何一步失敗時，先在 pipeline 仍開啟時結束證據，清理成功後才釋放 pipeline；清理失敗則保留 pipeline，下一頁先重試清理。只有證據已確認、且所選顯示卡仍在原對照中的 pipeline 才會交給下一次執行；需要執行證明的執行一律建立自己的 pipeline。
+
 ## 文字偵測輸入上限
 
 CPU（含 CPU 回退）與專用顯示記憶體至少 7 GiB 的 DirectML 獨立顯示卡，偵測輸入長邊上限為 2560 像素。其餘 DirectML 裝置（含整合式顯示卡及記憶體容量不明者）為 2048 像素。預設的 4000 像素在 8 GB RTX 4060 上會耗盡顯示記憶體，偶爾導致裝置移除。實測從 2560 降至 2048 時，GPU 記憶體用量從約 5.9 GB 降至 3.4 GB，CPU 評測的一般頁面整行正確率同為 97.88%，小字（14–24 像素）字元錯誤率則從 0.39% 升至 0.78%。

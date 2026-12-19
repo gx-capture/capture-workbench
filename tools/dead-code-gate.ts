@@ -98,6 +98,31 @@ const VULTURE_IGNORE_DECORATORS = [
   '@override',
 ];
 
+/**
+ * Symbols vulture cannot see a caller for: contract models walked dynamically,
+ * package lazy exports, CLI entrypoints under `scripts/`, and `io.RawIOBase`
+ * protocol methods called by `zipfile`.
+ */
+export const VULTURE_IGNORE_NAMES = [
+  // Walked dynamically by `scripts/generate_contracts.py` and published in client SDKs.
+  'OcrProvenanceStatus',
+  'StructuringModelInstallations',
+  // Python protocol hook: the package's lazy exports in `capture_runtime/__init__.py` and attribute proxies.
+  '__getattr__',
+  // Called by CLI `scripts/worker_archive.py`.
+  'split_archive',
+  // Called by CLI `scripts/derive_vertical_reader_models.py`.
+  'verify_vertical_reader_files',
+  // Called by CLIs `scripts/build_release_artifacts.py` and `scripts/build_core_release_artifacts.py`.
+  'build_release_artifacts',
+  // Called by CLI `scripts/generate_schema.py`.
+  'write_capture_document_schema',
+  // `io.RawIOBase` protocol methods of `JoinedParts`, called by `zipfile`.
+  'readable',
+  'seekable',
+  'tell',
+];
+
 /** Generated contracts and vendored third-party code are not ours to trim. */
 const VULTURE_EXCLUDE = [
   '*/generated/*',
@@ -310,27 +335,29 @@ function runKnip(repoRoot: string, mode: 'default' | 'production'): string[] {
   return flattenKnipReport(JSON.parse(result.stdout) as KnipJsonReport, mode);
 }
 
+export function vultureArgs(target: PythonTarget): string[] {
+  return [
+    'run',
+    '--locked',
+    'vulture',
+    ...target.paths,
+    '--min-confidence',
+    '60',
+    '--exclude',
+    VULTURE_EXCLUDE.join(','),
+    '--ignore-decorators',
+    VULTURE_IGNORE_DECORATORS.join(','),
+    '--ignore-names',
+    VULTURE_IGNORE_NAMES.join(','),
+  ];
+}
+
 function runVulture(repoRoot: string, target: PythonTarget): string[] {
-  const result = spawnSync(
-    'uv',
-    [
-      'run',
-      '--locked',
-      'vulture',
-      ...target.paths,
-      '--min-confidence',
-      '60',
-      '--exclude',
-      VULTURE_EXCLUDE.join(','),
-      '--ignore-decorators',
-      VULTURE_IGNORE_DECORATORS.join(','),
-    ],
-    {
-      cwd: join(repoRoot, target.cwd),
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-    },
-  );
+  const result = spawnSync('uv', vultureArgs(target), {
+    cwd: join(repoRoot, target.cwd),
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
   // vulture exits 3 when it finds dead code; anything else is a crash.
   if (result.status !== 0 && result.status !== 3) {
     throw new Error(

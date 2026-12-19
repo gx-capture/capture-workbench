@@ -12,6 +12,8 @@ import {
   parseVultureOutput,
   statusPaths,
   touchesCode,
+  VULTURE_IGNORE_NAMES,
+  vultureArgs,
 } from './dead-code-gate.ts';
 
 test('flattenKnipReport produces line-free keys per mode, type, file and symbol', () => {
@@ -159,4 +161,19 @@ test('nulSeparatedPaths splits NUL-separated diff paths and drops empty entries'
     ['a.ts', 'dir/b c.ts'],
   );
   assert.deepEqual(nulSeparatedPaths(''), []);
+});
+
+test('vultureArgs passes --ignore-names with VULTURE_IGNORE_NAMES', () => {
+  const args = vultureArgs({
+    cwd: 'packages/capture-runtime',
+    paths: ['src'],
+    library: false,
+  });
+  const flagIndex = args.indexOf('--ignore-names');
+  assert.notEqual(flagIndex, -1);
+  assert.equal(args[flagIndex + 1], VULTURE_IGNORE_NAMES.join(','));
+  const names = args[flagIndex + 1].split(',');
+  for (const name of ['__getattr__', 'split_archive', 'readable', 'OcrProvenanceStatus']) {
+    assert.ok(names.includes(name), name);
+  }
 });
