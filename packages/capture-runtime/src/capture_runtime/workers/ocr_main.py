@@ -57,10 +57,8 @@ from capture_runtime.ocr.infrastructure.ocr_offline_stubs import (
     install_offline_aistudio_stubs,
     install_offline_huggingface_stubs,
 )
-from capture_runtime.ocr.infrastructure.ocr_onnx_adapter import (
-    ReusableOcrSession,
-    OnnxOcrAdapter,
-)
+from capture_runtime.ocr.infrastructure.ocr_onnx_adapter import OnnxOcrAdapter
+from capture_runtime.ocr.infrastructure.ocr_pipeline_session import ReusableOcrSession
 from capture_runtime.ocr.infrastructure.ocr_page_result import OcrTextResult
 from capture_runtime.constants import VERTICAL_READER_REQUIREMENT_ID
 from capture_runtime.contracts import CaptureSource, OcrProvenance

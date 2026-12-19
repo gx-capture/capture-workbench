@@ -15,10 +15,11 @@ from PIL import Image
 
 import capture_runtime.ocr.domain.page.models as page_models
 import capture_runtime.ocr.infrastructure.ocr_execution_evidence as execution_evidence
-import capture_runtime.ocr.infrastructure.ocr_onnx_adapter as onnx_adapter
 import capture_runtime.ocr.infrastructure.ocr_paddle_normalization as paddle_normalization
+import capture_runtime.ocr.infrastructure.ocr_pipeline_session as pipeline_session
 from capture_runtime._worker_payloads import WorkerRunResult, WorkerSegment
 from capture_runtime.capture.infrastructure.capture_extraction import (
+    CaptureExtractionOutcome,
     OcrExtractionFailure,
     OcrSourcePreflightError,
     PdfPageSelectionError,
@@ -180,13 +181,13 @@ def test_offline_huggingface_stub_blocks_model_downloads() -> None:
         "huggingface_hub.logging",
         "huggingface_hub.utils",
     )
-    original = {name: onnx_adapter.sys.modules.get(name) for name in module_names}
+    original = {name: pipeline_session.sys.modules.get(name) for name in module_names}
     try:
         for name in module_names:
-            onnx_adapter.sys.modules.pop(name, None)
+            pipeline_session.sys.modules.pop(name, None)
         install_offline_huggingface_stubs()
-        package = onnx_adapter.sys.modules["huggingface_hub"]
-        utils = onnx_adapter.sys.modules["huggingface_hub.utils"]
+        package = pipeline_session.sys.modules["huggingface_hub"]
+        utils = pipeline_session.sys.modules["huggingface_hub.utils"]
 
         package.logging.set_verbosity_error()
         with pytest.raises(
@@ -197,9 +198,9 @@ def test_offline_huggingface_stub_blocks_model_downloads() -> None:
         assert issubclass(utils.RepositoryNotFoundError, utils.HfHubHTTPError)
     finally:
         for name in module_names:
-            onnx_adapter.sys.modules.pop(name, None)
+            pipeline_session.sys.modules.pop(name, None)
             if original[name] is not None:
-                onnx_adapter.sys.modules[name] = original[name]
+                pipeline_session.sys.modules[name] = original[name]
 
 
 def _config(tmp_path: Path) -> ExtractionRuntimeConfig:
@@ -1343,10 +1344,10 @@ def test_default_paddle_factory_does_not_patch_onnxruntime_globals(
 
     paddleocr_module = ModuleType("paddleocr")
     paddleocr_module.PaddleOCR = FakePaddleOCR  # type: ignore[attr-defined]
-    monkeypatch.setitem(onnx_adapter.sys.modules, "onnxruntime", ort_module)
-    monkeypatch.setitem(onnx_adapter.sys.modules, "paddleocr", paddleocr_module)
+    monkeypatch.setitem(pipeline_session.sys.modules, "onnxruntime", ort_module)
+    monkeypatch.setitem(pipeline_session.sys.modules, "paddleocr", paddleocr_module)
 
-    result = onnx_adapter._default_paddle_pipeline(engine="onnxruntime")
+    result = pipeline_session._default_paddle_pipeline(engine="onnxruntime")
 
     assert isinstance(result, FakePaddleOCR)
     assert observed == [(InferenceSession, SessionOptions, {"engine": "onnxruntime"})]
@@ -1368,7 +1369,7 @@ def test_each_ocr_model_session_gets_its_own_profile_prefix() -> None:
         },
     }
 
-    config = onnx_adapter._per_session_profile_config(
+    config = pipeline_session._per_session_profile_config(
         {"engine_config": _profiling_engine_config("C:/work/ocr-profile")},
         load_config=lambda name: pipeline_config,
     )
@@ -1410,7 +1411,7 @@ def test_ocr_models_share_the_pipeline_config_without_profiling(
     def load_config(name: str) -> dict[str, object]:
         raise AssertionError("the PaddleX config is only needed when profiling")
 
-    assert onnx_adapter._per_session_profile_config(kwargs, load_config=load_config) is None
+    assert pipeline_session._per_session_profile_config(kwargs, load_config=load_config) is None
 
 
 def test_default_paddle_factory_passes_per_model_profile_prefixes(
@@ -1428,11 +1429,11 @@ def test_default_paddle_factory_passes_per_model_profile_prefixes(
     paddlex_inference.load_pipeline_config = lambda name: {  # type: ignore[attr-defined]
         "SubModules": {"TextDetection": {}, "TextRecognition": {}}
     }
-    monkeypatch.setitem(onnx_adapter.sys.modules, "paddleocr", paddleocr_module)
-    monkeypatch.setitem(onnx_adapter.sys.modules, "paddlex.inference", paddlex_inference)
+    monkeypatch.setitem(pipeline_session.sys.modules, "paddleocr", paddleocr_module)
+    monkeypatch.setitem(pipeline_session.sys.modules, "paddlex.inference", paddlex_inference)
     engine_config = _profiling_engine_config("C:/work/ocr-profile")
 
-    onnx_adapter._default_paddle_pipeline(engine="onnxruntime", engine_config=engine_config)
+    pipeline_session._default_paddle_pipeline(engine="onnxruntime", engine_config=engine_config)
 
     assert len(observed) == 1
     assert observed[0]["engine_config"] == engine_config
@@ -3010,9 +3011,216 @@ def test_an_ocr_run_with_an_execution_proof_never_reuses_a_pipeline(tmp_path: Pa
     proof_run = make(first.reusable_session(), runtime_sha256="c" * 64, source_sha256="d" * 64)
 
     assert events == ["construct", "close"]
-    assert proof_run._reusable is None
+    assert proof_run._pipeline_session.adopted is None
     assert proof_run.reusable_session() is None
     assert len(built) == 1
+
+
+class _OrderedOcrEvidenceAdapter(_StaticOcrEvidenceAdapter):
+    """Evidence that logs its cleanup beside the pipeline's construction and close."""
+
+    def __init__(
+        self,
+        events: list[str],
+        *,
+        failing_prepares: int = 0,
+        failing_finalizes: int = 0,
+        failing_aborts: int = 0,
+    ) -> None:
+        super().__init__(OcrExecutionEvidence(dml_node_count=2, cpu_node_count=1))
+        self.events = events
+        self.failing_prepares = failing_prepares
+        self.failing_finalizes = failing_finalizes
+        self.failing_aborts = failing_aborts
+
+    def prepare(self, pipeline: object, expected_device_id: int | None = None) -> None:
+        super().prepare(pipeline, expected_device_id)
+        if self.failing_prepares:
+            self.failing_prepares -= 1
+            raise RuntimeError("preparation failed")
+
+    def finalize(self, pipeline: object) -> OcrExecutionEvidence:
+        if self.failing_finalizes:
+            self.failing_finalizes -= 1
+            raise RuntimeError("evidence failed")
+        return super().finalize(pipeline)
+
+    def abort(self, _pipeline: object | None = None) -> None:
+        if self.failing_aborts:
+            self.failing_aborts -= 1
+            self.events.append("abort-failed")
+            raise RuntimeError("profile cleanup failed")
+        self.events.append("abort")
+
+
+@pytest.mark.parametrize("failure", ["prepare", "finalize"])
+def test_a_failed_dml_run_ends_its_evidence_before_it_closes_the_pipeline(
+    tmp_path: Path, failure: str
+) -> None:
+    events: list[str] = []
+    make, _built, _, _ = _warm_ocr_adapters(tmp_path, events)
+    evidence = _OrderedOcrEvidenceAdapter(
+        events,
+        failing_prepares=int(failure == "prepare"),
+        failing_finalizes=int(failure == "finalize"),
+    )
+    adapter = make(evidence=evidence)
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="CPU-only pipeline retry is disabled"):
+        adapter.extract_png(b"page")
+
+    # Profile cleanup reads the sessions, so it runs while the pipeline is still open.
+    assert events == ["construct", "abort", "close"]
+    assert adapter.reusable_session() is None
+
+
+def test_a_failed_evidence_cleanup_keeps_the_pipeline_until_the_cleanup_succeeds(
+    tmp_path: Path,
+) -> None:
+    events: list[str] = []
+    make, built, _, _ = _warm_ocr_adapters(tmp_path, events)
+    evidence = _OrderedOcrEvidenceAdapter(events, failing_finalizes=1, failing_aborts=1)
+    adapter = make(evidence=evidence)
+
+    with pytest.raises(execution_evidence.OcrInferenceCleanupError):
+        adapter.extract_png(b"page")
+
+    assert events == ["construct", "abort-failed"]
+    assert adapter.reusable_session() is None
+    # The next page retries the cleanup first; only then is the pipeline released and rebuilt.
+    assert adapter.extract_png(b"page").text == "Warm"
+    assert events == ["construct", "abort-failed", "abort", "close", "construct"]
+    assert len(built) == 2
+
+
+def test_a_map_check_after_construction_that_fails_still_releases_the_new_pipeline(
+    tmp_path: Path,
+) -> None:
+    events: list[str] = []
+    make, built, adapter_map, _ = _warm_ocr_adapters(tmp_path, events)
+
+    def drift_after_construction(stage: str) -> None:
+        if stage == "ocr-native-map-after":
+            adapter_map[0] = ("0" * 64, adapter_map[0][1], True)
+
+    adapter = make(
+        evidence=_OrderedOcrEvidenceAdapter(events), stage_reporter=drift_after_construction
+    )
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="CPU-only pipeline retry is disabled"):
+        adapter.extract_png(b"page")
+
+    assert events == ["construct", "abort", "close"]
+    assert len(built) == 1
+    assert adapter.reusable_session() is None
+
+
+@pytest.mark.parametrize("check", ["not started", "failed"])
+def test_closing_releases_an_adopted_pipeline_whose_map_check_never_finished(
+    tmp_path: Path, check: str
+) -> None:
+    events: list[str] = []
+    make, built, adapter_map, _ = _warm_ocr_adapters(tmp_path, events)
+    first = make()
+    first.extract_png(b"page")
+    session = first.reusable_session()
+    assert session is not None
+    # A failed cleanup keeps the run's own failure path from releasing the pipeline.
+    second = make(session, _OrderedOcrEvidenceAdapter(events, failing_aborts=1))
+    if check == "failed":
+        adapter_map[0] = ("0" * 64, adapter_map[0][1], True)
+        with pytest.raises(execution_evidence.OcrInferenceCleanupError):
+            second.extract_png(b"page")
+    assert events == ["construct"] + (["abort-failed"] if check == "failed" else [])
+
+    second.close()
+    second.close()
+
+    assert events[-1] == "close" and events.count("close") == 1
+    assert second.reusable_session() is None
+    assert len(built) == 1
+
+
+def test_a_drifted_adopted_pipeline_is_released_once_its_evidence_ends(tmp_path: Path) -> None:
+    events: list[str] = []
+    make, built, adapter_map, _ = _warm_ocr_adapters(tmp_path, events)
+    first = make()
+    first.extract_png(b"page")
+    second = make(first.reusable_session(), _OrderedOcrEvidenceAdapter(events))
+    adapter_map[0] = ("0" * 64, adapter_map[0][1], True)
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="CPU-only pipeline retry is disabled"):
+        second.extract_png(b"page")
+
+    assert events == ["construct", "abort", "close"]
+    second.close()
+    assert events.count("close") == 1
+    assert second.reusable_session() is None
+    assert len(built) == 1
+
+
+def test_the_pipeline_session_holds_at_most_one_pipeline(tmp_path: Path) -> None:
+    model_dir = tmp_path / "ocr"
+    _write_ocr_models(model_dir)
+    plan = _gpu_plan_kwargs()["execution_plan"]
+    assert isinstance(plan, OcrExecutionPlan)
+    events: list[str] = []
+
+    class Pipeline:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def close(self) -> None:
+            events.append(f"close {self.name}")
+
+    def session() -> pipeline_session.OcrPipelineSession:
+        return pipeline_session.OcrPipelineSession(
+            pipeline_session.OcrPipelineSpec(
+                model_dir=model_dir,
+                profile=load_profile_spec(model_dir / "pipeline.json"),
+                execution_plan=plan,
+                vertical_reader_dir=None,
+                profile_file_prefix=tmp_path / "profile",
+            ),
+            adapter_map=pipeline_session.AdapterMapSource(
+                resolver=lambda: (plan.adapter_map_sha256, plan.identity.luid, True)
+            ),
+            report_stage=lambda _stage: None,
+        )
+
+    def create(held: pipeline_session.OcrPipelineSession, name: str) -> object:
+        return held.create(lambda **_kwargs: Pipeline(name), use_dml=True, lease=None)
+
+    created = session()
+    first = create(created, "first")
+    # A second construction must not replace, and so leak, the held pipeline.
+    with pytest.raises(EngineRuntimeUnavailableError, match="already held"):
+        create(created, "second")
+    assert created.pipeline is first and events == []
+    handed_on = created.hand_off(
+        device="directml", warning=None, evidence=None, model_digest=None, vertical_reader=None
+    )
+    assert handed_on is not None
+
+    adopting = session()
+    assert adopting.adopt(handed_on, reuse_allowed=True)
+    with pytest.raises(EngineRuntimeUnavailableError, match="already held"):
+        create(adopting, "third")
+    # Taking over moves the pipeline from the adopted slot into use; it is never in both.
+    assert adopting.take_over() is handed_on
+    assert (adopting.pipeline, adopting.adopted) == (first, None)
+    adopting.release()
+    adopting.release()
+    assert events == ["close first"]
+    assert adopting.pipeline is None and adopting.detector_input_limit is None
+
+
+def test_an_adapter_map_has_one_source() -> None:
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        pipeline_session.AdapterMapSource(
+            resolver=lambda: ("a" * 64, "00000000000000aa"),
+            lease_factory=NativeOcrAdapterMapLease,
+        )
 
 
 def test_onnx_adapter_is_unavailable_without_dml_or_cpu(tmp_path: Path) -> None:
@@ -5326,6 +5534,244 @@ def test_worker_provenance_mismatch_discards_untrusted_progress_prefix(
     assert projection.pages[0].text == ""
 
 
+def _worker_page_raster(source_kind: str) -> tuple[int, int]:
+    # PDF metadata is stubbed to 60 by 40 points and scaled by 2. A 120 by 80
+    # image is enlarged by that same scale, so the worker must report the raster
+    # the manifest already fixed.
+    if source_kind == "pdf":
+        return 120, 80
+    return 240, 160
+
+
+def _worker_ocr_page(source_kind: str, text: str) -> WorkerOcrPage:
+    width, height = _worker_page_raster(source_kind)
+    return WorkerOcrPage(
+        page=1,
+        status="recognized",
+        text=text,
+        boxes=((2, 3, 40, 20),),
+        confidence=0.97,
+        region_confidences=(0.83,),
+        raster_width=width,
+        raster_height=height,
+        raster_scale=2,
+    )
+
+
+def _extractor_for_ocr_worker_result(
+    tmp_path: Path,
+    result: OcrWorkerRunResult,
+) -> tuple[StandaloneRuntimeCaptureExtractor, list[str]]:
+    seen_media_types: list[str] = []
+
+    class WorkerClient:
+        async def run_ocr(self, _engine: InstalledEngine, **kwargs: object) -> OcrWorkerRunResult:
+            media_type = kwargs["media_type"]
+            assert isinstance(media_type, str)
+            seen_media_types.append(media_type)
+            return result
+
+    class EngineManager:
+        worker_client = WorkerClient()
+
+        async def ocr_compute_selection(self, *, contract_set_sha256: str) -> object:
+            del contract_set_sha256
+            return _worker_ocr_plan_selection()
+
+        async def resolve_active_engine(self, _requirement_id: str) -> InstalledEngine:
+            return InstalledEngine(
+                requirement_id="text-recognition",
+                artifact_version=RUNTIME_VERSION,
+                executable=tmp_path / "ocr.exe",
+                model_dir=tmp_path / "models",
+            )
+
+    extractor = StandaloneRuntimeCaptureExtractor(
+        SystemClock(),
+        _config(tmp_path),
+        engine_manager=EngineManager(),  # type: ignore[arg-type]
+    )
+    return extractor, seen_media_types
+
+
+def _extract_ocr_source(
+    extractor: StandaloneRuntimeCaptureExtractor, source_kind: str
+) -> CaptureExtractionOutcome:
+    if source_kind == "pdf":
+        page_png = BytesIO()
+        Image.new("RGB", (120, 80), "white").save(page_png, format="PNG")
+        extractor._pdf_page_count = lambda _content: 1  # type: ignore[method-assign]
+        extractor._render_pdf_page = lambda _content, _index: page_png.getvalue()  # type: ignore[method-assign]
+        content = b"%PDF-1.7 worker result interpretation"
+        source = _source(content, "source.pdf", "application/pdf")
+    else:
+        image = BytesIO()
+        Image.new("RGB", (120, 80), "white").save(image, format="PNG")
+        content = image.getvalue()
+        source = _source(content, "source.png", "image/png")
+    return asyncio.run(extractor.extract(content, source, asyncio.Event()))
+
+
+@pytest.mark.parametrize("source_kind", ["pdf", "image"])
+def test_pdf_and_image_worker_results_keep_execution_proof_and_engine_provenance(
+    tmp_path: Path, source_kind: str
+) -> None:
+    digest = f"sha256:{'1' * 64}"
+    proof = object()
+    result = OcrWorkerRunResult(
+        segments=(WorkerSegment(0, "Rendered page", page=1),),
+        engine="text-recognition",
+        model="pp-ocrv6-medium",
+        digest=digest,
+        device="directml",
+        warnings=("skewed page",),
+        pages=(_worker_ocr_page(source_kind, "Rendered page"),),
+        execution_proof=proof,
+        suggested_requirement_ids=("vertical-japanese-reader",),
+        elapsed_ms=17,
+        stage_ms={"recognize": 17},
+    )
+    extractor, media_types = _extractor_for_ocr_worker_result(tmp_path, result)
+
+    extraction = _extract_ocr_source(extractor, source_kind)
+
+    assert media_types == ["application/pdf" if source_kind == "pdf" else "image/png"]
+    raw = extraction.raw
+    assert extraction._execution_proof is proof
+    assert raw.extraction_engine.engine == "text-recognition"
+    assert raw.extraction_engine.model == "pp-ocrv6-medium"
+    assert raw.extraction_engine.digest == digest
+    assert raw.extraction_engine.device == "directml"
+    # Text recognition keeps the engine identity and drops speech timings.
+    assert raw.extraction_engine.elapsed_ms is None
+    assert raw.extraction_engine.stage_ms is None
+    assert raw.warnings == ["skewed page"]
+    assert raw.suggested_requirement_ids == ["vertical-japanese-reader"]
+    assert [(segment.segment_id, segment.text) for segment in raw.segments] == [
+        ("page-1", "Rendered page")
+    ]
+    assert raw.source_text == "Rendered page"
+    projection = extraction.ocr_projection
+    assert projection is not None
+    assert projection.pages[0].text == "Rendered page"
+    assert projection.provenance.engine == "text-recognition"
+    assert projection.provenance.model == "pp-ocrv6-medium"
+    assert projection.provenance.model_digest == digest
+    assert projection.provenance.device == "directml"
+    if source_kind == "pdf":
+        assert raw.ocr_page_scope is not None
+        assert raw.ocr_page_scope.model_dump(by_alias=True) == {
+            "sourcePageCount": 1,
+            "requestedPageNumbers": [1],
+            "processedPageNumbers": [1],
+        }
+    else:
+        assert raw.ocr_page_scope is None
+
+
+@pytest.mark.parametrize("source_kind", ["pdf", "image"])
+@pytest.mark.parametrize(
+    ("engine", "device", "profile_device", "message"),
+    [
+        (
+            "not-text-recognition",
+            "directml",
+            None,
+            "worker returned incompatible engine provenance",
+        ),
+        (
+            "text-recognition",
+            "cuda",
+            None,
+            "OCR worker returned incompatible device provenance",
+        ),
+        (
+            "text-recognition",
+            "directml",
+            "cpu",
+            "worker OCR profile provenance device does not match result",
+        ),
+    ],
+)
+def test_pdf_and_image_reject_incompatible_ocr_worker_provenance(
+    tmp_path: Path,
+    source_kind: str,
+    engine: str,
+    device: str,
+    profile_device: str | None,
+    message: str,
+) -> None:
+    digest = f"sha256:{'1' * 64}"
+    page = _worker_ocr_page(source_kind, "SECRET-PREFIX")
+    progress = WorkerOcrProgress(page_count=1, page_manifest=(page,), pages=(page,))
+    provenance = None
+    if profile_device is not None:
+        provenance = OcrProvenance(
+            status="resolved",
+            engine="text-recognition",
+            model="pp-ocrv6-medium",
+            model_digest=digest,
+            device=profile_device,
+            profile_id="ocr-pipeline-v1",
+            profile_spec_sha256="c" * 64,
+        )
+    result = OcrWorkerRunResult(
+        segments=(WorkerSegment(0, "SECRET-PREFIX", page=1),),
+        engine=engine,
+        model="pp-ocrv6-medium",
+        digest=digest,
+        device=device,
+        warnings=(),
+        pages=(page,),
+        ocr_provenance=provenance,
+        ocr_progress=progress,
+    )
+    extractor, _seen = _extractor_for_ocr_worker_result(tmp_path, result)
+
+    with pytest.raises(OcrExtractionFailure) as raised:
+        _extract_ocr_source(extractor, source_kind)
+
+    projection = raised.value.projection
+    assert projection.failure is not None
+    assert projection.failure.code == "ocr_worker_protocol"
+    cause = raised.value.__cause__
+    assert isinstance(cause, OcrWorkerFailure)
+    assert cause.kind == "protocol"
+    assert cause.progress is progress
+    assert isinstance(cause.__cause__, ValueError)
+    assert str(cause.__cause__) == message
+
+
+@pytest.mark.parametrize("source_kind", ["pdf", "image"])
+def test_pdf_and_image_worker_segments_must_match_the_projection(
+    tmp_path: Path, source_kind: str
+) -> None:
+    page = _worker_ocr_page(source_kind, "Rendered page")
+    result = OcrWorkerRunResult(
+        segments=(WorkerSegment(0, "SECRET-SEGMENT", page=1),),
+        engine="text-recognition",
+        model="pp-ocrv6-medium",
+        digest=f"sha256:{'1' * 64}",
+        device="directml",
+        warnings=(),
+        pages=(page,),
+    )
+    extractor, _seen = _extractor_for_ocr_worker_result(tmp_path, result)
+
+    with pytest.raises(OcrExtractionFailure) as raised:
+        _extract_ocr_source(extractor, source_kind)
+
+    projection = raised.value.projection
+    assert projection.failure is not None
+    assert projection.failure.code == "ocr_worker_protocol"
+    assert "SECRET-SEGMENT" not in projection.model_dump_json()
+    cause = raised.value.__cause__
+    assert isinstance(cause, OcrWorkerFailure)
+    assert cause.kind == "protocol"
+    assert cause.progress is None
+    assert cause.__cause__ is None
+
+
 @pytest.mark.parametrize(
     ("kind", "with_progress", "empty_progress", "expected_code", "expected_statuses"),
     [
@@ -5891,16 +6337,16 @@ def test_detector_limit_preserves_paddlex_config(
             "TextRecognition": {"batch_size": 6},
         },
     }
-    monkeypatch.setitem(onnx_adapter.sys.modules, "paddleocr", SimpleNamespace(PaddleOCR=dict))
+    monkeypatch.setitem(pipeline_session.sys.modules, "paddleocr", SimpleNamespace(PaddleOCR=dict))
     monkeypatch.setitem(
-        onnx_adapter.sys.modules,
+        pipeline_session.sys.modules,
         "paddlex.inference",
         SimpleNamespace(load_pipeline_config=lambda name: base),
     )
     kwargs = load_profile_spec(CANONICAL_PROFILE_PATH).paddle_kwargs(
         use_dml=use_dml, device_id=0, profile_file_prefix="test", detector_limit=2560
     )
-    result = onnx_adapter._default_paddle_pipeline(**kwargs)
+    result = pipeline_session._default_paddle_pipeline(**kwargs)
     config = result["paddlex_config"]
     assert config["text_type"] == "general"
     detection = config["SubModules"]["TextDetection"]

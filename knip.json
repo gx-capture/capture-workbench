@@ -38,12 +38,21 @@
   ],
   "ignoreExportsUsedInFile": true,
   "ignoreDependencies": [
+    "@angular-devkit/build-angular",
     "@angular/cli",
     "@angular/language-service",
     "@nx/.*",
     "@spartan-ng/cli",
-    "@tauri-apps/cli"
+    "@tauri-apps/cli",
+    "angular-eslint",
+    "prettier"
   ],
+  "ignoreIssues": {
+    "packages/capture-runtime-client/src/private/generated-contracts.ts": [
+      "types",
+      "duplicates"
+    ]
+  },
   "postcss": {
     "config": ["apps/capture-workbench/.postcssrc.json"]
   },

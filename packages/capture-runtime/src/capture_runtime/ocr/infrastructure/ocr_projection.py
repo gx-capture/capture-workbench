@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from capture_runtime.constants import API_VERSION, RUNTIME_VERSION
 from capture_runtime.contracts import (
@@ -514,109 +514,178 @@ class OcrPipeline:
         if isinstance(observation, OcrPageInput):
             candidate = observation
         else:
-            text = getattr(observation, "text", None)
-            if not isinstance(text, str):
-                raise OcrProjectionError("OCR engine page text is invalid")
-            raw_regions = getattr(observation, "regions", None)
-            raw_boxes = getattr(observation, "boxes", None)
-            confidences: list[float] = []
-            boxes: list[OcrBoxInput] = []
-            if raw_regions is not None:
-                for region in raw_regions:
-                    region_text = getattr(region, "text", text)
-                    if not isinstance(region_text, str):
-                        raise OcrProjectionError("OCR region text is invalid")
-                    region_polygon = getattr(region, "polygon", None)
-                    if not region_polygon:
-                        region_polygon = getattr(region, "box", None)
-                    value = getattr(region, "confidence", None)
-                    normalized_confidence = self._confidence_or_none(value)
-                    if normalized_confidence is not None:
-                        confidences.append(normalized_confidence)
-                    if region_polygon:
-                        boxes.append(
-                            OcrBoxInput(
-                                polygon=_coerce_polygon(region_polygon),
-                                text=region_text.strip(),
-                                confidence=normalized_confidence,
-                            )
-                        )
-            elif raw_boxes is not None:
-                raw_region_confidences = getattr(observation, "region_confidences", ())
-                for index, value in enumerate(raw_boxes):
-                    normalized_value = value
-                    region_text = text
-                    region_confidence = (
-                        raw_region_confidences[index]
-                        if index < len(raw_region_confidences)
-                        else None
-                    )
-                    if isinstance(value, OcrBoxInput):
-                        normalized_value = value.polygon
-                        region_text = value.text
-                        region_confidence = value.confidence
-                    boxes.append(
-                        OcrBoxInput(
-                            polygon=_coerce_polygon(normalized_value, rectangle_is_size=True),
-                            text=region_text.strip(),
-                            confidence=self._confidence_or_none(region_confidence),
-                        )
-                    )
-            boxes_tuple = tuple(boxes)
-            # The adapter aggregate is intentionally ignored.  The canonical
-            # projection computes confidence from the normalized region scores
-            # in one place so every transport has identical semantics.
-            adapter_confidence = getattr(observation, "confidence", None)
-            if adapter_confidence is not None:
-                self._confidence_or_none(adapter_confidence)
-            region_confidences = tuple(confidences)
-            raw_region_confidences = getattr(observation, "region_confidences", None)
-            if raw_region_confidences is not None and not raw_regions:
-                normalized_confidences: list[float] = []
-                for value in raw_region_confidences:
-                    normalized = self._confidence_or_none(value)
-                    if normalized is not None:
-                        normalized_confidences.append(normalized)
-                region_confidences = tuple(normalized_confidences)
-            status = getattr(observation, "status", None)
-            if status is not None:
-                try:
-                    status = OcrPageStatus(status)
-                except ValueError as error:
-                    raise OcrProjectionError("OCR engine page status is invalid") from error
-            failure = getattr(observation, "failure", None)
-            observation_provenance = getattr(observation, "provenance", None)
-            if not isinstance(observation_provenance, OcrProvenance):
-                if any(hasattr(observation, name) for name in ("model", "digest", "device")):
-                    observation_provenance = self._builder.observation_provenance(observation)
-                elif provenance_override is not None:
-                    observation_provenance = provenance_override
-                else:
-                    observation_provenance = None
-            candidate = OcrPageInput(
-                page=getattr(observation, "page", expected.page),
-                text=text.strip(),
-                raster_width=expected.raster_width
-                if use_manifest_raster
-                else getattr(observation, "raster_width", expected.raster_width)
-                or expected.raster_width,
-                raster_height=expected.raster_height
-                if use_manifest_raster
-                else getattr(observation, "raster_height", expected.raster_height)
-                or expected.raster_height,
-                raster_scale=raster_scale_override
-                if raster_scale_override is not None
-                else expected.raster_scale
-                if use_manifest_raster
-                else getattr(observation, "raster_scale", expected.raster_scale)
-                or expected.raster_scale,
-                boxes=boxes_tuple,
-                region_confidences=region_confidences,
-                confidence=None,
-                status=status,
-                provenance=observation_provenance,
-                failure=failure,
+            candidate = self._page_from_observation(
+                expected,
+                observation,
+                use_manifest_raster=use_manifest_raster,
+                raster_scale_override=raster_scale_override,
+                provenance_override=provenance_override,
             )
+        return self._validate_normalized_page(candidate, expected, provenance_override)
+
+    def _page_from_observation(
+        self,
+        expected: OcrPageManifest,
+        observation: object,
+        *,
+        use_manifest_raster: bool,
+        raster_scale_override: float | None,
+        provenance_override: OcrProvenance | None,
+    ) -> OcrPageInput:
+        """Convert one engine observation into a page before the manifest check."""
+
+        text = getattr(observation, "text", None)
+        if not isinstance(text, str):
+            raise OcrProjectionError("OCR engine page text is invalid")
+        raw_regions = getattr(observation, "regions", None)
+        if raw_regions is not None:
+            boxes, region_confidences = self._region_boxes(raw_regions, text)
+        else:
+            raw_boxes = getattr(observation, "boxes", None)
+            if raw_boxes is None:
+                boxes = ()
+            else:
+                boxes = self._rectangle_boxes(
+                    raw_boxes,
+                    text,
+                    getattr(observation, "region_confidences", ()),
+                )
+            region_confidences = ()
+        # The adapter aggregate is intentionally ignored.  The canonical
+        # projection computes confidence from the normalized region scores
+        # in one place so every transport has identical semantics.
+        adapter_confidence = getattr(observation, "confidence", None)
+        if adapter_confidence is not None:
+            self._confidence_or_none(adapter_confidence)
+        raw_region_confidences = getattr(observation, "region_confidences", None)
+        if raw_region_confidences is not None and not raw_regions:
+            region_confidences = self._recorded_confidences(raw_region_confidences)
+        status = self._observation_status(getattr(observation, "status", None))
+        failure = getattr(observation, "failure", None)
+        provenance = self._provenance_from_observation(observation, provenance_override)
+        return OcrPageInput(
+            page=getattr(observation, "page", expected.page),
+            text=text.strip(),
+            raster_width=expected.raster_width
+            if use_manifest_raster
+            else getattr(observation, "raster_width", expected.raster_width)
+            or expected.raster_width,
+            raster_height=expected.raster_height
+            if use_manifest_raster
+            else getattr(observation, "raster_height", expected.raster_height)
+            or expected.raster_height,
+            raster_scale=raster_scale_override
+            if raster_scale_override is not None
+            else expected.raster_scale
+            if use_manifest_raster
+            else getattr(observation, "raster_scale", expected.raster_scale)
+            or expected.raster_scale,
+            boxes=boxes,
+            region_confidences=region_confidences,
+            confidence=None,
+            status=status,
+            provenance=provenance,
+            failure=failure,
+        )
+
+    def _region_boxes(
+        self,
+        regions: Any,
+        fallback_text: str,
+    ) -> tuple[tuple[OcrBoxInput, ...], tuple[float, ...]]:
+        """Boxes and scores from region polygons, or from a corner rectangle."""
+
+        boxes: list[OcrBoxInput] = []
+        confidences: list[float] = []
+        for region in regions:
+            region_text = getattr(region, "text", fallback_text)
+            if not isinstance(region_text, str):
+                raise OcrProjectionError("OCR region text is invalid")
+            region_polygon = getattr(region, "polygon", None)
+            if not region_polygon:
+                region_polygon = getattr(region, "box", None)
+            normalized_confidence = self._confidence_or_none(getattr(region, "confidence", None))
+            if normalized_confidence is not None:
+                confidences.append(normalized_confidence)
+            if region_polygon:
+                boxes.append(
+                    OcrBoxInput(
+                        polygon=_coerce_polygon(region_polygon),
+                        text=region_text.strip(),
+                        confidence=normalized_confidence,
+                    )
+                )
+        return tuple(boxes), tuple(confidences)
+
+    def _rectangle_boxes(
+        self,
+        raw_boxes: Any,
+        text: str,
+        raw_region_confidences: Any,
+    ) -> tuple[OcrBoxInput, ...]:
+        """Boxes from size rectangles, or from an already normalized box."""
+
+        boxes: list[OcrBoxInput] = []
+        for index, value in enumerate(raw_boxes):
+            normalized_value = value
+            region_text = text
+            region_confidence = (
+                raw_region_confidences[index] if index < len(raw_region_confidences) else None
+            )
+            if isinstance(value, OcrBoxInput):
+                normalized_value = value.polygon
+                region_text = value.text
+                region_confidence = value.confidence
+            boxes.append(
+                OcrBoxInput(
+                    polygon=_coerce_polygon(normalized_value, rectangle_is_size=True),
+                    text=region_text.strip(),
+                    confidence=self._confidence_or_none(region_confidence),
+                )
+            )
+        return tuple(boxes)
+
+    def _recorded_confidences(self, values: Any) -> tuple[float, ...]:
+        """Keep finite scores and drop missing ones."""
+
+        normalized_confidences: list[float] = []
+        for value in values:
+            normalized = self._confidence_or_none(value)
+            if normalized is not None:
+                normalized_confidences.append(normalized)
+        return tuple(normalized_confidences)
+
+    @staticmethod
+    def _observation_status(status: Any) -> OcrPageStatus | None:
+        if status is None:
+            return None
+        try:
+            return OcrPageStatus(status)
+        except ValueError as error:
+            raise OcrProjectionError("OCR engine page status is invalid") from error
+
+    def _provenance_from_observation(
+        self,
+        observation: object,
+        provenance_override: OcrProvenance | None,
+    ) -> OcrProvenance | None:
+        observation_provenance = getattr(observation, "provenance", None)
+        if isinstance(observation_provenance, OcrProvenance):
+            return observation_provenance
+        if any(hasattr(observation, name) for name in ("model", "digest", "device")):
+            return self._builder.observation_provenance(observation)
+        if provenance_override is not None:
+            return provenance_override
+        return None
+
+    def _validate_normalized_page(
+        self,
+        candidate: OcrPageInput,
+        expected: OcrPageManifest,
+        provenance_override: OcrProvenance | None,
+    ) -> OcrPageInput:
+        """Strip page text and require the page to match the manifest."""
+
         if candidate.text != candidate.text.strip():
             candidate = replace(candidate, text=candidate.text.strip())
         if (

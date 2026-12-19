@@ -27,34 +27,6 @@ const PACKAGE = 'capture_runtime_client';
 
 type JsonRecord = Record<string, unknown>;
 
-export type PythonCandidateIndexManifest = {
-  readonly schemaVersion: '1';
-  readonly candidateKind: 'python-candidate-index';
-  readonly packageName: typeof PROJECT;
-  readonly packageCandidateKind: string;
-  readonly packageCandidateSchemaVersion: string;
-  readonly packageCandidateManifestSha256: string;
-  readonly packageCandidateId: string;
-  readonly runtimeCandidateKind: string;
-  readonly runtimeCandidateSchemaVersion: string;
-  readonly runtimeCandidateManifestSha256: string;
-  readonly runtimeCandidateId: string;
-  readonly releaseVersion: string;
-  readonly sourceCommit: string;
-  readonly contractSetSha256: string;
-  readonly distributions: readonly {
-    readonly filename: string;
-    readonly bytes: number;
-    readonly sha256: string;
-  }[];
-  readonly indexFiles: readonly {
-    readonly path: string;
-    readonly bytes: number;
-    readonly sha256: string;
-  }[];
-  readonly candidateId: string;
-};
-
 export type PythonCandidateIndexInput = {
   readonly packageCandidate: string;
   readonly runtimeCandidate: string;
