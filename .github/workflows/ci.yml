@@ -57,25 +57,76 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.event_name, github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Only main runs the full verification: the four jobs after `checks`, which
-# also build the packages, engine workers, installer (including the release-mode
-# installed smoke), and desktop product and run the reference flow. They are
-# independent and run in parallel; a release candidate requires the whole push
-# run to succeed on main (tools/verify-main-ci.ts). A docs-only commit on main
-# gets no run, so dispatch candidates at the latest commit that changed code.
-# Pull requests run only `checks`, and `workflow_dispatch` runs only `installer`
-# as a branch pre-flight.
+# Only main runs the full verification: the four push jobs below the two
+# pull-request jobs, which also build the packages, engine workers, installer
+# (including the release-mode installed smoke), and desktop product and run the
+# reference flow. They are independent and run in parallel; a release candidate
+# requires the whole push run to succeed on main (tools/verify-main-ci.ts). A
+# docs-only commit on main gets no run, so dispatch candidates at the latest
+# commit that changed code. Pull requests run only `checks` and
+# `workspace-gates`, side by side, and `workflow_dispatch` runs only
+# `installer` as a branch pre-flight.
 jobs:
   # Pull requests: lint, type checks, and unit tests of the projects a change
   # affects, and the Workbench production bundle check (with the Workbench
   # build it needs, about 20 s) when the Workbench is affected; the installer
-  # build runs the same check. Contract, architecture, dead-code and complexity
-  # gates cover the whole workspace; the complexity gate's Clippy part runs
-  # only when the pull request changes a Rust input (see its step), without
-  # building the installer. The text-only test report warns on changed tests
-  # and does not fail the job. Packaging, engine workers, the desktop product
-  # and the reference flow run on main, where failures in those jobs surface.
+  # build runs the same check. The whole-workspace gates run beside this job in
+  # `workspace-gates`. Packaging, engine workers, the desktop product and the
+  # reference flow run on main, where failures in those jobs surface.
   checks:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Install Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install uv and Python 3.13
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          python-version: '3.13'
+          enable-cache: true
+
+      - name: Prepare Rust target
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup target add x86_64-pc-windows-msvc
+
+      - name: Install workspace dependencies
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+
+      # The same targets and exclusions as `verify:affected` in package.json;
+      # tools/affected-projects.test.ts fails when the two lists differ.
+      - name: Check affected projects
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          pnpm nx affected -t "classify-release-model-mode,python-version-check,typecheck,test,cargo-fmt-check,typecheck-scripts,test-scripts,test-deterministic-runtime,fake-runtime-routes,release-version-typecheck,python-candidate-index-typecheck,release-version-test,release-candidate-test,contract-impact-test,release-contract-test,consumer-gate-test,promotion-evidence-test,promotion-registry-test,release-manifest-test,release-index-test,python-candidate-index-test,production-bundle-check" --base=origin/main --head=HEAD --parallel=1
+          pnpm nx affected -t lint --exclude=capture-tools --base=origin/main --head=HEAD --parallel=1
+          pnpm nx affected -t cargo-test --exclude=capture-workbench-desktop --base=origin/main --head=HEAD --parallel=1
+
+  # Pull requests: the contract, architecture, dead-code, pinned-value,
+  # retired-name, and code size and complexity gates over the whole workspace,
+  # in parallel with `checks` (no `needs`) so neither waits for the other.
+  # The complexity gate's Clippy part runs only when the pull request changes a
+  # Rust input (see its step). The text-only test report warns on changed tests
+  # and does not fail the job.
+  workspace-gates:
     if: github.event_name == 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 60
@@ -122,17 +173,6 @@ jobs:
           # runs on every pull request, not only when capture-workbench-ui is affected.
           pnpm nx run capture-workbench-ui:async-boundary-check
 
-      # The same targets and exclusions as `verify:affected` in package.json;
-      # tools/affected-projects.test.ts fails when the two lists differ.
-      - name: Check affected projects
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          pnpm nx affected -t "classify-release-model-mode,python-version-check,typecheck,test,cargo-fmt-check,typecheck-scripts,test-scripts,test-deterministic-runtime,fake-runtime-routes,release-version-typecheck,python-candidate-index-typecheck,release-version-test,release-candidate-test,contract-impact-test,release-contract-test,consumer-gate-test,promotion-evidence-test,promotion-registry-test,release-manifest-test,release-index-test,python-candidate-index-test,production-bundle-check" --base=origin/main --head=HEAD --parallel=1
-          pnpm nx affected -t lint --exclude=capture-tools --base=origin/main --head=HEAD --parallel=1
-          pnpm nx affected -t cargo-test --exclude=capture-workbench-desktop --base=origin/main --head=HEAD --parallel=1
-
       # knip (TypeScript) and vulture (Python) dead-code ratchet. --ci also
       # fails when a baseline entry is gone, so the baseline only shrinks.
       - name: Dead-code gate
@@ -144,7 +184,7 @@ jobs:
       # findings: Rust sources, manifests, lockfiles, Cargo (`.cargo/config.toml`,
       # `.cargo/config`), Clippy or toolchain configuration, the gate itself or
       # this workflow. ESLint and Ruff always run. The gate decides from
-      # `git diff origin/main...HEAD`, the base of the `nx affected` lines above.
+      # `git diff origin/main...HEAD`, the base of the `nx affected` lines in `checks`.
       - name: Code size and complexity gate
         shell: pwsh
         run: node tools/code-complexity-gate.ts --ci --clippy-when-changed-since origin/main
