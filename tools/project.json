@@ -127,7 +127,7 @@
       "executor": "nx:run-commands",
       "inputs": ["default", "^default", "toolingCorpus"],
       "options": {
-        "command": "node --test tools/consumer-gate.test.ts tools/release/evidence-values.test.ts"
+        "command": "node --test tools/consumer-gate.test.ts tools/run-consumer-gates.test.ts tools/release/evidence-values.test.ts"
       }
     },
     "promotion-evidence-test": {
