@@ -84,6 +84,20 @@ jobs:
           NODE_AUTH_TOKEN: ${{ github.token }}
         run: pnpm install --frozen-lockfile
 
+      # Fail before the long build when the package run is the wrong run or
+      # has already failed; a package run still in progress passes.
+      - name: Check the Package Candidate run before the build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          node tools/await-package-candidate-run.ts --mode check `
+            --repository "$env:GITHUB_REPOSITORY" `
+            --run-id '${{ inputs.package_candidate_run_id }}' `
+            --source-commit '${{ inputs.commit_sha }}'
+
       - name: Verify requested model mode
         shell: pwsh
         env:
@@ -121,10 +135,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          node tools/await-package-candidate-run.ts `
+          $acceptedRun = Join-Path $env:RUNNER_TEMP 'package-candidate-run.json'
+          node tools/await-package-candidate-run.ts --mode wait `
             --repository "$env:GITHUB_REPOSITORY" `
             --run-id '${{ inputs.package_candidate_run_id }}' `
-            --source-commit '${{ inputs.commit_sha }}'
+            --source-commit '${{ inputs.commit_sha }}' > $acceptedRun
+          $accepted = Get-Content $acceptedRun -Raw | ConvertFrom-Json
+          "PACKAGE_CANDIDATE_RUN_ATTEMPT=$($accepted.runAttempt)" >> $env:GITHUB_ENV
 
       - name: Download the exact Package Candidate
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -133,6 +150,21 @@ jobs:
           run-id: ${{ inputs.package_candidate_run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/package-candidate
+
+      # A re-run of the package run after the wait would leave the downloaded
+      # bytes bound to a run that is no longer this successful attempt.
+      - name: Confirm the accepted Package Candidate attempt after the download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          node tools/await-package-candidate-run.ts --mode confirm `
+            --repository "$env:GITHUB_REPOSITORY" `
+            --run-id '${{ inputs.package_candidate_run_id }}' `
+            --source-commit '${{ inputs.commit_sha }}' `
+            --run-attempt "$env:PACKAGE_CANDIDATE_RUN_ATTEMPT"
 
       - name: Verify Package Candidate identity
         shell: pwsh

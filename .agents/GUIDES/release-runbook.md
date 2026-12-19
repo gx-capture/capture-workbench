@@ -1217,17 +1217,33 @@ Candidate checksums stay inside the candidate artifact and are not release asset
 3. For releases that change speech recognition, run the
    [comparison with the last release](verification-evidence.md#verification)
    before dispatching candidates. Dispatch `package-candidate.yml` for the
-   exact commit, read its run ID (`gh run list --workflow
-   package-candidate.yml --limit 1 --json databaseId,headSha`), and dispatch
-   `runtime-candidate.yml` at once with that `package_candidate_run_id`; the
-   package run may still be running. The runtime build does not read the
-   package bytes: only before assembly does the runtime job wait for the
-   package run, accept it only as a successful dispatched
-   `package-candidate.yml` run whose head commit is `commit_sha`, download and
-   verify its artifact (`verify-package-candidate.ts --require-evidence`), and
-   bind that `candidateId` and manifest SHA-256 into the runtime candidate. A
-   failed package run fails the runtime candidate; dispatch both again. The
-   runtime run's job summary lists the run ID, `candidateId` and
+   exact commit and find the run that dispatch created: the newest listed run
+   can still be an older one until GitHub lists the new run, so take only a
+   run newer than every run before the dispatch, dispatched on the source
+   commit, and stop if there is more than one:
+
+   ```bash
+   sha=<release-source commit>; version=<version>
+   before="$(gh run list --workflow package-candidate.yml --limit 50 --json databaseId --jq 'map(.databaseId) | max // 0')"
+   gh workflow run package-candidate.yml --ref main -f version="$version" -f commit_sha="$sha"
+   until package_runs="$(gh run list --workflow package-candidate.yml --event workflow_dispatch --commit "$sha" --limit 20 --json databaseId,headSha,event \
+       --jq "map(select(.databaseId > $before and .headSha == \"$sha\" and .event == \"workflow_dispatch\") | .databaseId) | join(\" \")")" &&
+     [ -n "$package_runs" ]; do sleep 5; done
+   [ "$(wc -w <<< "$package_runs")" -eq 1 ] && echo "package_candidate_run_id=$package_runs"
+   ```
+
+   Then dispatch `runtime-candidate.yml` at once with that
+   `package_candidate_run_id`; the package run may still be running. Before
+   its build the runtime job refuses a run that is not a dispatched
+   `package-candidate.yml` run on `commit_sha` or that has already failed. The
+   runtime build does not read the package bytes: only before assembly does
+   the runtime job wait for the package run to succeed, download its artifact,
+   confirm that the run is still the successful attempt it waited for (a
+   re-run fails the runtime candidate), verify the artifact
+   (`verify-package-candidate.ts --require-evidence`), and bind that
+   `candidateId` and manifest SHA-256 into the runtime candidate. A failed
+   package run fails the runtime candidate; dispatch both again. The runtime
+   run's job summary lists the run ID, `candidateId` and
    `candidate-manifest.json` SHA-256 of both candidates: record them.
 4. As soon as the runtime candidate has succeeded, dispatch
    `release-candidate.yml` with both candidates' values and the

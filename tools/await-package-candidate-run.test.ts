@@ -3,6 +3,9 @@ import test from 'node:test';
 
 import {
   awaitPackageCandidateRun,
+  checkPackageCandidateRun,
+  confirmPackageCandidateRun,
+  parseCommandLine,
   type PackageCandidateRun,
   type PackageCandidateRunClient,
 } from './await-package-candidate-run.ts';
@@ -21,6 +24,7 @@ function run(
     status: 'completed',
     conclusion: 'success',
     head_sha: sourceCommit,
+    run_attempt: 1,
     ...overrides,
   };
 }
@@ -73,6 +77,7 @@ test('waits for a running package candidate and accepts its success', () => {
   const result = awaitPackageCandidateRun(options(), client);
   assert.deepEqual(result, {
     runId,
+    runAttempt: 1,
     sourceCommit,
     workflowPath: '.github/workflows/package-candidate.yml',
     conclusion: 'success',
@@ -160,4 +165,133 @@ test('rejects malformed arguments before reading the run', () => {
     /positive numbers/u,
   );
   assert.equal(client.reads(), 0);
+});
+
+test('reports the attempt it accepted', () => {
+  const result = awaitPackageCandidateRun(
+    options(),
+    scripted([run({ run_attempt: 2 })]),
+  );
+  assert.equal(result.runAttempt, 2);
+  assert.throws(
+    () =>
+      awaitPackageCandidateRun(
+        options(),
+        scripted([run({ run_attempt: undefined })]),
+      ),
+    /no valid run attempt/u,
+  );
+});
+
+test('the check before the build passes a running or successful run and stops a failed one', () => {
+  const target = { repository, runId, sourceCommit };
+  for (const status of ['queued', 'in_progress']) {
+    const client = scripted([run({ status, conclusion: null })]);
+    assert.deepEqual(checkPackageCandidateRun(target, client), {
+      runId,
+      status,
+    });
+    assert.equal(client.reads(), 1);
+  }
+  assert.equal(
+    checkPackageCandidateRun(target, scripted([run()])).status,
+    'completed',
+  );
+  assert.throws(
+    () =>
+      checkPackageCandidateRun(
+        target,
+        scripted([run({ conclusion: 'failure' })]),
+      ),
+    /concluded failure/u,
+  );
+  assert.throws(
+    () =>
+      checkPackageCandidateRun(
+        target,
+        scripted([
+          run({
+            status: 'in_progress',
+            conclusion: null,
+            head_sha: 'c'.repeat(40),
+          }),
+        ]),
+      ),
+    /not a dispatched Release Package Candidate run/u,
+  );
+});
+
+test('the confirmation after the download refuses a re-run or a changed conclusion', () => {
+  const target = { repository, runId, sourceCommit, runAttempt: 1 };
+  assert.equal(
+    confirmPackageCandidateRun(target, scripted([run()])).runAttempt,
+    1,
+  );
+  for (const changed of [
+    run({ run_attempt: 2 }),
+    run({ run_attempt: 2, status: 'in_progress', conclusion: null }),
+  ]) {
+    assert.throws(
+      () => confirmPackageCandidateRun(target, scripted([changed])),
+      /changed after attempt 1 was accepted/u,
+    );
+  }
+  assert.throws(
+    () =>
+      confirmPackageCandidateRun(
+        target,
+        scripted([run({ run_attempt: 2, conclusion: 'failure' })]),
+      ),
+    /concluded failure/u,
+  );
+});
+
+test('the command line accepts only the flags of its mode', () => {
+  const common = [
+    '--repository',
+    repository,
+    '--run-id',
+    String(runId),
+    '--source-commit',
+    sourceCommit,
+  ];
+  assert.deepEqual(parseCommandLine(['--mode', 'check', ...common]), {
+    mode: 'check',
+    repository,
+    runId,
+    sourceCommit,
+  });
+  assert.deepEqual(
+    parseCommandLine(['--mode', 'wait', ...common, '--timeout-seconds', '60']),
+    {
+      mode: 'wait',
+      repository,
+      runId,
+      sourceCommit,
+      timeoutMs: 60_000,
+      intervalMs: 20_000,
+    },
+  );
+  assert.equal(
+    parseCommandLine(['--mode', 'confirm', ...common, '--run-attempt', '3'])
+      .mode,
+    'confirm',
+  );
+  const refused: readonly (readonly string[])[] = [
+    common,
+    ['--mode', 'poll', ...common],
+    ['--mode', 'check', ...common, '--run-attempt', '1'],
+    ['--mode', 'check', ...common, '--verbose', 'yes'],
+    ['--mode', 'confirm', ...common],
+    ['--mode', 'check', ...common.slice(0, 4)],
+    ['--mode', 'check', ...common, '--run-id', '7'],
+    ['--mode', 'check', ...common.slice(0, 3), '0x10', ...common.slice(4)],
+    ['--mode', 'check', ...common.slice(0, 3), ' 42 ', ...common.slice(4)],
+    ['--mode', 'check', ...common.slice(0, 3), '0', ...common.slice(4)],
+    ['--mode', 'check', '--repository', 'repos/x/y', ...common.slice(2)],
+    ['--mode', 'wait', ...common, '--interval-seconds', '1.5'],
+  ];
+  for (const args of refused) {
+    assert.throws(() => parseCommandLine(args), Error, args.join(' '));
+  }
 });
