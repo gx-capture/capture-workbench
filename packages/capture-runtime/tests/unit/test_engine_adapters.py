@@ -29,7 +29,7 @@ from capture_runtime.capture.infrastructure.capture_extraction import (
 )
 from capture_runtime.clock import SystemClock
 from capture_runtime.config import ExtractionRuntimeConfig, OllamaRuntimeConfig, RuntimeSettings
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureSource,
@@ -114,6 +114,7 @@ class _StaticGpuProbe:
 
 def _cpu_plan() -> OcrExecutionPlan:
     selection = OcrComputePlan(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256="a" * 64,
         worker_sha256="b" * 64,
         capability_probe=_StaticGpuProbe(OcrGpuCapabilitySnapshot()),
@@ -137,6 +138,7 @@ def _gpu_plan_kwargs() -> dict[str, object]:
         assessment="positive-usable",
     )
     selection = OcrComputePlan(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256="a" * 64,
         worker_sha256="b" * 64,
         capability_probe=_StaticGpuProbe(
@@ -3403,6 +3405,7 @@ def test_worker_releases_incompatible_pipeline_before_replacement(
         "modelPath": str(tmp_path / "ocr"),
         "sourcePath": str(source),
         "mediaType": "image/png",
+        "runtimeVersion": RUNTIME_VERSION,
         "options": {
             "computePlan": plan.to_dict(),
             "maxImagePixels": 100,
@@ -3503,6 +3506,7 @@ def test_worker_closes_a_pipeline_it_does_not_retain(
         "modelPath": str(tmp_path / "ocr"),
         "sourcePath": str(source),
         "mediaType": "image/png",
+        "runtimeVersion": RUNTIME_VERSION,
         "options": {
             "computePlan": plan.to_dict(),
             "maxImagePixels": 100,

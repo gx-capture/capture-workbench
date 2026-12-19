@@ -9,6 +9,11 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
+# Versions the JSON-lines envelope only (protocolVersion, requestId, operation or
+# kind, payload). Each operation's payload is checked by exact key set on both
+# sides, and a runtime only runs the worker whose archive digest its catalog
+# names, so a payload change does not bump this: a worker reused across releases
+# is byte-identical, built from the same payload schema (#579).
 WORKER_PROTOCOL_VERSION = "1"
 MAX_WORKER_INPUT_BYTES = 64 * 1024
 MAX_WORKER_OUTPUT_BYTES = 8 * 1024 * 1024

@@ -25,8 +25,8 @@ import capture_runtime.contracts as contracts
 from capture_runtime.constants import (
     API_VERSION,
     CAPTURE_DOCUMENT_SCHEMA_VERSION,
-    RUNTIME_VERSION,
 )
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contract_set import canonical_json_bytes, default_contract_bundle
 from capture_runtime.release import (
     CAPTURE_DOCUMENT_SCHEMA_ID,

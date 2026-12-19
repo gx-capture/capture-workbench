@@ -13,7 +13,7 @@ import capture_runtime.ocr.infrastructure.ocr_execution_proof as ocr_execution_p
 import capture_runtime.workers.ocr_main as ocr_main
 from capture_runtime.capture.infrastructure.capture_worker_client import WorkerClient
 from capture_runtime.config import sanitized_child_environment
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import OcrProvenance
 from capture_runtime.ocr.infrastructure.ocr_execution_evidence import (
     OcrExecutionEvidence,
@@ -69,6 +69,7 @@ class _Probe:
 
 def _selection():
     selection = OcrComputePlan(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256=SHA,
         worker_sha256="b" * 64,
         capability_probe=_Probe(),
@@ -277,6 +278,7 @@ def test_failed_worker_capture_does_not_record_a_success_proof(
             "modelPath": str(model_path),
             "sourcePath": str(source_path),
             "mediaType": "application/pdf",
+            "runtimeVersion": RUNTIME_VERSION,
             "options": {
                 "computePlan": _selection().execution_plan.to_dict(),
                 "maxPages": 2,

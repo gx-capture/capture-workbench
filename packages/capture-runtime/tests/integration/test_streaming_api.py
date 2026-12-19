@@ -30,6 +30,7 @@ from capture_runtime.capture.infrastructure.source_sniffing import SniffedSource
 from capture_runtime.capture.infrastructure.streaming_repository import StreamingRecordNotFoundError
 from capture_runtime.clock import SystemClock
 from capture_runtime.config import RuntimeSettings
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contract_set import SCHEMA_DIALECT
 from capture_runtime.contracts import (
     CaptureBlock,
@@ -467,7 +468,7 @@ class _HostProofExtractor:
             device="directml",
         )
         projection = (
-            OcrPipeline().build(
+            OcrPipeline(runtime_version=RUNTIME_VERSION).build(
                 capture_id=source.sha256,
                 source=source,
                 provenance=engine,
@@ -1051,7 +1052,7 @@ def test_authenticated_ocr_route_returns_ordered_page_projection(client: TestCli
         digest="sha256:" + "c" * 64,
         device="directml",
     )
-    projection = OcrPipeline().build(
+    projection = OcrPipeline(runtime_version=RUNTIME_VERSION).build(
         capture_id=capture_id,
         source=operation.source,
         provenance=engine,
@@ -1134,7 +1135,7 @@ def test_failed_recording_has_no_ocr_projection_and_keeps_an_old_one(
 
     # A 0.10.x runtime wrote a failed projection for a recording; it stays as it was.
     operation = repository.get_capture(capture_id)
-    old = OcrPipeline().failed(
+    old = OcrPipeline(runtime_version=RUNTIME_VERSION).failed(
         capture_id=capture_id,
         source=operation.source,
         failure=OperationFailure(code="progressive_failed", message="Old failure."),
@@ -1156,7 +1157,7 @@ def test_historical_document_failure_reads_its_current_code(client: TestClient) 
     )
     directory = repository.root / "captures" / capture_id
     operation = repository.get_capture(capture_id)
-    old = OcrPipeline().failed(
+    old = OcrPipeline(runtime_version=RUNTIME_VERSION).failed(
         capture_id=capture_id,
         source=operation.source,
         failure=OperationFailure(code="extraction_failed", message="Capture extraction failed."),
@@ -1240,7 +1241,7 @@ def test_a_0_11_ocr_capture_without_text_reads_as_an_extraction_failure(
     )
     repository = client.app.state.streaming_repository
     operation = repository.get_capture(capture_id)
-    projection = OcrPipeline().failed(
+    projection = OcrPipeline(runtime_version=RUNTIME_VERSION).failed(
         capture_id=capture_id,
         source=operation.source,
         failure=current_failure,
@@ -1383,7 +1384,7 @@ def test_worker_failure_persists_complete_ocr_projection_before_get_route(
                 stage="extraction",
                 retryable=True,
             )
-            projection = OcrPipeline().failed(
+            projection = OcrPipeline(runtime_version=RUNTIME_VERSION).failed(
                 capture_id=capture_source.sha256,
                 source=capture_source,
                 provenance=CaptureEngine(
@@ -1563,7 +1564,7 @@ def test_runtime_completion_publishes_only_after_successful_completion(
                 extraction_engine=engine,
                 created_at=datetime.now(UTC),
             )
-            projection = OcrPipeline().build(
+            projection = OcrPipeline(runtime_version=RUNTIME_VERSION).build(
                 capture_id=source.sha256,
                 source=source,
                 provenance=engine,
@@ -1736,7 +1737,7 @@ def test_failed_host_ocr_never_publishes_success_execution_proof(client: TestCli
                 stage="extraction",
                 retryable=True,
             )
-            projection = OcrPipeline().failed(
+            projection = OcrPipeline(runtime_version=RUNTIME_VERSION).failed(
                 capture_id=capture_source.sha256,
                 source=capture_source,
                 provenance=CaptureEngine(
@@ -2179,7 +2180,7 @@ def test_streaming_service_persists_all_empty_ocr_projection_as_completed(
     repository = client.app.state.streaming_repository
     operation = repository.get_capture(capture_id)
     assert operation.source is not None
-    projection = OcrPipeline().build(
+    projection = OcrPipeline(runtime_version=RUNTIME_VERSION).build(
         capture_id=capture_id,
         source=operation.source,
         provenance=CaptureEngine(
@@ -2395,7 +2396,7 @@ def test_streaming_api_processes_pdf_ocr_through_the_same_v2_sse_lifecycle(
     raw = RawCapture.model_validate(result.json()["raw"])
     repository.write_ocr_projection(
         capture_id,
-        OcrPipeline().build(
+        OcrPipeline(runtime_version=RUNTIME_VERSION).build(
             capture_id=capture_id,
             source=raw.source,
             provenance=CaptureEngine(

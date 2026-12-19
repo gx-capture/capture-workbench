@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 import capture_runtime.workers.diarization_main as diarization_main
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.diarization.infrastructure.speaker_diarization import (
     DIARIZATION_REQUIRED_FILES,
     SpeakerDiarizationResult,

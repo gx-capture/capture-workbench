@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 import capture_runtime.contracts as contracts
 from capture_runtime import _contract_set_bundle as _bundle_support
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.problem_registry import (
     DEFAULT_FAILURE_CODE_REGISTRY,
     DEFAULT_PROBLEM_REGISTRY,

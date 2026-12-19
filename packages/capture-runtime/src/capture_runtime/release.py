@@ -14,8 +14,8 @@ from capture_runtime.artifact_parts import JoinedParts, archive_parts
 from capture_runtime.constants import (
     API_VERSION,
     CAPTURE_DOCUMENT_SCHEMA_VERSION,
-    RUNTIME_VERSION,
 )
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import CaptureDocument
 
 if TYPE_CHECKING:

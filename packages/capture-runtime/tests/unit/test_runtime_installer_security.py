@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 import capture_runtime.provisioning.infrastructure.engine_installation as engine_installation
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.provisioning.infrastructure._engine_installation_download import (
     NetworkOutageRetry,
 )

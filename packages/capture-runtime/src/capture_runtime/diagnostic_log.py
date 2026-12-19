@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Lock
 from typing import get_args, override
 
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import CaptureRequirementId, CaptureSourceKind, CaptureStatus
 from capture_runtime.worker_process import WorkerFailureClass, WorkerFailureDiagnostics
 from capture_runtime.worker_stage_policy import (

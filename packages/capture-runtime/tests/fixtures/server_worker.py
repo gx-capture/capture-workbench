@@ -22,6 +22,7 @@ def handle(
     if request.operation == "preflight":
         return {
             "contractSetSha256": request.payload["contractSetSha256"],
+            "runtimeVersion": request.payload["runtimeVersion"],
             "mode": "gpu",
             "adapterClass": "dedicated",
             "userNoticeRequired": False,

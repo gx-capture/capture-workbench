@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from capture_runtime import gpu_inventory as native
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import OcrComputeMode
 from capture_runtime.ocr.infrastructure.ocr_preflight import (
     NativeOcrGpuCapabilityProbe,
@@ -140,6 +141,7 @@ def test_complete_empty_inventory_supports_ocr_cpu_fallback(
 
     assert native.read_gpu_inventory() == native.GpuInventory(complete=True)
     decision = OcrComputePreflight(
+        runtime_version=RUNTIME_VERSION,
         contract_set_sha256="a" * 64,
         capability_probe=NativeOcrGpuCapabilityProbe(
             provider_resolver=lambda: ("DmlExecutionProvider",),

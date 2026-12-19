@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 import capture_runtime.ocr.infrastructure.ocr_projection as ocr_projection_module
 from capture_runtime.capture.infrastructure.capture_extraction import CaptureExtractionOutcome
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureOcrProjection,
@@ -85,7 +85,7 @@ def _normalized_page(
 ) -> OcrPageInput:
     # None means "use the resolved engine". A test that must pass no override
     # calls OcrPipeline._normalize_observation directly.
-    return OcrPipeline()._normalize_observation(
+    return OcrPipeline(runtime_version=RUNTIME_VERSION)._normalize_observation(
         _page_manifest() if expected is None else expected,
         observation,
         use_manifest_raster=use_manifest_raster,
@@ -371,7 +371,7 @@ def test_pipeline_interface_accepts_source_manifest_and_engine_port() -> None:
         )
     )
 
-    projection = OcrPipeline().extract(
+    projection = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         OcrRequest(
             capture_id="capture-pipeline",
             source=_source(),
@@ -445,7 +445,7 @@ def test_canonical_request_accepts_explicit_manifest_scope() -> None:
             )
             return OcrEngineRun(pages=pages, provenance=_engine())
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(manifest, progress, lambda: False, page_scope=(1, 2)),
         ScopedEngine(),
     )
@@ -476,7 +476,7 @@ def test_canonical_request_rejects_scope_before_engine_or_progress(
             raise AssertionError("invalid page scope must stop before the engine")
 
     with pytest.raises(OcrProjectionError, match="page scope"):
-        OcrPipeline().extract(
+        OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
             _streaming_request(
                 manifest,
                 progress,
@@ -502,7 +502,7 @@ def test_canonical_request_cancellation_stops_before_engine_or_progress() -> Non
             raise AssertionError("pre-cancelled request must stop before the engine")
 
     with pytest.raises(InterruptedError):
-        OcrPipeline().extract(
+        OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
             _streaming_request(manifest, progress, lambda: True),
             NeverEngine(),
         )
@@ -549,7 +549,7 @@ def test_public_extract_rejects_malformed_manifest_before_engine_or_progress(
             engine_calls += 1
             raise AssertionError("invalid manifest must stop before the engine")
 
-    pipeline = OcrPipeline()
+    pipeline = OcrPipeline(runtime_version=RUNTIME_VERSION)
     request = OcrRequest(
         capture_id="capture-malformed-manifest",
         source=_source(),
@@ -570,7 +570,7 @@ def test_public_extract_rejects_malformed_manifest_before_engine_or_progress(
 def test_extract_requires_positional_request_and_engine() -> None:
     manifest = (OcrPageManifest(page=1, raster_width=640, raster_height=480, raster_scale=1),)
     request = _streaming_request(manifest, [], lambda: False)
-    pipeline = OcrPipeline()
+    pipeline = OcrPipeline(runtime_version=RUNTIME_VERSION)
 
     with pytest.raises(TypeError):
         pipeline.extract(request, object(), warnings=())
@@ -609,7 +609,7 @@ def test_canonical_execution_stops_before_second_page_after_cancellation() -> No
             raise AssertionError("second page recognition must not start")
 
     with pytest.raises(InterruptedError):
-        OcrPipeline().extract(
+        OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
             _streaming_request(manifest, progress, lambda: cancelled),
             StreamingEngine(),
         )
@@ -666,7 +666,7 @@ def test_canonical_execution_emits_failed_page_and_no_success_on_provenance_chan
                 raise
             raise AssertionError("provenance drift must fail")
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(manifest, progress, lambda: False),
         ChangingEngine(),
     )
@@ -712,7 +712,7 @@ def test_canonical_execution_keeps_empty_pages_and_returns_typed_no_text_outcome
             )
             return OcrEngineRun(pages=pages, provenance=_engine())
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(manifest, progress, lambda: False),
         EmptyEngine(),
     )
@@ -739,7 +739,7 @@ def test_canonical_execution_emits_no_progress_before_early_dml_failure() -> Non
         def recognize(self, _request: OcrEngineRequest) -> OcrEngineRun:
             raise OcrEngineFailure(kind="unavailable")
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(manifest, progress, lambda: False),
         UnavailableEngine(),
     )
@@ -780,7 +780,7 @@ def test_private_execution_rejects_out_of_order_or_duplicate_pages(
                 )
             return OcrEngineRun(pages=tuple(pages), provenance=_engine())
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(manifest, progress, lambda: False),
         InvalidOrderEngine(),
     )
@@ -812,7 +812,7 @@ def test_polygon_round_trip_preserves_each_predictor_point_in_wire_order() -> No
         raster_scale=1,
         provenance=_engine(),
     )
-    pipeline = OcrPipeline()
+    pipeline = OcrPipeline(runtime_version=RUNTIME_VERSION)
     manifest = (OcrPageManifest(page=1, raster_width=120, raster_height=80, raster_scale=1),)
     progress: list[dict[str, object]] = []
 
@@ -866,7 +866,7 @@ def test_pipeline_rejects_polygon_outside_manifest_raster() -> None:
             request.observe(manifest[0], observation, _engine())
             raise AssertionError("invalid polygon must fail during observation")
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(manifest, progress, lambda: False),
         InvalidPolygonEngine(),
     )
@@ -879,7 +879,7 @@ def test_pipeline_rejects_polygon_outside_manifest_raster() -> None:
 
 
 def test_public_pipeline_boundary_retired_helpers_are_absent() -> None:
-    pipeline = OcrPipeline()
+    pipeline = OcrPipeline(runtime_version=RUNTIME_VERSION)
 
     for helper in ("normalize_observation", "serialize_page", "failed_page"):
         assert not hasattr(pipeline, helper)
@@ -892,7 +892,7 @@ def test_pipeline_failure_keeps_a_readable_typed_projection() -> None:
         def recognize(self, _request: OcrEngineRequest) -> OcrEngineRun:
             raise OcrEngineFailure(kind="worker")
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         OcrRequest(
             capture_id="capture-failure",
             source=_source(),
@@ -937,7 +937,7 @@ def test_invalid_model_digest_fails_closed_with_unavailable_provenance() -> None
                 ),
             )
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         OcrRequest(
             capture_id="capture-invalid-model-digest",
             source=_source(),
@@ -969,7 +969,7 @@ def test_all_empty_terminal_projection_completes() -> None:
         )
     )
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         OcrRequest(
             capture_id="capture-empty",
             source=_source(),
@@ -1022,7 +1022,7 @@ def test_worker_failure_preserves_only_trusted_completed_pages() -> None:
                 completed_pages=completed_pages,
             )
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         OcrRequest(
             capture_id="capture-protocol",
             source=_source(),
@@ -1060,7 +1060,7 @@ def test_pipeline_rejects_box_outside_raw_raster_as_typed_failure() -> None:
         )
     )
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         OcrRequest(
             capture_id="capture-box",
             source=_source(),
@@ -1081,7 +1081,7 @@ def test_pipeline_rejects_box_outside_raw_raster_as_typed_failure() -> None:
 
 def test_pipeline_requires_a_nonempty_ordered_manifest() -> None:
     with pytest.raises(OcrProjectionError, match="complete and ordered"):
-        OcrPipeline().extract(
+        OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
             OcrRequest(
                 capture_id="capture-no-pages",
                 source=_source(),
@@ -1155,7 +1155,7 @@ def test_canonical_request_keeps_source_page_numbers_of_a_non_contiguous_selecti
             )
             return OcrEngineRun(pages=pages, provenance=_engine())
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(manifest, progress, lambda: False, page_scope=selection),
         SourcePageEngine(),
     )
@@ -1189,7 +1189,7 @@ def test_worker_failure_of_a_selection_keeps_trusted_pages_by_source_number() ->
                 ),
             )
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         OcrRequest(
             capture_id="capture-selection-protocol",
             source=_source(),
@@ -1214,7 +1214,7 @@ def test_pipeline_rejects_a_manifest_that_is_not_ascending_source_pages(
     pages: tuple[int, ...],
 ) -> None:
     with pytest.raises(OcrProjectionError, match="complete and ordered"):
-        OcrPipeline().extract(
+        OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
             OcrRequest(
                 capture_id="capture-unordered-selection",
                 source=_source(),
@@ -1248,7 +1248,7 @@ def test_engine_page_out_of_selection_order_is_a_typed_protocol_failure() -> Non
             )
             return OcrEngineRun(pages=(page,), provenance=_engine())
 
-    outcome = OcrPipeline().extract(
+    outcome = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request(manifest, progress, lambda: False, page_scope=(3, 7)),
         OutOfOrderEngine(),
     )
@@ -1613,7 +1613,7 @@ def test_manifest_raster_policy_and_scale_override() -> None:
             )
             return OcrEngineRun(pages=(page,), provenance=_engine())
 
-    projection = OcrPipeline().extract(
+    projection = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
         _streaming_request((manifest,), progress, lambda: False),
         RectangleEngine(),
     )
@@ -1668,8 +1668,10 @@ def test_observation_provenance_prefers_an_object_then_identity_then_override() 
             SimpleNamespace(text="hi", model="", digest="sha256:" + "b" * 64, device="directml")
         )
     with pytest.raises(ValidationError, match="require resolved provenance"):
-        OcrPipeline()._normalize_observation(_page_manifest(), SimpleNamespace(text="hi"))
-    unstored = OcrPipeline()._normalize_observation(
+        OcrPipeline(runtime_version=RUNTIME_VERSION)._normalize_observation(
+            _page_manifest(), SimpleNamespace(text="hi")
+        )
+    unstored = OcrPipeline(runtime_version=RUNTIME_VERSION)._normalize_observation(
         _page_manifest(),
         SimpleNamespace(text="", status="failed", failure=failure),
     )
