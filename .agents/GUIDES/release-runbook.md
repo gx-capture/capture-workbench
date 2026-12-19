@@ -1054,6 +1054,11 @@ npm and crates.io compare remote bytes, PyPI uses `skip-existing`, and
 `tools/create-github-release.ts` keeps runtime seed assets and uploads only
 missing ones.
 
+The package and runtime candidates run at the same time: the runtime
+candidate is dispatched with the package run's ID and binds the package bytes
+only at assembly, after that run has succeeded. The release candidate reads
+only the two candidates, no promotion run, so it runs beside Route A.
+
 - Contract impact: the release candidate classifies its contracts against the
   stable release (`tools/contract-impact.ts`): `no-impact`, `additive`,
   `breaking` or `manual-review`, the last for any change it cannot place.
@@ -1211,23 +1216,40 @@ Candidate checksums stay inside the candidate artifact and are not release asset
    commit that changed code.
 3. For releases that change speech recognition, run the
    [comparison with the last release](verification-evidence.md#verification)
-   before dispatching candidates. Dispatch `package-candidate.yml` and
-   `runtime-candidate.yml` for the exact commit. Record each run ID,
-   `candidateId`, and the SHA-256 of its `candidate-manifest.json`. Download the
-   small package artifact. The runtime
-   candidate prints its `candidateId` ("Assembled runtime candidate") but not
-   the manifest hash, and its artifact is about 3.8 GB with the CPU speech
-   worker: read only
-   `candidate-manifest.json` from the artifact zip with HTTP range requests
-   (Python `zipfile` over a range-reading file object, on the blob URL that
-   `GET /repos/{repo}/actions/artifacts/{id}/zip` redirects to). Then run the
-   manual `cpu` speech pack transcription against this runtime candidate and
-   record the runtime candidate ID and digest, installed `cpu` content, `tea-asr-1.1-mini` / `cpu` provenance, non-empty output, ordered segment count and elapsed time (see "Two speech recognition packs" under
-   "Published through Route A: 0.10.0"). Record this manual evidence for every release that ships the CPU speech pack. When the full local model check is required, record its evidence as well.
-4. Route A: dispatch `package-promote.yml`, then `runtime-promote.yml`. The
+   before dispatching candidates. Dispatch `package-candidate.yml` for the
+   exact commit, read its run ID (`gh run list --workflow
+   package-candidate.yml --limit 1 --json databaseId,headSha`), and dispatch
+   `runtime-candidate.yml` at once with that `package_candidate_run_id`; the
+   package run may still be running. The runtime build does not read the
+   package bytes: only before assembly does the runtime job wait for the
+   package run, accept it only as a successful dispatched
+   `package-candidate.yml` run whose head commit is `commit_sha`, download and
+   verify its artifact (`verify-package-candidate.ts --require-evidence`), and
+   bind that `candidateId` and manifest SHA-256 into the runtime candidate. A
+   failed package run fails the runtime candidate; dispatch both again. The
+   runtime run's job summary lists the run ID, `candidateId` and
+   `candidate-manifest.json` SHA-256 of both candidates: record them.
+4. As soon as the runtime candidate has succeeded, dispatch
+   `release-candidate.yml` with both candidates' values and the
+   `release_mode` recorded in the runtime candidate manifest (`model-enabled`
+   for every release since 0.5.0). It reads no promotion run, so it runs while
+   steps 5 and 6 proceed. Dispatch it while the head of `main` is still the
+   release-source commit (the release promotion checks the candidate run's
+   head commit); after that `main` can take other changes while Route A runs
+   and the consumers migrate. Record the run ID, `candidateId`, and the
+   `candidate-manifest.json` hash from artifact
+   `capture-candidate-<version>-<run>`; its artifacts are kept 14 days.
+5. Run the manual `cpu` speech pack transcription against the runtime
+   candidate and record the runtime candidate ID and digest, installed `cpu`
+   content, `tea-asr-1.1-mini` / `cpu` provenance, non-empty output, ordered
+   segment count and elapsed time (see "Two speech recognition packs" under
+   "Published through Route A: 0.10.0"). Record this manual evidence for every
+   release that ships the CPU speech pack, before Route A publishes. When the
+   full local model check is required, record its evidence as well.
+6. Route A: dispatch `package-promote.yml`, then `runtime-promote.yml`. The
    runtime promotion requires a successful `workflow_dispatch` package promotion
    on `main` whose commit contains the candidate source.
-5. Migrate consumers (pins, locks, generated clients), run their CI and a
+7. Migrate consumers (pins, locks, generated clients), run their CI and a
    published-mode practical OCR check, and merge them to `main` (Cert Prep
    first, then LAW). Cert Prep's `Capture bump` workflow finds the release on
    its daily run. LAW's workflows have no schedule (its Actions allowance is
@@ -1237,20 +1259,12 @@ Candidate checksums stay inside the candidate artifact and are not release asset
    pull-request link; a person opens the pull request. LAW's checklist
    includes re-recording the runtime responses its tests compare, on Windows:
    `node tools/update-capture-version.mts record-runtime`.
-6. Dispatch `release-candidate.yml` with the Route A inputs and the
-   `release_mode` recorded in the runtime candidate manifest
-   (`model-enabled` for every release since 0.5.0). Record the run ID, `candidateId`, and the
-   `candidate-manifest.json` hash from artifact
-   `capture-candidate-<version>-<run>`. Dispatch it right after Route A while
-   the head of `main` is still the release-source commit (the release
-   promotion checks the candidate run's head commit), so `main` can take other
-   changes while the consumers migrate; its artifacts are kept 14 days.
-7. Read `classification` in the release candidate's `contract-impact.json`.
+8. Read `classification` in the release candidate's `contract-impact.json`.
    Unless it is `no-impact`, pre-run both consumer gates locally against the
    downloaded release candidate (see below). Then dispatch
    `consumer-gates.yml` in every case: for `no-impact` it dispatches no gate
    and still writes the ledger that `release-promote.yml` requires.
-8. Dispatch `release-promote.yml` with `publication_scope=all`, the release
+9. Dispatch `release-promote.yml` with `publication_scope=all`, the release
    candidate, Route A candidates, the consumer gate run ID, and the contract-set
    hash. Verify `gh release view v<version>` and `release-index/stable.json`.
 
@@ -1262,7 +1276,7 @@ Consumers find and verify the next release with the composite action
 missing or wrong-signer attestation, a superseded release or a malformed
 manifest.
 
-- `mode: route-a` (bump PRs, step 5): the newest published release that
+- `mode: route-a` (bump PRs, step 7): the newest published release that
   `release-index/releases.json` does not mark superseded. It verifies
   `capture-runtime-candidate-manifest.json` against
   `_publish-runtime-github-release.yml`. Route A records no contract
@@ -1461,8 +1475,9 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
 - Dispatch the package, runtime and release candidates while the head of
   `main` is the release-source commit, and merge nothing to `main` between
   them. Each promotion requires the candidate run's `headSha` (the head of the
-  dispatch ref) to equal `source_commit`; the candidate workflows themselves
-  only require the commit to be reachable from `main`, so a candidate built for
+  dispatch ref) to equal `source_commit`, and the runtime candidate requires
+  it of the package run it binds; otherwise the candidate workflows only
+  require the commit to be reachable from `main`, so a candidate built for
   an older commit succeeds and is then refused by `package-promote.yml`
   ("not a successful exact-source package candidate") before anything is
   published. 0.10.0: the first candidates named `b890158` after `main` had

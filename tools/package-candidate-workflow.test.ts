@@ -418,9 +418,10 @@ test('runtime candidate workflow excludes the desktop product lane', async () =>
   assert.ok(assemble);
   assert.equal(flagValue(assemble, '--package-candidate'), '$env:RUNNER_TEMP/package-candidate');
   assert.equal(flagValue(assemble, '--package-producer-run-id'), '${{ inputs.package_candidate_run_id }}');
+  assert.equal(flagValue(assemble, '--package-candidate-id'), '$env:PACKAGE_CANDIDATE_ID');
   assert.equal(
     flagValue(assemble, '--package-candidate-manifest-sha256'),
-    '${{ inputs.package_candidate_manifest_sha256 }}',
+    '$env:PACKAGE_CANDIDATE_MANIFEST_SHA256',
   );
   assert.equal(flagValue(assemble, '--contract-set-sha256'), '${{ inputs.contract_set_sha256 }}');
   assert.equal(hasToken(runtime, 'capture-sidecar-launcher:cargo-package-dry-run'), true);
@@ -432,6 +433,56 @@ test('runtime candidate workflow excludes the desktop product lane', async () =>
     upload?.with.name,
     'capture-runtime-candidate-${{ inputs.version }}-${{ github.run_id }}',
   );
+});
+
+test('runtime candidate builds beside the package candidate and binds it only after its successful run', async () => {
+  const runtime = await load('runtime-candidate.yml');
+  // Only the run id is known when both candidates are dispatched together.
+  sameMembers(Object.keys(runtime.dispatchInputs), [
+    'version',
+    'commit_sha',
+    'package_candidate_run_id',
+    'contract_set_sha256',
+    'release_mode',
+  ]);
+  const build = requireJob(runtime, 'build-candidate');
+  const stepIndex = (predicate: (step: WorkflowStep) => boolean) => build.steps.findIndex(predicate);
+  const invoking = (tool: string) => (step: WorkflowStep) => commandsInvoking(stepCommands(step), tool).length > 0;
+  const runtimeBuild = stepIndex((step) =>
+    stepCommands(step).some((command) => command.tokens.includes('capture-runtime:build-release-artifacts')),
+  );
+  const wait = stepIndex(invoking('await-package-candidate-run.ts'));
+  const download = stepIndex((step) => step.with.name?.startsWith('capture-package-candidate-') === true);
+  const verify = stepIndex(invoking('verify-package-candidate.ts'));
+  const assemble = stepIndex(invoking('assemble-runtime-candidate.ts'));
+  assert.ok(
+    increases([runtimeBuild, wait, download, verify, assemble]),
+    'The runtime build must not wait for the package; the package run must succeed, then download, verify and assemble.',
+  );
+  assert.equal(build.steps.filter(invoking('verify-package-candidate.ts')).length, 1);
+
+  const awaitCommand = commandsInvoking(stepCommands(build.steps[wait] as WorkflowStep), 'await-package-candidate-run.ts')[0];
+  assert.ok(awaitCommand);
+  assert.equal(flagValue(awaitCommand, '--run-id'), '${{ inputs.package_candidate_run_id }}');
+  assert.equal(flagValue(awaitCommand, '--source-commit'), '${{ inputs.commit_sha }}');
+  assert.equal(build.steps[wait]?.env.GH_TOKEN, '${{ github.token }}');
+  assert.equal(build.steps[wait]?.if, undefined);
+
+  const packageDownload = build.steps[download] as WorkflowStep;
+  assert.equal(
+    packageDownload.with.name,
+    'capture-package-candidate-${{ inputs.version }}-${{ inputs.package_candidate_run_id }}',
+  );
+  assert.equal(packageDownload.with['run-id'], '${{ inputs.package_candidate_run_id }}');
+  assert.equal(packageDownload.with.path, '${{ runner.temp }}/package-candidate');
+
+  const verifyCommand = commandsInvoking(stepCommands(build.steps[verify] as WorkflowStep), 'verify-package-candidate.ts')[0];
+  assert.ok(verifyCommand);
+  assert.equal(flagValue(verifyCommand, '--producer-run-id'), '${{ inputs.package_candidate_run_id }}');
+  assert.equal(flagValue(verifyCommand, '--source-commit'), '${{ inputs.commit_sha }}');
+  assert.equal(flagValue(verifyCommand, '--contract-set-sha256'), '${{ inputs.contract_set_sha256 }}');
+  assert.ok(verifyCommand.tokens.includes('--require-evidence'));
+  assert.ok(build.steps.slice(0, assemble).every((step) => step.if === undefined));
 });
 
 test('PyPI uploads run only inline in the top-level workflows registered as Trusted Publishers', async () => {
