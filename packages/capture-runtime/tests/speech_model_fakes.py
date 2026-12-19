@@ -79,6 +79,8 @@ class FakeModels:
         # One frame per second of 16 kHz audio keeps the expected turns readable.
         self.hop_length = 16_000
         self.gpu_models = []
+        # Every model and processor loaded on any device, as (engine, kind, weakref).
+        self.loaded = []
         # Tokens each generation produced before it ended or a criterion stopped it.
         self.generated = []
         self.failed = False
@@ -88,6 +90,10 @@ class FakeModels:
 
     def loads(self, engine):
         return [event for event in self.events if event[:2] == ("load", engine)]
+
+    def alive(self, engine, kind):
+        """Whether a loaded model or processor of this engine is still referenced."""
+        return any(e == engine and k == kind and ref() is not None for e, k, ref in self.loaded)
 
     def devices(self, engine):
         return [event[2] for event in self.events if event[:2] == ("transfer", engine)]
@@ -135,7 +141,9 @@ class FakeModels:
                 if fake.on_load is not None:
                     fake.on_load()
                 fake._fail(cls.engine, "load", None)
-                return cls()
+                loaded = cls()
+                fake.loaded.append((cls.engine, "model", weakref.ref(loaded)))
+                return loaded
 
             def to(self, device):
                 self.device = device
@@ -220,10 +228,15 @@ class FakeModels:
             def from_pretrained(model, **options):
                 fake.events.append(("processor", model, options))
                 if Path(model).name.endswith("-architecture"):
-                    return RecognizerProcessor()
-                if Path(model).name == "aligner":
-                    return AlignerProcessor()
-                raise AssertionError(model)
+                    processor = RecognizerProcessor()
+                    engine = "asr"
+                elif Path(model).name == "aligner":
+                    processor = AlignerProcessor()
+                    engine = "aligner"
+                else:
+                    raise AssertionError(model)
+                fake.loaded.append((engine, "processor", weakref.ref(processor)))
+                return processor
 
         class PreTrainedTokenizerFast:
             @staticmethod

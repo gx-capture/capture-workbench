@@ -407,6 +407,97 @@ def test_the_recognizer_makes_room_when_the_aligner_does_not_fit_beside_it(
     assert ("empty_cache",) in fake.events
 
 
+def _alive(fake: FakeModels, engine: str) -> tuple[bool, bool]:
+    return fake.alive(engine, "model"), fake.alive(engine, "processor")
+
+
+@pytest.mark.parametrize("device", ["cuda", "cpu"])
+@pytest.mark.parametrize(("one_model_resident", "kept"), [(False, True), (True, False)])
+def test_only_a_one_model_adapter_frees_the_other_model_before_each_load(
+    tmp_path, monkeypatch, one_model_resident, kept, device
+):
+    # #515: on Windows the GPU memory of both models counts against the worker's commit
+    # charge. The one-shot worker exits after the run; a session keeps both for its next window.
+    fake = FakeModels(monkeypatch)
+    recognizer = adapter(
+        tmp_path, fake, one_model_resident=one_model_resident, prefer_gpu=device == "cuda"
+    )
+    # What of the other engine is still alive when a model loads: (model, processor).
+    recognizer_at_aligner_load = []
+    aligner_at_recognizer_load = []
+    freed_before_aligner = []
+
+    def on_load():
+        if fake.events[-1][1] == "aligner":
+            recognizer_at_aligner_load.append(_alive(fake, "asr"))
+        else:
+            aligner_at_recognizer_load.append(_alive(fake, "aligner"))
+
+    def empty_cache():
+        if not fake.loads("aligner") and fake.loads("asr"):
+            freed_before_aligner.append(not fake.alive("asr", "model"))
+
+    fake.on_load = on_load
+    recognizer._torch.cuda.empty_cache = empty_cache
+    for _ in range(2):
+        result = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+
+    assert (result.model, result.device) == ("tea-asr-1.1", device)
+    if kept:
+        # A session loads each model once and keeps both.
+        assert recognizer_at_aligner_load == [(True, True)]
+        assert aligner_at_recognizer_load == [(False, False)]
+    else:
+        # A one-model adapter swaps them on every run; nothing of the other one stays.
+        assert recognizer_at_aligner_load == [(False, False), (False, False)]
+        assert aligner_at_recognizer_load == [(False, False), (False, False)]
+    if device == "cuda":
+        # The GPU cache is emptied after the recognizer is gone and before the aligner loads.
+        assert any(freed_before_aligner) is not kept
+    assert fake.devices("asr") == fake.devices("aligner") == [device] * (1 if kept else 2)
+
+
+def test_the_one_model_choice_survives_the_in_process_gpu_override(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+
+    assert adapter(tmp_path, fake, one_model_resident=True).requiring_gpu().one_model_resident
+    assert not adapter(tmp_path, fake).requiring_gpu().one_model_resident
+
+
+def test_a_one_model_aligner_out_of_memory_falls_back_to_the_cpu_without_another_gpu_load(
+    tmp_path, monkeypatch
+):
+    # Nothing else is resident to drop, so the GPU is not retried; the CPU fallback is unchanged.
+    fake = FakeModels(monkeypatch)
+    fake.failures[("aligner", "transfer")] = OutOfMemoryError("CUDA out of memory")
+    recognizer = adapter(tmp_path, fake, one_model_resident=True)
+
+    result = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+
+    assert fake.devices("aligner") == ["cuda", "cpu"]
+    assert fake.devices("asr") == ["cuda", "cpu"]
+    assert (result.device, result.warning) == (
+        "cpu",
+        "Speech recognition GPU fallback: OutOfMemoryError",
+    )
+    gc.collect()
+    assert all(ref() is None for ref in fake.gpu_models)
+
+
+def test_a_one_model_aligner_out_of_memory_on_a_required_gpu_is_gpu_unavailable(
+    tmp_path, monkeypatch
+):
+    fake = FakeModels(monkeypatch)
+    fake.failures[("aligner", "transfer")] = OutOfMemoryError("CUDA out of memory")
+    recognizer = adapter(tmp_path, fake, one_model_resident=True, require_gpu=True)
+
+    with pytest.raises(SpeechGpuUnavailable):
+        recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+
+    assert fake.devices("aligner") == ["cuda"]
+    assert "cpu" not in fake.devices("asr")
+
+
 @pytest.mark.parametrize("engine", ["asr", "aligner"])
 def test_cuda_failure_retries_the_same_checkpoint_on_cpu(tmp_path, monkeypatch, engine):
     # 2026-11-04: a GPU failure uses CPU. The checkpoint stays TEA-ASR 1.1.
