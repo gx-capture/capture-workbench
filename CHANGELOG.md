@@ -37,6 +37,17 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   6.9 GiB. Recordings without speaker identification keep both models
   for the next window, as before.
 
+### Changed
+
+- Engine worker code no longer contains the release version, so the speech
+  and diarization worker archives keep the same SHA-256 in the next release
+  when they did not change (step 2 of reusing installed engines after an
+  update, #579; step 1, the real download size, shipped in 0.14.1). The
+  runtime now sends its version to the OCR worker, and the OCR profile's
+  `releaseVersion` is no longer compared with the runtime version. The OCR
+  worker archive becomes stable once the next model-source snapshot drops
+  that field. The contract set is unchanged.
+
 ## 0.14.1
 
 A patch release: recordings without speaker identification no longer lose or

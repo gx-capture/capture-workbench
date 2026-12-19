@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, Unpack, cast
 
-from capture_runtime.constants import RUNTIME_VERSION
 from capture_runtime.contracts import OcrAdapterClass
 from capture_runtime.ocr.infrastructure.ocr_detector_input_limit import detector_input_limit
 from capture_runtime.ocr.infrastructure.ocr_vertical_routing import vertical_reader_declaration
@@ -209,22 +208,25 @@ def _validate_document(document: object) -> dict[str, Any]:
         "orientation",
         "preprocessing",
         "paddle",
-        "releaseVersion",
         "schemaVersion",
         "artifacts",
         "verticalReader",
     }
-    if set(profile) != expected:
+    # releaseVersion names the release whose model-source snapshot produced the
+    # profile. It is part of the profile bytes, and so of its identity, but is
+    # never compared with this process's version: the OCR worker does not carry
+    # the release version (#579). A snapshot without it is valid too.
+    if set(profile) - {"releaseVersion"} != expected:
         raise EngineRuntimeUnavailableError(
             "OCR canonical profile fields drifted: "
             f"expected {sorted(expected)}, found {sorted(profile)}."
         )
+    if not isinstance(profile.get("releaseVersion", ""), str):
+        raise EngineRuntimeUnavailableError("OCR profile release version is invalid.")
     if profile["algorithm"] != PROFILE_ALGORITHM:
         raise EngineRuntimeUnavailableError("OCR profile algorithm is not canonical.")
     if profile["schemaVersion"] != "3":
         raise EngineRuntimeUnavailableError("OCR profile schema version is unsupported.")
-    if profile["releaseVersion"] != RUNTIME_VERSION:
-        raise EngineRuntimeUnavailableError("OCR profile release version is unsynchronized.")
     if profile["model"] != "pp-ocrv6-medium":
         raise EngineRuntimeUnavailableError("OCR profile model is not PP-OCRv6.")
     if profile["device"] != "directml":

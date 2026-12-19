@@ -5,7 +5,7 @@ import hashlib
 import importlib.util
 from pathlib import Path
 
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 
 MODULE_PATH = Path(__file__).resolve().parents[2] / "scripts" / "report_bundle_size.py"
 SPEC = importlib.util.spec_from_file_location("capture_report_bundle_size", MODULE_PATH)

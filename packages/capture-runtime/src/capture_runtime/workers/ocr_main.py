@@ -85,7 +85,8 @@ from capture_runtime.workers.server import serve
 _report_stage("python-import-capture-runtime-complete")
 
 MAX_SOURCE_BYTES = 50 * 1024 * 1024
-_OCR_PIPELINE = OcrPipeline()
+_RUNTIME_VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_RUNTIME_VERSION_MAX_LENGTH = 32
 # The last successful run's evidenced pipeline, for this warm worker's next run.
 _reusable_session: ReusableOcrSession | None = None
 
@@ -253,6 +254,19 @@ def _payload(request: WorkerRequest, expected: set[str]) -> dict[str, Any]:
     return request.payload
 
 
+def _runtime_version(payload: dict[str, Any]) -> str:
+    """The calling runtime's version: this worker's archive does not carry one (#579)."""
+
+    value = payload["runtimeVersion"]
+    if (
+        not isinstance(value, str)
+        or len(value) > _RUNTIME_VERSION_MAX_LENGTH
+        or not _RUNTIME_VERSION_PATTERN.fullmatch(value)
+    ):
+        raise ValueError("OCR runtimeVersion is invalid")
+    return value
+
+
 def _model_path(value: object, *, required: bool) -> Path | None:
     if value is None and not required:
         return None
@@ -318,6 +332,7 @@ def _preflight(request: WorkerRequest) -> dict[str, Any]:
         "artifactVersion",
         "modelPath",
         "contractSetSha256",
+        "runtimeVersion",
         "options",
     }
     payload = request.payload
@@ -349,6 +364,7 @@ def _preflight(request: WorkerRequest) -> dict[str, Any]:
     capability_probe = NativeOcrGpuCapabilityProbe()
     selection = OcrComputePlan(
         contract_set_sha256=contract_set_sha256,
+        runtime_version=_runtime_version(payload),
         worker_sha256=worker_sha256,
         capability_probe=capability_probe,
     ).select()
@@ -535,6 +551,25 @@ def _page_manifest(value: object) -> tuple[OcrPageManifest, ...]:
     return tuple(manifest)
 
 
+def _run_pipeline(payload: dict[str, Any]) -> OcrPipeline:
+    """Check a run request's identity before any file is read."""
+
+    if set(payload) - {"verticalReaderPath"} != {
+        "requirementId",
+        "artifactVersion",
+        "modelPath",
+        "sourcePath",
+        "mediaType",
+        "runtimeVersion",
+        "options",
+    }:
+        raise ValueError("OCR worker payload fields are invalid")
+    pipeline = OcrPipeline(runtime_version=_runtime_version(payload))
+    if payload["requirementId"] != "text-recognition":
+        raise ValueError("OCR requirementId is invalid")
+    return pipeline
+
+
 def _run(
     request: WorkerRequest,
     cancellation: Event,
@@ -546,17 +581,7 @@ def _run(
         raise ValueError("OCR verticalReaderPath is invalid")
     vertical_reader_dir = _model_path(vertical_reader_value, required=False)
     payload = request.payload
-    if set(payload) - {"verticalReaderPath"} != {
-        "requirementId",
-        "artifactVersion",
-        "modelPath",
-        "sourcePath",
-        "mediaType",
-        "options",
-    }:
-        raise ValueError("OCR worker payload fields are invalid")
-    if payload["requirementId"] != "text-recognition":
-        raise ValueError("OCR requirementId is invalid")
+    pipeline = _run_pipeline(payload)
     model_path = _model_path(payload["modelPath"], required=True)
     assert model_path is not None
     source_value = payload["sourcePath"]
@@ -685,7 +710,7 @@ def _run(
         adapter.adopt_session(retained)
         del retained
     try:
-        final_payload = _run_adapter(adapter, images, ocr_request)
+        final_payload = _run_adapter(adapter, images, ocr_request, pipeline)
         reusable_session = getattr(adapter, "reusable_session", None)
         _reusable_session = reusable_session() if callable(reusable_session) else None
         return final_payload
@@ -697,17 +722,20 @@ def _run(
 
 
 def _run_adapter(
-    adapter: OnnxOcrAdapter, images: Iterable[tuple[int, bytes]], ocr_request: OcrRequest
+    adapter: OnnxOcrAdapter,
+    images: Iterable[tuple[int, bytes]],
+    ocr_request: OcrRequest,
+    pipeline: OcrPipeline,
 ) -> dict[str, Any]:
     worker_engine = _PaddlePageOcrEngine(adapter, images)
-    outcome = _extract_pages(ocr_request, worker_engine)
+    outcome = _extract_pages(ocr_request, worker_engine, pipeline)
     if isinstance(outcome, OcrTerminalOutcome):
         if worker_engine.last_error is not None:
             raise worker_engine.last_error
         raise ValueError(outcome.failure.message)
     final_payload: dict[str, Any] = {
-        "segments": _OCR_PIPELINE._segments(outcome),
-        "pages": _OCR_PIPELINE._serialize_pages(worker_engine.last_pages),
+        "segments": pipeline._segments(outcome),
+        "pages": pipeline._serialize_pages(worker_engine.last_pages),
         "provenance": outcome.provenance.model_dump(mode="json", by_alias=True),
         "warnings": list(outcome.warnings),
     }
@@ -718,9 +746,11 @@ def _run_adapter(
     return final_payload
 
 
-def _extract_pages(request: OcrRequest, engine: _PaddlePageOcrEngine) -> OcrTerminalResult:
+def _extract_pages(
+    request: OcrRequest, engine: _PaddlePageOcrEngine, pipeline: OcrPipeline
+) -> OcrTerminalResult:
     try:
-        return _OCR_PIPELINE.extract(request, engine)
+        return pipeline.extract(request, engine)
     finally:
         engine.discard_open_evidence()
 

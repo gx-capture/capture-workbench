@@ -544,7 +544,7 @@ function addReleaseSourceEntries(
     'runtime.version.source',
     'release',
     root,
-    'packages/capture-runtime/src/capture_runtime/constants/versions.py',
+    'packages/capture-runtime/src/capture_runtime/constants/runtime_version.py',
     /^RUNTIME_VERSION:\s*Final\s*=\s*"([^"]+)"/mu,
     loadReleaseIntent(root).releaseVersion,
   );

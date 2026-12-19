@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 
 MODULE_PATH = Path(__file__).resolve().parents[2] / "scripts" / "size_regression_check.py"
 REPORT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "report_bundle_size.py"

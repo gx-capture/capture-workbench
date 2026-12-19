@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureOcrProjection,
     CaptureSource,
@@ -91,7 +91,7 @@ def test_golden_selection_is_what_the_producer_builds() -> None:
         for page in expected["pages"]
     ]
 
-    built = OcrPipeline(contract_set_sha256=CONTRACT_SHA256).build(
+    built = OcrPipeline(runtime_version=RUNTIME_VERSION, contract_set_sha256=CONTRACT_SHA256).build(
         capture_id=expected["captureId"],
         source=CaptureSource.model_validate(expected["source"]),
         pages=pages,

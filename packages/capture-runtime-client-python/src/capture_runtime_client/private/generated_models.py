@@ -119,13 +119,16 @@ class StrictModel(BaseModel):
 
 
 def _runtime_version_is_always_sent(schema: dict[str, Any]) -> None:
-    """Mark runtimeVersion required: the runtime always sends it, though the
-    model fills it in when built in code, which a schema would read as optional.
+    """Keep runtimeVersion last among the required fields, as the schema publishes it.
+
+    The field has no default: whoever builds the payload supplies the runtime's
+    version, because the engine workers that share these models do not carry it.
     """
 
     required = schema.setdefault("required", [])
-    if "runtimeVersion" not in required:
-        required.append("runtimeVersion")
+    if "runtimeVersion" in required:
+        required.remove("runtimeVersion")
+    required.append("runtimeVersion")
 
 
 def _require_aware(value: datetime) -> datetime:
@@ -1317,7 +1320,7 @@ class OcrComputePreflight(StrictModel):
     api_version: Literal["2.0"] = API_VERSION
     schema_version: Literal["1"] = "1"
     service: Literal["capture-runtime"] = "capture-runtime"
-    runtime_version: RuntimeVersionText = Field(default_factory=lambda: RUNTIME_VERSION)
+    runtime_version: RuntimeVersionText
     contract_set_version: Literal["2"] = "2"
     contract_set_sha256: Sha256Hex
     # The worker computes this digest from its own executable. It is absent
@@ -1356,7 +1359,7 @@ class RuntimeReady(StrictModel):
     ready: bool
     service: Literal["capture-runtime"] = "capture-runtime"
     api_version: Literal["2.0"] = API_VERSION
-    runtime_version: RuntimeVersionText = Field(default_factory=lambda: RUNTIME_VERSION)
+    runtime_version: RuntimeVersionText
     capture_document_schema_version: Literal["2"] = CAPTURE_DOCUMENT_SCHEMA_VERSION
     capture_document_schema_sha256: Sha256Hex | None = None
     contract_set_version: Literal["2"] = "2"

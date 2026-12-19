@@ -9,7 +9,7 @@ import pytest
 
 import capture_runtime.workers.speech_recognition_main as speech_main
 from capture_runtime._worker_payloads import WorkerResultError, WorkerWord
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.diarization.infrastructure.speaker_turns import SpeakerTurn
 from capture_runtime.diarization.infrastructure.speaker_worker_result import (
     parse_diarization_result,

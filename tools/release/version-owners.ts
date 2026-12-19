@@ -42,7 +42,7 @@ export const RELEASE_VERSION_OWNERS: readonly VersionOwner[] = [
     'version',
   ),
   {
-    path: 'packages/capture-runtime/src/capture_runtime/constants/versions.py',
+    path: 'packages/capture-runtime/src/capture_runtime/constants/runtime_version.py',
     label: 'Python runtime shared version',
     pattern: /^(RUNTIME_VERSION:\s*Final\s*=\s*")([^"\r\n]+)(")/gmu,
   },

@@ -16,7 +16,7 @@ from unittest.mock import Mock
 import pytest
 
 from capture_runtime.artifact_parts import split_archive
-from capture_runtime.constants import RUNTIME_VERSION
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.provisioning.infrastructure import (
     engine_installation as engine_installation_module,
 )

@@ -888,6 +888,7 @@
       "{projectRoot}/src/capture_runtime/constants/__init__.py",
       "{projectRoot}/src/capture_runtime/constants/requirements.py",
       "{projectRoot}/src/capture_runtime/constants/versions.py",
+      "{projectRoot}/src/capture_runtime/constants/runtime_version.py",
       "{projectRoot}/src/capture_runtime/contracts/__init__.py",
       "{projectRoot}/src/capture_runtime/file_lock.py",
       "{projectRoot}/src/capture_runtime/gpu_inventory.py",

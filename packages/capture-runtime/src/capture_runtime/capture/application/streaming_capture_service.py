@@ -48,6 +48,7 @@ from capture_runtime.constants import (
     SPEECH_RECOGNITION_REQUIREMENT_ID,
     TEXT_RECOGNITION_REQUIREMENT_ID,
 )
+from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
     CaptureDocument,
     CaptureEventType,
@@ -168,7 +169,7 @@ class StreamingCaptureService:
             if execution_evidence_sink is not None
             else acceptance_ocr_execution_evidence_sink_from_environment()
         )
-        self._ocr_pipeline = OcrPipeline()
+        self._ocr_pipeline = OcrPipeline(runtime_version=RUNTIME_VERSION)
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._cancellations: dict[str, asyncio.Event] = {}
         # Host OCR proofs are published at the awaiting_structuring checkpoint and are never
