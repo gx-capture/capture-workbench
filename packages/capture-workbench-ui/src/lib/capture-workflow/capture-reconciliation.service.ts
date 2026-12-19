@@ -229,12 +229,7 @@ export class CaptureReconciliationService {
   ): Observable<CaptureOperation> {
     return defer(() =>
       client.commitStructure(captureId, request, signal),
-    ).pipe(
-      catchError((error: unknown) => {
-        if (this.helpers.isAbortError(error)) return throwError(() => error);
-        return client.getCapture(captureId, signal);
-      }),
-    );
+    ).pipe(this.queryOperationOnUnknownWrite(client, captureId, signal));
   }
 
   private reportAttempt(
@@ -249,12 +244,19 @@ export class CaptureReconciliationService {
         { code: HOST_PROVIDER_FAILURE_CODE, message },
         signal,
       ),
-    ).pipe(
-      catchError((error: unknown) => {
-        if (this.helpers.isAbortError(error)) return throwError(() => error);
-        return client.getCapture(captureId, signal);
-      }),
-    );
+    ).pipe(this.queryOperationOnUnknownWrite(client, captureId, signal));
+  }
+
+  /** When a write's outcome is unknown, read the operation from the runtime. */
+  private queryOperationOnUnknownWrite(
+    client: CompleteCaptureClient,
+    captureId: string,
+    signal: AbortSignal,
+  ): OperatorFunction<CaptureOperation, CaptureOperation> {
+    return catchError((error: unknown) => {
+      if (this.helpers.isAbortError(error)) return throwError(() => error);
+      return client.getCapture(captureId, signal);
+    });
   }
 
   private confirmOperation(

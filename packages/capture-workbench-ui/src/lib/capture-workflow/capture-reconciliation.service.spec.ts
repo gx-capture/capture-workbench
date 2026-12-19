@@ -199,6 +199,29 @@ describe('CaptureReconciliationService', () => {
     expect(client.getCapture).toHaveBeenCalledOnce();
   });
 
+  it('propagates abort errors when committing a v2 result without querying the snapshot', async () => {
+    const abortError = new DOMException('The operation was aborted.', 'AbortError');
+    const client = fakeClient({
+      commitStructure: vi.fn(() => throwError(() => abortError)),
+      getCapture: vi.fn(() => of(streamingOperation('completed'))),
+    });
+    configure(client);
+
+    await expect(
+      firstValueFrom(
+        service.commitHostResultAndReconcile(
+          client,
+          'capture-1',
+          { ...streamingResult().result },
+          new AbortController().signal,
+        ),
+      ),
+    ).rejects.toBe(abortError);
+
+    expect(client.commitStructure).toHaveBeenCalledOnce();
+    expect(client.getCapture).not.toHaveBeenCalled();
+  });
+
   it('cancels a reconciliation-required v2 capture and emits cancellation after confirmation', async () => {
     const client = fakeClient({
       cancelCapture: vi.fn(() => of(streamingOperation('cancelled'))),
@@ -251,6 +274,35 @@ describe('CaptureReconciliationService', () => {
       expect.any(AbortSignal),
     );
     expect(client.cancelCapture).not.toHaveBeenCalled();
+  });
+
+  it('propagates abort errors when reporting a v2 failure without querying the snapshot', async () => {
+    const abortError = new DOMException('The operation was aborted.', 'AbortError');
+    const reportStructuringFailure = vi.fn<
+      NonNullable<CaptureClient['reportStructuringFailure']>
+    >(() => throwError(() => abortError));
+    const getCapture = vi.fn<NonNullable<CaptureClient['getCapture']>>(() =>
+      of(streamingOperation('failed')),
+    );
+    const client = fakeClient({
+      reportStructuringFailure,
+      getCapture,
+    });
+    configure(client);
+
+    await expect(
+      firstValueFrom(
+        service.reportHostFailureAndReconcile(
+          client,
+          'capture-1',
+          'Provider failed.',
+          new AbortController().signal,
+        ),
+      ),
+    ).rejects.toBe(abortError);
+
+    expect(reportStructuringFailure).toHaveBeenCalledOnce();
+    expect(getCapture).not.toHaveBeenCalled();
   });
 
   it('retries an unresolved v2 commit with the same idempotency key', async () => {
