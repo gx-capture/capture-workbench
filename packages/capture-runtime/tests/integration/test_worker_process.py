@@ -1986,3 +1986,45 @@ serve(handle, persistent={warm!r})
         assert owner.active_process_count == 0
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize(
+    ("frame_bytes", "expected_message"),
+    [
+        (b"not-json\n", "worker response is not one UTF-8 JSON line"),
+        (b"\xff\n", "worker response is not one UTF-8 JSON line"),
+        (b'{"ok":true}', "worker response exceeds the framing limit"),
+        (
+            b'{"kind":"progress","protocolVersion":"1","requestId":"wrong","payload":{}}\n',
+            "worker progress requestId does not match request",
+        ),
+        (
+            b'{"protocolVersion":"1","requestId":"wrong","ok":true,"result":{},"error":null}\n',
+            "worker response requestId does not match request",
+        ),
+    ],
+)
+def test_worker_frame_decoding_rejects_invalid_frames(
+    tmp_path: Path, warm: bool, frame_bytes: bytes, expected_message: str
+) -> None:
+    worker = tmp_path / "invalid_frame_worker.py"
+    worker.write_text(
+        f"""import sys
+sys.stdin.buffer.readline()
+sys.stdout.buffer.write({frame_bytes!r})
+sys.stdout.buffer.flush()
+""",
+        encoding="utf-8",
+    )
+
+    async def scenario() -> None:
+        owner = WorkerProcess()
+        with pytest.raises(WorkerProtocolError, match=expected_message):
+            if warm:
+                await owner.request_warm(worker, "run", {}, idle_seconds=30, timeout_seconds=10)
+            else:
+                await owner.request(worker, "run", {}, timeout_seconds=10)
+        assert owner.active_process_count == 0
+
+    asyncio.run(scenario())
