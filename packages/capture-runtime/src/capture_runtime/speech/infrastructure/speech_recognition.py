@@ -528,6 +528,8 @@ class TeaAsrAdapter:
         cached = self._models.get(role)
         if cached is not None and cached[0] == key:
             return cached[1], cached[2]
+        # A model of this role loaded for another key must not stay alive during the load.
+        cached = None
         self._models.pop(role, None)
         if self.one_model_resident and self._models:
             self._models.clear()
@@ -793,11 +795,11 @@ class TeaAsrAdapter:
         should_cancel: Callable[[], bool],
         **request_options: Unpack[_TranscriptionRequestOptions],
     ) -> SpeechRecognitionResult:
-        processor = model = inputs = output = generated = None
+        processor = aligner = model = inputs = output = generated = None
 
         def cleanup() -> None:
-            nonlocal processor, model, inputs, output, generated
-            processor = model = inputs = output = generated = None
+            nonlocal processor, aligner, model, inputs, output, generated
+            processor = aligner = model = inputs = output = generated = None
             _release(torch, device)
 
         def check_cancel(*_args: Any, **_kwargs: Any) -> bool:
