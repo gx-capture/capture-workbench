@@ -418,9 +418,10 @@ test('runtime candidate workflow excludes the desktop product lane', async () =>
   assert.ok(assemble);
   assert.equal(flagValue(assemble, '--package-candidate'), '$env:RUNNER_TEMP/package-candidate');
   assert.equal(flagValue(assemble, '--package-producer-run-id'), '${{ inputs.package_candidate_run_id }}');
+  assert.equal(flagValue(assemble, '--package-candidate-id'), '$env:PACKAGE_CANDIDATE_ID');
   assert.equal(
     flagValue(assemble, '--package-candidate-manifest-sha256'),
-    '${{ inputs.package_candidate_manifest_sha256 }}',
+    '$env:PACKAGE_CANDIDATE_MANIFEST_SHA256',
   );
   assert.equal(flagValue(assemble, '--contract-set-sha256'), '${{ inputs.contract_set_sha256 }}');
   assert.equal(hasToken(runtime, 'capture-sidecar-launcher:cargo-package-dry-run'), true);
@@ -432,6 +433,100 @@ test('runtime candidate workflow excludes the desktop product lane', async () =>
     upload?.with.name,
     'capture-runtime-candidate-${{ inputs.version }}-${{ github.run_id }}',
   );
+});
+
+test('runtime candidate builds beside the package candidate and binds it only after its successful run', async () => {
+  const runtime = await load('runtime-candidate.yml');
+  // Only the run id is known when both candidates are dispatched together.
+  sameMembers(Object.keys(runtime.dispatchInputs), [
+    'version',
+    'commit_sha',
+    'package_candidate_run_id',
+    'contract_set_sha256',
+    'release_mode',
+  ]);
+  const build = requireJob(runtime, 'build-candidate');
+  const stepIndex = (predicate: (step: WorkflowStep) => boolean) => build.steps.findIndex(predicate);
+  const invoking = (tool: string) => (step: WorkflowStep) => commandsInvoking(stepCommands(step), tool).length > 0;
+  const commandOf = (index: number, tool: string): ShellCommand => {
+    const command = commandsInvoking(stepCommands(build.steps[index] as WorkflowStep), tool)[0];
+    assert.ok(command, `${tool} in step ${index}`);
+    return command;
+  };
+  const runMode = (mode: string) => (step: WorkflowStep) =>
+    commandsInvoking(stepCommands(step), 'await-package-candidate-run.ts').some(
+      (command) => flagValue(command, '--mode') === mode,
+    );
+  const runtimeBuild = stepIndex((step) =>
+    stepCommands(step).some((command) => command.tokens.includes('capture-runtime:build-release-artifacts')),
+  );
+  const check = stepIndex(runMode('check'));
+  const wait = stepIndex(runMode('wait'));
+  const download = stepIndex((step) => step.with.name?.startsWith('capture-package-candidate-') === true);
+  const confirm = stepIndex(runMode('confirm'));
+  const verify = stepIndex(invoking('verify-package-candidate.ts'));
+  const assemble = stepIndex(invoking('assemble-runtime-candidate.ts'));
+  const upload = stepIndex((step) => step.with.name?.startsWith('capture-runtime-candidate-') === true);
+  assert.ok(
+    increases([check, runtimeBuild, wait, download, confirm, verify, assemble, upload]),
+    'Check the package run, build without waiting for it, wait for its success, download, confirm the attempt, verify, assemble, upload.',
+  );
+  assert.equal(build.steps.filter(invoking('await-package-candidate-run.ts')).length, 3);
+  assert.equal(build.steps.filter(invoking('verify-package-candidate.ts')).length, 1);
+  // Every step through the upload runs only when all before it succeeded.
+  assert.ok(build.steps.slice(0, upload + 1).every((step) => step.if === undefined));
+
+  for (const [index, mode] of [
+    [check, 'check'],
+    [wait, 'wait'],
+    [confirm, 'confirm'],
+  ] as const) {
+    const command = commandOf(index, 'await-package-candidate-run.ts');
+    assert.equal(flagValue(command, '--repository'), '$env:GITHUB_REPOSITORY', mode);
+    assert.equal(flagValue(command, '--run-id'), '${{ inputs.package_candidate_run_id }}', mode);
+    assert.equal(flagValue(command, '--source-commit'), '${{ inputs.commit_sha }}', mode);
+    assert.equal(build.steps[index]?.env.GH_TOKEN, '${{ github.token }}', mode);
+  }
+  // The attempt the wait accepted is the one confirmed after the download.
+  assertCommand(
+    build.steps[wait] as WorkflowStep,
+    /^"PACKAGE_CANDIDATE_RUN_ATTEMPT=\$\(\$accepted\.runAttempt\)" >> \$env:GITHUB_ENV$/u,
+    'accepted run attempt export',
+  );
+  assert.equal(
+    flagValue(commandOf(confirm, 'await-package-candidate-run.ts'), '--run-attempt'),
+    '$env:PACKAGE_CANDIDATE_RUN_ATTEMPT',
+  );
+
+  const packageDownload = build.steps[download] as WorkflowStep;
+  assert.equal(
+    packageDownload.with.name,
+    'capture-package-candidate-${{ inputs.version }}-${{ inputs.package_candidate_run_id }}',
+  );
+  assert.equal(packageDownload.with['run-id'], '${{ inputs.package_candidate_run_id }}');
+  assert.equal(packageDownload.with.path, '${{ runner.temp }}/package-candidate');
+
+  const verifyCommand = commandOf(verify, 'verify-package-candidate.ts');
+  assert.equal(flagValue(verifyCommand, '--version'), '${{ inputs.version }}');
+  assert.equal(flagValue(verifyCommand, '--producer-run-id'), '${{ inputs.package_candidate_run_id }}');
+  assert.equal(flagValue(verifyCommand, '--source-commit'), '${{ inputs.commit_sha }}');
+  assert.equal(flagValue(verifyCommand, '--candidate-id'), '$candidateId');
+  assert.equal(flagValue(verifyCommand, '--candidate-manifest-sha256'), '$manifestSha256');
+  assert.equal(flagValue(verifyCommand, '--contract-set-sha256'), '${{ inputs.contract_set_sha256 }}');
+  assert.ok(verifyCommand.tokens.includes('--require-evidence'));
+  assertCommand(
+    build.steps[verify] as WorkflowStep,
+    /^"PACKAGE_CANDIDATE_ID=\$candidateId" >> \$env:GITHUB_ENV$/u,
+    'verified package candidate id export',
+  );
+  assertCommand(
+    build.steps[verify] as WorkflowStep,
+    /^"PACKAGE_CANDIDATE_MANIFEST_SHA256=\$manifestSha256" >> \$env:GITHUB_ENV$/u,
+    'verified package manifest digest export',
+  );
+
+  const runtimeVerification = commandOf(assemble, 'verify-runtime-candidate.ts');
+  assert.equal(flagValue(runtimeVerification, '--package-candidate-id'), '$env:PACKAGE_CANDIDATE_ID');
 });
 
 test('PyPI uploads run only inline in the top-level workflows registered as Trusted Publishers', async () => {

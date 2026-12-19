@@ -143,7 +143,7 @@
       "executor": "nx:run-commands",
       "inputs": ["default", "^default", "toolingCorpus"],
       "options": {
-        "command": "node --test tools/package-candidate-workflow.test.ts tools/publish-npm-candidate.test.ts tools/publish-crate-candidate.test.ts tools/verify-package-candidate.test.ts tools/verify-runtime-candidate.test.ts tools/verify-runtime-candidate-binding.test.ts tools/verify-registry-ledgers.test.ts tools/record-pypi-candidate.test.ts tools/assemble-runtime-candidate.test.ts tools/release/github-release-support.test.ts"
+        "command": "node --test tools/package-candidate-workflow.test.ts tools/await-package-candidate-run.test.ts tools/publish-npm-candidate.test.ts tools/publish-crate-candidate.test.ts tools/verify-package-candidate.test.ts tools/verify-runtime-candidate.test.ts tools/verify-runtime-candidate-binding.test.ts tools/verify-registry-ledgers.test.ts tools/record-pypi-candidate.test.ts tools/assemble-runtime-candidate.test.ts tools/release/github-release-support.test.ts"
       }
     },
     "release-manifest-test": {
