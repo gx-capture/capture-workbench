@@ -609,7 +609,8 @@ class OnnxOcrAdapter:
             raise replacement from error
         result_failure_code = "ocr_provenance_failed"
         try:
-            raster_width, raster_height = self._page_raster(image_png)
+            model_digest = self._cached_model_digest()
+            raster_width, raster_height = _png_dimensions(image_png)
             if alignment_records is not None:
                 result_failure_code = "ocr_composite_split_failed"
                 results = self._canonical_alignment_results(results, alignment_records)
@@ -635,11 +636,11 @@ class OnnxOcrAdapter:
             )
             result_failure_code = "ocr_provenance_failed"
             return self._page_result(
-                text,
-                regions,
+                (text, regions),
                 (raster_width, raster_height),
                 (layout_evidence, page_route),
                 evidence_pending,
+                model_digest,
             )
         except PaddleResultNormalizationError as error:
             self._report_stage(ocr_stage_failure("normalize", error))
@@ -659,13 +660,13 @@ class OnnxOcrAdapter:
                 ) from error
             raise
 
-    def _page_raster(self, image_png: bytes) -> tuple[int, int] | tuple[None, None]:
+    def _cached_model_digest(self) -> str:
         # An adopted session already has a digest; this page must not replace it.
         if self._model_digest is None:
             self._model_digest = directory_digest(
                 self.model_dir, TEXT_RECOGNITION_REQUIRED_MODEL_FILES
             )
-        return _png_dimensions(image_png)
+        return self._model_digest
 
     def _canonical_alignment_results(
         self, results: Any, alignment_records: tuple[AlignmentRecord, ...]
@@ -723,17 +724,15 @@ class OnnxOcrAdapter:
 
     def _page_result(
         self,
-        text: str,
-        regions: tuple[OcrRegion, ...],
+        page: tuple[str, tuple[OcrRegion, ...]],
         raster: tuple[int | None, int | None],
         layout: tuple[OcrLayoutEvidence | None, PageRoute | None],
         evidence_pending: bool,
+        digest: str,
     ) -> OcrTextResult:
+        text, regions = page
         raster_width, raster_height = raster
         layout_evidence, page_route = layout
-        digest = self._model_digest
-        # _page_raster cached the digest before this page was assembled.
-        assert digest is not None
         return OcrTextResult(
             text=text,
             device=self._device,
