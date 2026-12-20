@@ -312,10 +312,15 @@ def _assert_candidate_catalog_bound(catalog: EngineCatalog, lock: dict[str, Any]
     lock_sha256 = source_lock_sha256(lock)
     for requirement in catalog.requirements:
         if not requirement.contents:
-            # A legacy delivery keeps the check it has always had.
+            # A single delivery carries exactly the lock's unit, also a models-only one.
+            try:
+                expected = model_delivery(lock, requirement.requirement_id)
+            except StopIteration as error:
+                raise EngineInstallationError(_UNBOUND_CANDIDATE_CATALOG) from error
             if (
                 not requirement.complete
                 or requirement.model_delivery().source_lock_sha256 != lock_sha256
+                or requirement.model_delivery().to_dict() != expected
             ):
                 raise EngineInstallationError(_UNBOUND_CANDIDATE_CATALOG)
             continue
@@ -617,8 +622,11 @@ async def verify_candidate(
     _assert_candidate_catalog_bound(catalog, lock)
     if not preflight:
         # The preflight catalog target passes no CPU archive and freezes nothing
-        # for release; a release candidate must carry both speech packs.
+        # for release; a release candidate must carry both speech packs, and the
+        # optional unit the frozen fixture runs on.
         _assert_release_speech_contents(catalog)
+        if HIGH_ACCURACY_SPEECH not in {item.requirement_id for item in catalog.requirements}:
+            raise EngineInstallationError("candidate catalog has no high-accuracy speech unit")
     fixtures = {item["kind"]: item for item in lock["fixtures"]}
     if set(fixtures) != {"ocr", "speech-recognition"}:
         raise EngineInstallationError("candidate requires exact real OCR and speech fixtures")

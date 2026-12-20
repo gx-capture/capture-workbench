@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
@@ -16,6 +17,7 @@ from capture_runtime._worker_payloads import WorkerProbeResult
 from capture_runtime.constants.requirements import TEXT_RECOGNITION_REQUIREMENT_ID
 from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import OcrComputePreflight, RuntimeInstallKind
+from capture_runtime.file_lock import replace_with_retry
 from capture_runtime.install_progress import DownloadProgress
 from capture_runtime.ocr.infrastructure.ocr_preflight import OcrComputeSelection
 from capture_runtime.provisioning.infrastructure.engine_catalog import (
@@ -148,8 +150,11 @@ from ._model_unit_adoption import (
     adoption_sources,
     commit_model_unit_adoption,
     release_adopted_source,
+    remove_unactivated_version,
     stage_model_unit_adoption,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 DEFAULT_ACTIVE_ENGINE_RESOLUTION_TIMEOUT_SECONDS = (
     _installation_limits.DEFAULT_ACTIVE_ENGINE_RESOLUTION_TIMEOUT_SECONDS
@@ -619,6 +624,28 @@ class EngineInstallationManager:
 
         for unit in self._split_units(source_id):
             await self._adopt_unit(unit, cancel_event)
+        await _file_operation(self._set_aside_unadopted_version, source_id)
+
+    def _set_aside_unadopted_version(self, source_id: str) -> None:
+        """Rename an earlier directory that the update would replace in place.
+
+        An install of the same ``artifactVersion`` swaps ``versions/<version>``
+        and deletes the old tree. When that tree still holds files of a unit
+        that is not installed, it moves to a name of its own, which the removal
+        of replaced versions then keeps like any other unadopted directory.
+        """
+
+        unadopted = self._unadopted_versions(source_id)
+        if not unadopted or self.is_installed(source_id):
+            return
+        try:
+            name = self.install_delivery(self.requirement(source_id)).artifact_version
+        except (EngineCatalogError, EngineInstallationError):
+            return
+        if name is None or name not in unadopted:
+            return
+        versions = self._requirement_root(source_id) / "versions"
+        replace_with_retry(versions / name, versions / f"{name}-unadopted-{uuid4().hex[:8]}")
 
     async def _adopt_unit(
         self, unit: EngineRequirementDescriptor, cancel_event: asyncio.Event
@@ -628,15 +655,25 @@ class EngineInstallationManager:
         unit_id = unit.requirement_id
         async with self._locks.setdefault(unit_id, asyncio.Lock()):
             with _ExclusiveInstallFile(self._requirement_root(unit_id) / ".install.lock"):
-                if not await _file_operation(self.is_installed, unit_id):
+                if await _file_operation(self.is_installed, unit_id):
+                    return
+                try:
                     await self._reuse_locked(
                         unit, unit, cancel_event=cancel_event, report_progress=lambda _v: None
                     )
+                except OSError:
+                    # A full disk: the earlier files stay, and the update keeps them.
+                    _LOGGER.warning("The %s files could not be adopted", unit_id, exc_info=True)
 
     async def _remove_replaced_versions(self, requirement_id: str, active_version: str) -> None:
         root = self._requirement_root(requirement_id)
         keep = await _file_operation(self._unadopted_versions, requirement_id)
         await _commit_operation(self._remove_inactive_versions, root, active_version, keep=keep)
+
+    def has_model_unit_record(self, requirement_id: str) -> bool:
+        """Whether a models-only unit has an install of any release on disk; hashes nothing."""
+
+        return has_model_unit_record(self._requirement_root(requirement_id))
 
     def is_installed(self, requirement_id: str) -> bool:
         requirement = self.requirement(requirement_id)
@@ -989,6 +1026,7 @@ class EngineInstallationManager:
         if source is None:
             raise EngineInstallationError("no earlier install holds this unit's files")
         await _file_operation(self._remove_stale_install_residue, root)
+        await _file_operation(remove_unactivated_version, root, requirement)
         adoption = await _cancellable_file_operation(
             stop, stage_model_unit_adoption, root, requirement, source, stop, report_progress
         )

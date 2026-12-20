@@ -310,7 +310,7 @@ def test_candidate_catalog_binding_rejects_a_speech_content_with(
 
 
 def test_candidate_catalog_binding_rejects_an_unavailable_cpu_content() -> None:
-    lock, _content = approved_source_lock()
+    lock = _release_lock()
     payload = _candidate_catalog(lock, speech_contents=True).to_dict()
     speech = next(
         item for item in payload["requirements"] if item["requirementId"] == "speech-recognition"
@@ -327,7 +327,7 @@ def test_candidate_catalog_binding_rejects_an_unavailable_cpu_content() -> None:
 
 
 def test_candidate_catalog_binding_keeps_the_legacy_source_lock_check() -> None:
-    lock, _content = approved_source_lock()
+    lock = _release_lock()
     other_lock = {**lock, "releaseVersion": "0.0.0-other"}
     rebound = {
         **candidate.model_delivery(lock, "speech-recognition"),
@@ -372,7 +372,7 @@ def _first_worker_download(
 def test_candidate_installs_the_cuda_speech_content_on_a_machine_without_a_driver(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lock, _content = approved_source_lock()
+    lock = _release_lock()
     catalog = _candidate_catalog(lock, speech_contents=True)
     driver_probes: list[bool] = []
 
@@ -405,7 +405,7 @@ def test_candidate_installs_the_cuda_speech_content_on_a_machine_without_a_drive
 def test_cpu_pass_installs_the_cpu_speech_content_on_a_machine_with_a_driver(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lock, _content = approved_source_lock()
+    lock = _release_lock()
     catalog = _candidate_catalog(lock, speech_contents=True)
     driver_probes: list[bool] = []
 
@@ -444,7 +444,7 @@ def _speech_payload(payload: dict[str, Any]) -> dict[str, Any]:
 def test_model_enabled_candidate_requires_both_speech_contents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
-    lock, _content = approved_source_lock()
+    lock = _release_lock()
     payload = _candidate_catalog(lock, speech_contents=shape != "legacy").to_dict()
     if shape != "legacy":
         kept = "cuda" if shape == "cuda only" else "cpu"
@@ -470,7 +470,7 @@ def test_model_enabled_candidate_requires_both_speech_contents(
 def test_model_enabled_candidate_with_both_speech_contents_goes_on_to_the_fixtures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lock, _content = approved_source_lock()
+    lock = _release_lock()
     payload = _candidate_catalog(lock, speech_contents=True).to_dict()
     lock_path, catalog_path = _write_candidate_inputs(tmp_path, lock, payload)
     monkeypatch.delenv("CAPTURE_PRIVATE_SPEECH_FIXTURE", raising=False)
@@ -490,7 +490,7 @@ def test_model_enabled_candidate_with_both_speech_contents_goes_on_to_the_fixtur
 def test_model_candidate_sends_ocr_fixture_page_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lock, _ = approved_source_lock()
+    lock = _release_lock()
     catalog = _candidate_catalog(lock, speech_contents=True)
     lock_path, catalog_path = _write_candidate_inputs(tmp_path, lock, catalog.to_dict())
     fixture = next(item for item in lock["fixtures"] if item["kind"] == "ocr")
@@ -781,7 +781,7 @@ def _cpu_engine(tmp_path: Path, content_id: str | None = "cpu") -> InstalledEngi
 
 
 def _cpu_pass(tmp_path: Path, worker: _FakeCpuWorker, content_id: str | None = "cpu"):
-    lock, _content = approved_source_lock()
+    lock = _release_lock()
     fixture = next(item for item in lock["fixtures"] if item["kind"] == "speech-recognition")
     return asyncio.run(
         candidate._verify_cpu_speech_engine(
@@ -854,7 +854,7 @@ def test_cpu_pass_rejects(
 def test_candidate_pin_does_not_change_a_legacy_speech_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lock, _content = approved_source_lock()
+    lock = _release_lock()
     catalog = _candidate_catalog(lock, speech_contents=False)
     monkeypatch.setattr(engine_installation, "detect_nvidia_driver", lambda: False)
     unpinned = EngineInstallationManager(
@@ -1058,3 +1058,44 @@ def test_model_candidate_checks_mini_on_the_pack_then_the_frozen_fixture_on_the_
         ("tea-asr-1.1", None),
         (None, "cpu"),
     ]
+
+
+def test_candidate_catalog_binding_rejects_high_accuracy_files_outside_the_lock() -> None:
+    lock = _release_lock()
+    payload = _candidate_catalog(lock, speech_contents=True).to_dict()
+    unit = next(
+        item
+        for item in payload["requirements"]
+        if item["requirementId"] == "speech-recognition-high-accuracy"
+    )
+    files = [dict(item) for item in unit["modelFiles"]["files"]]
+    files[0]["sha256"] = "0" * 64
+    unit["modelFiles"] = _with_files(unit["modelFiles"], files)
+
+    with pytest.raises(candidate.EngineInstallationError, match="incomplete or not bound"):
+        candidate._assert_candidate_catalog_bound(EngineCatalog.from_dict(payload), lock)
+
+
+def test_model_enabled_candidate_without_the_high_accuracy_unit_fails_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = _release_lock()
+    payload = _candidate_catalog(lock, speech_contents=True).to_dict()
+    payload["requirements"] = [
+        item
+        for item in payload["requirements"]
+        if item["requirementId"] != "speech-recognition-high-accuracy"
+    ]
+    lock_path, catalog_path = _write_candidate_inputs(tmp_path, lock, payload)
+    monkeypatch.delenv("CAPTURE_PRIVATE_SPEECH_FIXTURE", raising=False)
+
+    with pytest.raises(candidate.EngineInstallationError, match="no high-accuracy speech unit"):
+        asyncio.run(
+            candidate.verify_candidate(
+                catalog_path=catalog_path,
+                engine_dir=tmp_path,
+                source_lock_path=lock_path,
+                output=tmp_path / "evidence.json",
+                private_speech_fixture=None,
+            )
+        )

@@ -28,7 +28,8 @@ if TYPE_CHECKING:
 # A model-enabled release offers speech recognition as two packs: `cuda` for a
 # machine with the NVIDIA driver and `cpu` for one without (issue #154, product
 # owner 2026-11-11). A release that ships one of them would give some machines
-# no pack, or the 10.5 GB CUDA pack where 3.7 GB would do.
+# no pack, or the CUDA pack (about 6.4 GB with mini; TEA-ASR-1.1 is the optional
+# unit speech-recognition-high-accuracy) where 3.7 GB would do.
 RELEASE_SPEECH_CONTENT_IDS = frozenset({"cuda", "cpu"})
 
 CAPTURE_DOCUMENT_SCHEMA_ID = (
