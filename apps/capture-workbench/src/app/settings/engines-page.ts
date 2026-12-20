@@ -18,7 +18,13 @@ import { HlmCardImports } from '@spartan-ng/helm/card';
 import { HlmTableImports } from '@spartan-ng/helm/table';
 import { InstallProgress } from '../engine-card/install-progress';
 import { desktopLocale, desktopMessages } from '../i18n/desktop-messages';
-import { captureNeedsRequirement } from '../services/recognition-requirements';
+import {
+  captureNeedsRequirement,
+  installableSizeText,
+  isReuseCheckActive,
+  isUpdateRequirement,
+  isVisibleInstallFailure,
+} from '../services/recognition-requirements';
 import { formatApproximateBytes } from '../services/desktop-formatting.service';
 import { LibraryStore } from '../services/library.store';
 import { RecognitionFeaturesStore } from '../services/recognition-features.store';
@@ -93,12 +99,40 @@ export class EnginesPage {
     );
   }
 
-  protected isFailed(requirement: RuntimeRequirement): boolean {
-    const status = this.installationFor(requirement)?.status;
+  protected isReuseChecking(requirement: RuntimeRequirement): boolean {
+    return isReuseCheckActive(requirement, this.installationFor(requirement));
+  }
+
+  protected showsProgress(requirement: RuntimeRequirement): boolean {
+    return this.isRunning(requirement) || this.isReuseChecking(requirement);
+  }
+
+  protected canCancel(requirement: RuntimeRequirement): boolean {
     return (
-      (status === 'failed' || status === 'cancelled') &&
-      requirement.status !== 'ready'
+      this.runningInstallation(requirement) !== null &&
+      !this.isReuseChecking(requirement)
     );
+  }
+
+  protected canShowRetry(requirement: RuntimeRequirement): boolean {
+    return (
+      !this.isRunning(requirement) &&
+      !this.isReuseChecking(requirement) &&
+      this.isFailed(requirement)
+    );
+  }
+
+  protected canShowInstallOrUpdate(requirement: RuntimeRequirement): boolean {
+    return (
+      !this.isRunning(requirement) &&
+      !this.isReuseChecking(requirement) &&
+      !this.isFailed(requirement) &&
+      requirement.status === 'installable'
+    );
+  }
+
+  protected isFailed(requirement: RuntimeRequirement): boolean {
+    return isVisibleInstallFailure(requirement, this.installationFor(requirement));
   }
 
   protected rowStatus(requirement: RuntimeRequirement): string {
@@ -107,9 +141,7 @@ export class EnginesPage {
       installation &&
       (installation.status === 'queued' ||
         installation.status === 'running' ||
-        (requirement.status !== 'ready' &&
-          (installation.status === 'failed' ||
-            installation.status === 'cancelled')))
+        isVisibleInstallFailure(requirement, installation))
     ) {
       return installation.status;
     }
@@ -118,6 +150,9 @@ export class EnginesPage {
 
   protected statusLabel(requirement: RuntimeRequirement): string {
     const status = this.rowStatus(requirement);
+    if (status === 'installable' && isUpdateRequirement(requirement)) {
+      return this.m().updateAvailable;
+    }
     return this.m().requirementStatus[status] ?? status;
   }
 
@@ -127,16 +162,17 @@ export class EnginesPage {
 
   /** The size column. An installable engine with nothing left to fetch still needs words. */
   protected sizeText(requirement: RuntimeRequirement): string {
-    return (
-      this.sizeLabel(requirement) ??
-      (requirement.status === 'installable' && requirement.installStrategy === 'runtime-catalog'
-        ? this.m().alreadyOnThisComputer
-        : '—')
-    );
+    const size = this.sizeLabel(requirement);
+    if (isUpdateRequirement(requirement) && size) {
+      return this.m().updateDownloadSize(size);
+    }
+    return installableSizeText(requirement, size, this.m()) ?? '—';
   }
 
   protected installLabel(requirement: RuntimeRequirement): string {
-    return this.m().installWithSize(this.sizeLabel(requirement));
+    return isUpdateRequirement(requirement)
+      ? this.m().offerUpdate
+      : this.m().installWithSize(this.sizeLabel(requirement));
   }
 
   protected requirementName(requirement: RuntimeRequirement): string {

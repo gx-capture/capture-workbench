@@ -14,9 +14,9 @@
       aria-labelledby="asr-install-title"
     >
       <h2 id="asr-install-title" class="pb-1 text-lg font-bold text-foreground">
-        {{ m().asrInstallTitle }}
+        {{ installPanelTitle() }}
       </h2>
-      <p class="pb-3.5 text-xs text-muted-foreground">{{ m().asrInstallHint }}</p>
+      <p class="pb-3.5 text-xs text-muted-foreground">{{ installPanelHint() }}</p>
       @for (requirement of queue.speechPack(); track requirement.requirementId) {
         <app-engine-card
           [requirement]="requirement"
@@ -108,12 +108,18 @@
           >
             {{ m().asrSpeakersNoPartialHint }}
           </p>
-        } @else if (queue.optionalSpeakerInstall(); as speakerInstall) {
+        } @else if (speakerInstall(); as speakerInstall) {
           <div
-            class="flex items-center"
+            class="flex items-center gap-2"
             data-testid="asr-optional-speakers"
           >
-            @if (speakerInstall.installing) {
+            @if (speakerInstall.checking) {
+              <app-install-progress
+                [installation]="speakerInstallation()"
+                [checking]="true"
+                [retrying]="features.isProgressUnavailable('speaker-diarization')"
+              />
+            } @else if (speakerInstall.installing) {
               <span class="text-xs text-muted-foreground" aria-live="polite">
                 {{ speakerInstall.label }}
               </span>
@@ -123,12 +129,18 @@
                 </span>
               }
             } @else {
+              @if (speakerInstall.sizeText) {
+                <span class="text-xs text-muted-foreground" data-testid="asr-speakers-update-hint">
+                  {{ speakerInstall.sizeText }}
+                </span>
+              }
               <button
                 hlmBtn
                 variant="outline"
                 size="sm"
                 type="button"
                 data-testid="asr-install-speakers"
+                [attr.aria-label]="speakerInstall.ariaLabel"
                 (click)="queue.installSpeakers()"
               >
                 {{ speakerInstall.label }}
@@ -307,7 +319,7 @@
       >
         <p class="font-semibold text-foreground">{{ m().asrEmptyTitle }}</p>
         <p class="text-xs text-muted-foreground">
-          {{ queue.speechReady() ? m().asrEmptyHintReady : m().asrEmptyHintInstall }}
+          {{ emptyQueueHint() }}
         </p>
         @if (!queue.speechReady()) {
           <!-- Disabled until speech is installed; once ready the drop zone carries the action. -->
@@ -381,18 +393,20 @@
                         {{ m().asrPlaybackUnsupported }}
                       </span>
                     }
-                    @if (row.needsInstall && row.installPercent === null) {
-                      <span class="text-xs text-muted-foreground">
-                        {{ m().asrInstallTitle }}
-                      </span>
-                    }
-                    @if (row.needsInstall && row.installPercent !== null) {
-                      <span
-                        class="text-xs text-muted-foreground"
-                        data-testid="asr-row-install-progress"
-                      >
-                        {{ row.installPercent }}%
-                      </span>
+                    @if (row.needsInstall) {
+                      @let reqState = rowRequirement(row);
+                      @if (reqState.showProgressTestId) {
+                        <span
+                          class="text-xs text-muted-foreground"
+                          data-testid="asr-row-install-progress"
+                        >
+                          {{ reqState.hintText }}
+                        </span>
+                      } @else {
+                        <span class="text-xs text-muted-foreground">
+                          {{ reqState.hintText }}
+                        </span>
+                      }
                     }
                     @if (row.errorMessage) {
                       <span class="text-xs text-destructive" data-testid="asr-row-reason">
@@ -403,17 +417,19 @@
                 </td>
                 <td hlmTd class="text-right whitespace-nowrap">
                   <div class="flex flex-wrap justify-end gap-2">
-                    @if (row.needsInstall && row.installPercent === null) {
-                      <button
-                        hlmBtn
-                        size="sm"
-                        type="button"
-                        data-testid="asr-row-install"
-                        [attr.aria-label]="m().asrInstallNamed(row.fileName)"
-                        (click)="queue.install()"
-                      >
-                        {{ m().offerInstall }}
-                      </button>
+                    @if (rowRequirement(row); as reqState) {
+                      @if (reqState.showInstallButton) {
+                        <button
+                          hlmBtn
+                          size="sm"
+                          type="button"
+                          data-testid="asr-row-install"
+                          [attr.aria-label]="rowInstallAriaLabel(row.fileName)"
+                          (click)="queue.install()"
+                        >
+                          {{ reqState.buttonLabel }}
+                        </button>
+                      }
                     }
                     @if (row.canCancel) {
                       <button

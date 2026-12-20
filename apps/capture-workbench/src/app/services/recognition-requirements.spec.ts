@@ -1,12 +1,16 @@
 // Verifies requirement selection and removal guards for recognition features.
 import type { RuntimeRequirement } from '@gx-capture/capture-workbench-ui';
 import type { DesktopLibrarySummary } from '../contracts';
-import { setDesktopLocale } from '../i18n/desktop-messages';
+import { desktopMessages, setDesktopLocale } from '../i18n/desktop-messages';
 import {
   captureNeedsRequirement,
   FEATURE_REQUIREMENTS,
+  installableSizeText,
   isFeatureReady,
+  isReuseCheckActive,
+  isUpdateRequirement,
   selectFeatureMissing,
+  selectFirstRunInstallableRequirements,
   selectInstallableRequirements,
   selectRecognitionRequirements,
   selectRequestedMissing,
@@ -17,6 +21,7 @@ function requirement(
   requirementId: RuntimeRequirement['requirementId'],
   status: RuntimeRequirement['status'] = 'installable',
   downloadBytes?: number | null,
+  installKind?: RuntimeRequirement['installKind'],
 ): RuntimeRequirement {
   return {
     requirementId,
@@ -27,6 +32,7 @@ function requirement(
     installStrategy: 'runtime-catalog',
     optional: requirementId !== 'text-recognition',
     ...(downloadBytes === undefined ? {} : { downloadBytes }),
+    ...(installKind === undefined ? {} : { installKind }),
   };
 }
 
@@ -96,6 +102,58 @@ describe('feature requirements and speech pack', () => {
         'speech-recognition',
       ]).map((item) => item.requirementId),
     ).toEqual(['speech-recognition', 'speaker-diarization']);
+  });
+
+  it('excludes update and reuse requirements from first-run install prompts', () => {
+    const mixed = [
+      requirement('text-recognition', 'installable', 144_000_000, 'update'),
+      requirement('speech-recognition', 'installable', null, 'reuse'),
+      requirement('speaker-diarization', 'installable', 300_000_000, 'install'),
+      requirement('vertical-japanese-reader', 'installable', 120_000_000),
+    ];
+    expect(
+      selectFirstRunInstallableRequirements(mixed, [
+        'text-recognition',
+        'speech-recognition',
+        'speaker-diarization',
+        'vertical-japanese-reader',
+      ]).map((item) => item.requirementId),
+    ).toEqual(['speaker-diarization', 'vertical-japanese-reader']);
+  });
+
+  it('formats installKind states and size text in both locales', () => {
+    const updateWithSize = requirement('text-recognition', 'installable', 144_000_000, 'update');
+    const updateNoSize = requirement('speech-recognition', 'installable', null, 'update');
+    const reuseReq = requirement('speaker-diarization', 'installable', null, 'reuse');
+    expect(isUpdateRequirement(updateWithSize)).toBe(true);
+    expect(isReuseCheckActive(reuseReq, null)).toBe(true);
+    expect(
+      isReuseCheckActive(updateWithSize, {
+        installationId: 'inst-1',
+        requirementId: 'text-recognition',
+        status: 'failed',
+        installKind: 'reuse',
+        progress: 0.2,
+        createdAt: '2026-12-20T00:00:00Z',
+        updatedAt: '2026-12-20T00:00:00Z',
+      }),
+    ).toBe(false);
+
+    expect(installableSizeText(updateWithSize, '約 144 MB', desktopMessages())).toBe(
+      '有新版本，需下載約 144 MB',
+    );
+    expect(installableSizeText(updateNoSize, null, desktopMessages())).toBe(
+      '已在這台電腦上，不需下載',
+    );
+    expect(installableSizeText(reuseReq, null, desktopMessages())).toBeNull();
+
+    setDesktopLocale('en');
+    expect(installableSizeText(updateWithSize, '~144 MB', desktopMessages())).toBe(
+      'A new version is available; about 144 MB to download',
+    );
+    expect(installableSizeText(updateNoSize, null, desktopMessages())).toBe(
+      'Already on this computer, no download needed',
+    );
   });
 });
 

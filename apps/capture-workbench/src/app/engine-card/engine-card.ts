@@ -15,6 +15,12 @@ import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmCardImports } from '@spartan-ng/helm/card';
 import { desktopLocale, desktopMessages } from '../i18n/desktop-messages';
 import { formatApproximateBytes } from '../services/desktop-formatting.service';
+import {
+  installableSizeText,
+  isReuseCheckActive,
+  isUpdateRequirement,
+  isVisibleInstallFailure,
+} from '../services/recognition-requirements';
 import { InstallProgress } from './install-progress';
 
 /**
@@ -53,34 +59,35 @@ export class EngineCard {
     formatApproximateBytes(this.requirement().downloadBytes),
   );
   /** Where the size was. Nothing left to fetch would otherwise leave a hole. */
-  protected readonly sizeText = computed(() => {
-    const size = this.sizeLabel();
-    if (size) return size;
-    const requirement = this.requirement();
-    if (requirement.status !== 'installable' || requirement.installStrategy !== 'runtime-catalog') {
-      return null;
-    }
-    return this.m().alreadyOnThisComputer;
-  });
+  protected readonly sizeText = computed(() =>
+    installableSizeText(this.requirement(), this.sizeLabel(), this.m()),
+  );
+  protected readonly isUpdate = computed(() =>
+    isUpdateRequirement(this.requirement()),
+  );
   protected readonly installLabel = computed(() =>
-    this.m().installWithSize(this.sizeLabel()),
+    this.isUpdate()
+      ? this.m().offerUpdate
+      : this.m().installWithSize(this.sizeLabel()),
   );
   protected readonly isRunning = computed(() => {
     const status = this.installation()?.status;
     return status === 'queued' || status === 'running';
   });
+  protected readonly isFailed = computed(() =>
+    isVisibleInstallFailure(this.requirement(), this.installation()),
+  );
+  protected readonly isReuseChecking = computed(() =>
+    isReuseCheckActive(this.requirement(), this.installation()),
+  );
+  protected readonly canCancel = computed(
+    () => this.isRunning() && !this.isReuseChecking(),
+  );
   /** The installation whose progress is shown; none yet while the start request is in flight. */
   protected readonly runningInstallation = computed(() =>
     this.isRunning() ? this.installation() : null,
   );
   protected readonly showsProgress = computed(
-    () => this.isRunning() || this.starting(),
+    () => this.isRunning() || this.starting() || this.isReuseChecking(),
   );
-  protected readonly isFailed = computed(() => {
-    const status = this.installation()?.status;
-    return (
-      (status === 'failed' || status === 'cancelled') &&
-      this.requirement().status !== 'ready'
-    );
-  });
 }

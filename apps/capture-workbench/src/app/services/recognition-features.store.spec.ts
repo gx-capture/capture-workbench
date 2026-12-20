@@ -116,6 +116,28 @@ describe('RecognitionFeaturesStore removeRequirement', () => {
     expect(store.ocrReady()).toBe(false);
     expect(store.asrReady()).toBe(false);
   });
+
+  it('excludes update and reuse requirements from firstRunInstallableRequirements and showFirstRunCard', () => {
+    globalThis.localStorage?.removeItem(FIRST_RUN_DISMISSED_STORAGE_KEY);
+    const current = signal<readonly RuntimeRequirement[]>([
+      { ...requirement('text-recognition', 'installable', 144_000_000), installKind: 'update' },
+      { ...requirement('speech-recognition', 'installable', 2_800_000_000), downloadBytes: null, installKind: 'reuse' },
+    ]);
+    const { store } = createHarness({
+      getRequirements: vi.fn(() => of(current())),
+    });
+    expect(store.firstRunInstallableRequirements()).toEqual([]);
+    expect(store.showFirstRunCard()).toBe(false);
+
+    current.set([
+      { ...requirement('text-recognition', 'installable', 144_000_000), installKind: 'install' },
+      { ...requirement('speech-recognition', 'installable', 2_800_000_000), downloadBytes: null, installKind: 'reuse' },
+    ]);
+    store.requirementsResource.reload();
+    TestBed.tick();
+    expect(store.firstRunInstallableRequirements().map((r) => r.requirementId)).toEqual(['text-recognition']);
+    expect(store.showFirstRunCard()).toBe(true);
+  });
 });
 
 function createHarness(
@@ -674,6 +696,45 @@ describe('RecognitionFeaturesStore installation', () => {
       expect(store.activeInstallation()?.status).toBe('completed');
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('shows no installation notice or error when a startup reuse check ends', () => {
+    const reuse = {
+      installationId: 'install-reuse-1',
+      requirementId: 'speech-recognition' as const,
+      status: 'running' as const,
+      installKind: 'reuse' as const,
+      progress: 0.25,
+      createdAt: '2026-11-01T00:00:00Z',
+      updatedAt: '2026-11-01T00:00:00Z',
+    };
+    for (const ended of [
+      { ...reuse, status: 'completed' as const, progress: 1 },
+      {
+        ...reuse,
+        status: 'failed' as const,
+        error: { code: 'installation_failed', message: 'Hash mismatch', retryable: true },
+      },
+    ]) {
+      TestBed.resetTestingModule();
+      vi.useFakeTimers();
+      try {
+        const store = initializeFeatures(
+          runtimeStub({
+            listInstallations: vi.fn(() => of([reuse])),
+            getInstallation: vi.fn(() => of(ended)),
+          }),
+        );
+        vi.advanceTimersByTime(750);
+        TestBed.tick();
+
+        expect(store.activeInstallation()?.status).toBe(ended.status);
+        expect(store.message()).not.toBe(desktopMessages().recheck);
+        expect(store.message() ?? '').not.toContain('Hash mismatch');
+      } finally {
+        vi.useRealTimers();
+      }
     }
   });
 

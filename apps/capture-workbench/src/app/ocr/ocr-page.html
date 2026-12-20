@@ -134,14 +134,14 @@
           [installation]="activeRunningInstallation()"
           [retrying]="activeProgressUnavailable()"
         />
-        @if (activeRunningInstallation(); as running) {
+        @if (canCancelActiveInstall()) {
           <button
             hlmBtn
             variant="outline"
             size="sm"
             type="button"
             data-testid="ocr-install-cancel"
-            (click)="features.cancelInstallation(running.installationId)"
+            (click)="features.cancelInstallation(activeRunningInstallation()!.installationId)"
           >
             {{ m().cancelInstall }}
           </button>
@@ -175,7 +175,7 @@
     <div class="flex flex-1 min-w-[260px] flex-col gap-0.5">
       <p class="font-semibold text-foreground">{{ m().ocrDropHint }}</p>
       <p class="text-muted-foreground text-xs">
-        {{ ocrReady() ? m().ocrDropSupported : m().ocrDropNotInstalledHint }}
+        {{ dropzoneHint() }}
       </p>
     </div>
     <div class="flex flex-col gap-1">
@@ -286,6 +286,7 @@
                       </div>
                     </div>
                   } @else if (row.needsInstall) {
+                    @let reqState = rowRequirement(row);
                     <div class="flex flex-col gap-1 items-start">
                       <span
                         class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap self-start"
@@ -293,11 +294,10 @@
                       >
                         {{ row.statusText }}
                       </span>
-                      @if (row.installPercent === null) {
-                        <span class="text-muted-foreground text-xs">{{ m().ocrNeedsRequirement(queue.ocrSizeLabel()) }}</span>
-                      }
-                      @if (row.installPercent !== null) {
-                        <span class="text-muted-foreground text-xs" data-testid="ocr-row-install-progress">{{ queue.ocrInstallLabel() }}</span>
+                      @if (reqState.showProgressTestId) {
+                        <span class="text-muted-foreground text-xs" data-testid="ocr-row-install-progress">{{ reqState.hintText }}</span>
+                      } @else {
+                        <span class="text-muted-foreground text-xs">{{ reqState.hintText }}</span>
                       }
                     </div>
                   } @else {
@@ -316,17 +316,19 @@
                 </td>
                 <td hlmTd class="px-3 py-4 text-right whitespace-nowrap">
                   <div class="flex flex-wrap items-center justify-end gap-2">
-                    @if (row.needsInstall && row.installPercent === null) {
-                      <button
-                        hlmBtn
-                        size="sm"
-                        type="button"
-                        data-testid="ocr-row-install"
-                        [attr.aria-label]="m().ocrInstallNamed(row.fileName)"
-                        (click)="queue.install()"
-                      >
-                        {{ queue.ocrSizeLabel() ? m().installWithSize(queue.ocrSizeLabel()) : m().offerInstall }}
-                      </button>
+                    @if (rowRequirement(row); as reqState) {
+                      @if (reqState.showInstallButton) {
+                        <button
+                          hlmBtn
+                          size="sm"
+                          type="button"
+                          data-testid="ocr-row-install"
+                          [attr.aria-label]="rowInstallAriaLabel(row.fileName)"
+                          (click)="queue.install()"
+                        >
+                          {{ reqState.buttonLabel }}
+                        </button>
+                      }
                     }
                     @if (row.canCancel) {
                       <button

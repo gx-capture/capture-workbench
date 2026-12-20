@@ -91,6 +91,37 @@ export const PREVIEW_SCENARIOS: Readonly<Record<string, PreviewScenario>> = {
       installTimeline: DEFAULT_INSTALL_TIMELINE,
     },
   },
+  'after-app-update': {
+    label: '應用程式更新後的引擎（沿用檢查與更新）',
+    description: '應用程式更新後：文字辨識正在進行「沿用」確認（不提供取消，完成後轉為已安裝），語音辨識有新版本可「更新」並顯示需下載大小，說話者辨識已就緒。',
+    path: '/settings/engines',
+    requirements: scenarioRequirements('ready').map((item) => {
+      if (item['requirementId'] === 'text-recognition') {
+        return { ...item, status: 'installable', installKind: 'reuse', downloadBytes: null };
+      }
+      if (item['requirementId'] === 'speech-recognition') {
+        return { ...item, status: 'installable', installKind: 'update', downloadBytes: 1_200_000_000 };
+      }
+      return item;
+    }),
+    options: {
+      cudaAvailable: true,
+      installTimeline: DEFAULT_INSTALL_TIMELINE,
+      initialRunningInstallations: [
+        {
+          installationId: 'inst-reuse-ocr',
+          requirementId: 'text-recognition',
+          status: 'running',
+          installKind: 'reuse',
+          progress: 0.25,
+          downloadBytes: null,
+          downloadedBytes: null,
+          createdAt: '2026-12-20T00:00:00Z',
+          updatedAt: '2026-12-20T00:00:00Z',
+        },
+      ],
+    },
+  },
   'live-transcript': {
     label: '轉錄進行中（逐步顯示逐字稿）',
     description: '語音轉文字已安裝。在錄音轉逐字稿選擇檔案後，模擬執行環境依自己的時間軸分三句逐步發布逐字稿，然後經過等待結構化、結構化並完成；查詢時若還沒有新事件，回覆為空，畫面保留已發布的句子。模擬執行環境在開始後 startDelay 發布第一句，其後每隔安裝準備階段的時間（受 speed 縮放）發布一句，畫面在下一次查詢後顯示。',
