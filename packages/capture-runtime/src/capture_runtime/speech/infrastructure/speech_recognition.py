@@ -264,6 +264,8 @@ def _memory_exhausted(error: BaseException) -> bool:
     its number only in its message; ``os_error_number`` reads it from there.
     """
 
+    if _cuda_failure_reason(error) == "cuda_out_of_memory":
+        return True
     current: BaseException | None = error
     for _ in range(4):
         if current is None:

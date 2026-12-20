@@ -85,6 +85,20 @@ def test_a_dependencys_os_error_is_reported_as_its_nearest_built_in_type() -> No
     assert worker_error_marker(error) == "capture-worker-error:FileNotFoundError:2"
 
 
+def test_a_wrapped_rust_os_error_reports_its_type_and_number_without_paths() -> None:
+    inner = _rust_error(
+        f"{_PRIVATE}: The paging file is too small for this operation to complete. (os error 1455)"
+    )
+    wrapped = RuntimeError(f"failed to load {_PRIVATE}")
+    wrapped.__cause__ = inner
+
+    marker = worker_error_marker(wrapped)
+
+    assert marker == "capture-worker-error:OSError:1455"
+    assert "secret-user" not in marker
+    assert "failed to load" not in marker
+
+
 def _rust_error(message: str) -> OSError:
     """What a Rust library such as safetensors raises: no errno and no winerror."""
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ctypes
 import sys
+from collections.abc import Callable
+from typing import Any
 
 
 class _PerformanceInformation(ctypes.Structure):
@@ -25,7 +27,10 @@ class _PerformanceInformation(ctypes.Structure):
     )
 
 
-def available_commit_bytes() -> int | None:
+def available_commit_bytes(
+    *,
+    get_performance_info: Callable[[Any, int], int] | None = None,
+) -> int | None:
     """The system's free commit in bytes, or ``None`` where it is not read.
 
     On Windows this is the commit limit less the commit total, both in pages
@@ -38,7 +43,12 @@ def available_commit_bytes() -> int | None:
         return None
     info = _PerformanceInformation()
     info.cb = ctypes.sizeof(_PerformanceInformation)
-    if not ctypes.windll.kernel32.K32GetPerformanceInfo(ctypes.byref(info), info.cb):
+    api = (
+        ctypes.windll.kernel32.K32GetPerformanceInfo
+        if get_performance_info is None
+        else get_performance_info
+    )
+    if not api(ctypes.byref(info), info.cb):
         return None
     return max(0, int(info.CommitLimit) - int(info.CommitTotal)) * int(info.PageSize)
 

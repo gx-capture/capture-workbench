@@ -635,23 +635,45 @@ def test_a_failure_that_ran_out_of_memory_is_memory_exhausted(
 
 
 @pytest.mark.parametrize("require_gpu", [False, True])
+@pytest.mark.parametrize(
+    "failure_factory",
+    [
+        lambda: OutOfMemoryError("CUDA out of memory"),
+        lambda: RuntimeError("CUDA error: out of memory"),
+    ],
+)
 def test_a_gpu_out_of_memory_without_a_cpu_fallback_is_memory_exhausted_unless_gpu_is_required(
-    tmp_path, monkeypatch, require_gpu
+    tmp_path, monkeypatch, require_gpu, failure_factory
 ):
     fake = FakeModels(monkeypatch)
-    fake.failures[("asr", "inference")] = OutOfMemoryError("CUDA out of memory")
+    fake.failures[("asr", "inference")] = failure_factory()
     recognizer = adapter(tmp_path, fake, allow_cpu_fallback=False, require_gpu=require_gpu)
 
     # A required GPU keeps its own code; otherwise the run had no fallback and ran out of memory.
     expected = SpeechGpuUnavailable if require_gpu else SpeechRecognitionMemoryExhausted
-    with pytest.raises(expected):
+    with pytest.raises(expected) as caught:
         recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+    if not require_gpu:
+        assert caught.value.code == "speech_recognition_memory_exhausted"
+
+
+def test_runtime_cuda_oom_with_cpu_fallback_on_still_falls_back_to_cpu(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+    fake.failures[("asr", "inference")] = RuntimeError("CUDA error: out of memory")
+    recognizer = adapter(tmp_path, fake, allow_cpu_fallback=True, require_gpu=False)
+
+    result = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+
+    assert result.device == "cpu"
+    assert result.warning == "Speech recognition GPU fallback: RuntimeError"
 
 
 @pytest.mark.parametrize(
     "error",
     [
         OSError("The system cannot find the file specified. (os error 2)"),
+        OSError(errno.ENOEXEC, "synthetic"),
+        OSError(errno.EFAULT, "synthetic"),
         PermissionError(13, "synthetic"),
         RuntimeError("synthetic"),
         ValueError("synthetic"),
