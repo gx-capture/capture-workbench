@@ -1,11 +1,22 @@
 # Capture Workbench release runbook
 
-Current as of 2026-12-19. This is the operational procedure for publishing a
+Current as of 2026-12-20. This is the operational procedure for publishing a
 Capture Workbench release and moving its consumers. Workflow files remain the
 source of truth for inputs.
 
 ## Current state
 
+- **0.15.0** (minor, changes the contract) is in preparation (release
+  tracking issue #634): installed engines whose content did not change are
+  reused after an update (#579, `installKind`), TEA-ASR 1.1 is the optional
+  unit `speech-recognition-high-accuracy` (#274), and a speech recognition
+  worker out of memory fails with `speech_recognition_memory_exhausted`
+  (#515). The contract set moves to `f4ce668e…` and the capture document
+  schema to `8018a3f1…`. The model-source snapshot
+  `capture-runtime-model-sources-v0.15.0` (on `61eb792a`, OCR profile
+  `ocr-b9d0d036f63a6582`) is the first without the release version (D6 of
+  `.agents/PLANS/installed-engine-reuse.md`). Nothing is published yet; the
+  owner approves Route A and every public publication.
 - **0.14.1** (patch, contract unchanged) is published through the full route
   on 2026-12-19 (release tracking issue #581): Route A (npm on GitHub
   Packages, PyPI, crates.io and the `v0.14.1` runtime release), the release
@@ -1387,19 +1398,24 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   old, `pnpm install` rejects the old lock entries before it can re-resolve;
   move only the two `@gx-capture` lock entries (integrity and tarball from
   GitHub Packages) and verify with `pnpm install --frozen-lockfile`.
-- A version bump needs a new model-source snapshot before the lock can follow:
-  first set the lock's `releaseVersion` and every requirement's
+- A version bump sets the lock's `releaseVersion` and every requirement's
   `artifactVersion` to the new version by hand (`release-version-sync` never
   rewrites the lock, `repin-text-recognition` keeps both, and `validate`
-  rejects any that differ from `release/version.json`), then
-  run `scripts/generate_text_recognition_sources.py` after synchronizing the release version, then commit
-  only `model-sources/text-recognition/` (source snapshot), push it with the annotated tag
-  `capture-runtime-model-sources-v<version>`, then put its SHA in
-  `TEXT_RECOGNITION_SOURCE_COMMIT`, then run `scripts/model_source_lock.py repin-text-recognition` to recompute the digests and byte counts of the
-  first-party files from the committed bytes (`pipeline.json` and the
-  provenance record the release version), and copy `text-recognition/model/pipeline.json` to
+  rejects any that differ from `release/version.json`). Since 0.15.0 the
+  text-recognition snapshot does not record the release version (D6 of
+  `.agents/PLANS/installed-engine-reuse.md`), so a version bump alone needs no
+  new snapshot: `scripts/generate_text_recognition_sources.py --check` still
+  passes and `TEXT_RECOGNITION_SOURCE_COMMIT` stays. Only when the generator's
+  output changes (a model, dictionary or profile change): run
+  `scripts/generate_text_recognition_sources.py`, commit only
+  `model-sources/text-recognition/` (source snapshot), push it with the
+  annotated tag `capture-runtime-model-sources-v<version>`, put its SHA in
+  `TEXT_RECOGNITION_SOURCE_COMMIT`, run
+  `scripts/model_source_lock.py repin-text-recognition` to recompute the
+  digests and byte counts of the first-party files from the committed bytes,
+  and copy `text-recognition/model/pipeline.json` to
   `src/capture_runtime/assets/ocr-profile.json` (from 0.11.0 its profile id
-  reads `ocr-<16 hex>`, e.g. `ocr-c3a409ecfd46b9ab`). The lock's approval record
+  reads `ocr-<16 hex>`, e.g. `ocr-b9d0d036f63a6582`). The lock's approval record
   changes only with the owner's consent. The lock is public: `approvedBy` is
   the role `release-owner`, never a person's machine account (the validator
   refuses anything else).
@@ -1467,28 +1483,15 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   values and lengths, then the catalog's worker descriptors (issue #478).
 - Worker code does not contain the release version (#579): no worker imports
   `constants/runtime_version.py` (an import-linter contract) and the runtime
-  sends its version in the OCR preflight and run requests. The speech and
-  diarization workers therefore keep the same SHA-256 after a version bump
-  when their inputs did not change; only the file name carries the version,
-  which is why `runtime_version.py` stays in `workerArchiveInputs` and a bump
-  still rebuilds them (to the same bytes). The OCR worker also packages the
-  OCR profile, which still records `releaseVersion` from the model-source
-  snapshot (the runtime tolerates the field and never compares it), so it
-  still changes with every snapshot.
-- Next release after #579 step 2 (0.15.0): the text-recognition model-source
-  tooling now omits `releaseVersion` from both `model/pipeline.json` and
-  `provenance/text-recognition.json` (decision D6 in
-  `.agents/PLANS/installed-engine-reuse.md`). Regenerate, tag
-  (`capture-runtime-model-sources-v<version>`), and repin that snapshot once
-  for this release, copy the profile, and run the full local
-  `verify-release-model-candidate` (since the OCR worker changed). After that
-  snapshot is pinned, a version bump no longer needs a new OCR snapshot and the
-  OCR model files stay identical, so installed OCR is reused. Until then
-  `generate_text_recognition_sources.py --check` also accepts the pinned
-  snapshot that still records `releaseVersion`, only while it names the current
-  release, which is what makes the bump regenerate it; once the new snapshot is
-  pinned, delete that second form (`accepted_outputs`) and the `release_version`
-  argument of `build_files` in the same release.
+  sends its version in the OCR preflight and run requests. The workers
+  therefore keep the same SHA-256 after a version bump when their inputs did
+  not change; only the file name carries the version, which is why
+  `runtime_version.py` stays in `workerArchiveInputs` and a bump still
+  rebuilds them (to the same bytes). The OCR worker also packages the OCR
+  profile; from the 0.15.0 snapshot on the profile and the provenance record
+  carry no `releaseVersion` (D6), so the OCR worker and its model files stay
+  the same across a version bump too, and installed OCR is reused. The runtime
+  still tolerates the field in a profile and never compares it.
 - Each worker build is cached on its own named input in
   `packages/capture-runtime/project.json` (its entry's import closure, data and
   notices, its spec and build script, and the shared archive inputs), so a

@@ -10,8 +10,6 @@ from types import ModuleType
 
 import pypdfium2 as pdfium
 
-from capture_runtime.constants.runtime_version import RUNTIME_VERSION
-
 SCRIPT_PATH = (
     Path(__file__).resolve().parents[2] / "scripts" / "generate_text_recognition_sources.py"
 )
@@ -42,7 +40,7 @@ def test_text_recognition_generator_reproduces_exact_tracked_bytes() -> None:
         for path in FIXTURE_ROOT.rglob("*")
         if path.is_file()
     }
-    assert tracked in generator.accepted_outputs()
+    assert tracked == generator.build_files()
 
 
 def test_the_generator_records_no_release_in_the_profile_or_the_provenance() -> None:
@@ -51,17 +49,9 @@ def test_the_generator_records_no_release_in_the_profile_or_the_provenance() -> 
         assert "releaseVersion" not in json.loads(files[relative])
 
 
-def test_a_pinned_snapshot_is_accepted_only_while_it_names_the_current_release() -> None:
-    current, pinned = generator.accepted_outputs()
-    assert json.loads(pinned["model/pipeline.json"])["releaseVersion"] == RUNTIME_VERSION
-    assert current == generator.build_files()
-    stale = generator.build_files(release_version="0.0.1-synthetic")
-    assert stale not in generator.accepted_outputs()
-
-
 def test_text_recognition_provenance_binds_bytes_and_fixed_revisions() -> None:
     provenance = json.loads((FIXTURE_ROOT / "provenance/text-recognition.json").read_text("utf-8"))
-    assert provenance.get("releaseVersion", RUNTIME_VERSION) == RUNTIME_VERSION
+    assert "releaseVersion" not in provenance
     assert provenance["stage"] == "text-recognition"
     assert provenance["licensePath"] == "licenses/LICENSE.txt"
     assert provenance["noticePath"] == "licenses/NOTICE.txt"

@@ -7,4 +7,4 @@ worker when the worker needs it (issue #579).
 
 from typing import Final
 
-RUNTIME_VERSION: Final = "0.14.1"
+RUNTIME_VERSION: Final = "0.15.0"

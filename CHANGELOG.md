@@ -21,6 +21,51 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+## 0.15.0
+
+A minor release that changes the contract: an application update reuses
+installed engines whose content did not change instead of downloading them
+again (#579), TEA-ASR 1.1 becomes the optional unit
+`speech-recognition-high-accuracy` so a GPU computer can transcribe with the
+smaller `speech-recognition` pack alone (#274), and a speech recognition worker
+that runs out of memory now fails with its own retryable failure code (#515).
+The runtime and every host upgrade together.
+
+The contract set moves from
+`a60c281c787818dd392c828b14f056c32f29b16a9ebd976a0771a79fd55e8237` to
+`f4ce668ec67c594fd1bf8575d06344f1fbca34ca95e6f60b9fec8d1eafe0b536`. The capture
+document schema moves from
+`2af7b836b8f55415188e58618454492919ffb9c54bef4c263210b05dde49cb55` to
+`8018a3f168269b233116fd3d754245e1f616ae77fe3e982d61404e84e32204e3`.
+`schemaVersion` stays `"2"` and `runtimeApiVersion` stays `"2.0"`.
+
+The text recognition sources are pinned to the snapshot for
+`capture-runtime-model-sources-v0.15.0` (OCR profile `ocr-b9d0d036f63a6582`).
+The profile and the provenance record no longer carry the release version, so
+from this snapshot on a version bump leaves the OCR model files unchanged and
+needs no new snapshot. The external model pins and the private speech
+fixture's frozen transcript (`tea-asr-1.1` / `cuda`, now through
+`speech-recognition-high-accuracy`) are unchanged.
+
+### Breaking for clients and hosts: moving from 0.14.1
+
+- New requirement id `speech-recognition-high-accuracy` in
+  `CaptureRequirementId` and `InstallableRequirementId`, `installKind`
+  (`"install" | "update" | "reuse"`) on requirements and installations, and the
+  failure code `speech_recognition_memory_exhausted`. Hosts that list
+  requirement ids or failure codes exhaustively add them.
+- The `cuda` `speech-recognition` pack no longer contains TEA-ASR 1.1. A host
+  that sets `CAPTURE_SPEECH_RECOGNITION_MODEL=tea-asr-1.1` installs
+  `speech-recognition-high-accuracy` first, or its captures fail with
+  `requirement_unavailable`.
+- The runtime minor is 15. The Web Component and both 0.15.0 clients require
+  the same runtime major and minor at the readiness handshake (see
+  "Compatibility policy"), so they refuse a 0.14.x runtime, and a 0.14.x Web
+  Component or Python client refuses a 0.15.0 runtime. The Python client no
+  longer requires the exact release version: a later 0.15 patch runtime is
+  accepted.
+- The contract-set and capture-document digests move as above.
+
 ### Added
 
 - Optional `speech-recognition-high-accuracy` unit (TEA-ASR 1.1, about 4.09 GB,
@@ -110,16 +155,16 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   `ENOMEM`, `MemoryError`, and a GPU out of memory when the CPU fallback is
   turned off; a required GPU still reports `speech_recognition_gpu_unavailable`.
   Other worker failures keep their codes. The Workbench advises closing other
-  programs and starting again. The contract-set hash moves to
-  `34e72875…` (together with `installKind`).
+  programs and starting again.
 - Engine worker code no longer contains the release version, so the speech
   and diarization worker archives keep the same SHA-256 in the next release
   when they did not change (step 2 of reusing installed engines after an
   update, #579; step 1, the real download size, shipped in 0.14.1). The
   runtime now sends its version to the OCR worker, and the OCR profile's
-  `releaseVersion` is no longer compared with the runtime version. The OCR
-  worker archive becomes stable once the next model-source snapshot drops
-  that field. The contract set is unchanged.
+  `releaseVersion` is no longer compared with the runtime version. The
+  model-source snapshot of this release drops that field, so from the next
+  release on the OCR worker archive and model files also stay the same when
+  they did not change.
 
 ## 0.14.1
 

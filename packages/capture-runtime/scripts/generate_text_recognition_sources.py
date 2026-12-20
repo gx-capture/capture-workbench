@@ -122,7 +122,6 @@ _GLYPHS: Final[dict[str, tuple[str, ...]]] = {
 
 
 def _canonical_json(value: object) -> bytes:
-    import json
 
     return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
@@ -273,7 +272,6 @@ def _provenance(
     pipeline: bytes,
     license_bytes: bytes,
     notice_bytes: bytes,
-    recorded_release: dict[str, str],
 ) -> bytes:
     files = [
         {
@@ -341,15 +339,13 @@ def _provenance(
                 "paddleocrRecognition": REC_REPOSITORY,
             },
             "stage": "text-recognition",
-            **recorded_release,
         }
     )
 
 
-def build_files(*, release_version: str | None = None) -> dict[str, bytes]:
-    """The tracked files. ``release_version`` adds the field the pinned snapshot still has."""
+def build_files() -> dict[str, bytes]:
+    """The tracked files."""
 
-    recorded_release = {} if release_version is None else {"releaseVersion": release_version}
     rgb = render_fixture_rgb()
     png = render_png(rgb)
     pdf = render_image_only_pdf(rgb)
@@ -441,7 +437,6 @@ def build_files(*, release_version: str | None = None) -> dict[str, bytes]:
             },
             "schemaVersion": "3",
             "verticalReader": VERTICAL_READER,
-            **recorded_release,
         }
     )
     license_bytes = _license_text()
@@ -453,26 +448,9 @@ def build_files(*, release_version: str | None = None) -> dict[str, bytes]:
         "licenses/NOTICE.txt": notice_bytes,
         "model/pipeline.json": pipeline,
         "provenance/text-recognition.json": _provenance(
-            png, pdf, pipeline, license_bytes, notice_bytes, recorded_release
+            png, pdf, pipeline, license_bytes, notice_bytes
         ),
     }
-
-
-def _current_release() -> str:
-    version_file = Path(__file__).resolve().parents[3] / "release" / "version.json"
-    return str(json.loads(version_file.read_text(encoding="utf-8"))["releaseVersion"])
-
-
-def accepted_outputs() -> tuple[dict[str, bytes], ...]:
-    """What the tracked files may be: the generator's output, or the pinned snapshot.
-
-    The snapshot pinned before the generator stopped recording the release keeps
-    ``releaseVersion`` in the profile and the provenance record. It is accepted
-    only while it names the current release, so a version bump makes the release
-    regenerate it once (issue #579). Drop the second form once that is pinned.
-    """
-
-    return (build_files(), build_files(release_version=_current_release()))
 
 
 def _write_or_check(root: Path, *, check: bool) -> None:
@@ -488,7 +466,7 @@ def _write_or_check(root: Path, *, check: bool) -> None:
                 "Text recognition fixture file set drifted: "
                 f"expected {sorted(expected)}, found {sorted(tracked)}"
             )
-        if tracked not in accepted_outputs():
+        if tracked != expected:
             drifted = sorted(path for path in expected if tracked[path] != expected[path])
             raise SystemExit(f"Text recognition fixture bytes drifted: {', '.join(drifted)}")
         return
