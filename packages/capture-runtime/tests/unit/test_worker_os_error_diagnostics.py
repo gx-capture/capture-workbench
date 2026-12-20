@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from capture_runtime.processing_error import SpeechRecognitionMemoryExhausted
 from capture_runtime.speech.infrastructure.progressive_audio import ProgressiveSessionEvent
 from capture_runtime.speech.infrastructure.speech_session import (
     SessionFrameType,
@@ -82,6 +83,20 @@ def test_a_dependencys_os_error_is_reported_as_its_nearest_built_in_type() -> No
     error = _LibraryError(2, "missing", _PRIVATE)
 
     assert worker_error_marker(error) == "capture-worker-error:FileNotFoundError:2"
+
+
+def test_a_wrapped_rust_os_error_reports_its_type_and_number_without_paths() -> None:
+    inner = _rust_error(
+        f"{_PRIVATE}: The paging file is too small for this operation to complete. (os error 1455)"
+    )
+    wrapped = RuntimeError(f"failed to load {_PRIVATE}")
+    wrapped.__cause__ = inner
+
+    marker = worker_error_marker(wrapped)
+
+    assert marker == "capture-worker-error:OSError:1455"
+    assert "secret-user" not in marker
+    assert "failed to load" not in marker
 
 
 def _rust_error(message: str) -> OSError:
@@ -227,6 +242,25 @@ def test_a_marker_appended_directly_after_carriage_return_parses_to_nothing() ->
     assert parse_worker_error_marker(stderr) == WorkerOsError(None, None)
 
 
+_START = encode_control(
+    SessionFrameType.START,
+    {
+        "protocolVersion": "3",
+        "sessionId": "session-1",
+        "sampleRate": 16_000,
+        "channels": 1,
+        "windowMs": 120_000,
+        "overlapMs": 30_000,
+        "source": {
+            "sha256": "a" * 64,
+            "fileName": "sample.wav",
+            "mediaType": "audio/wav",
+            "bytes": 1_000,
+        },
+    },
+)
+
+
 class _FailingBackend:
     def start(self, metadata: dict[str, Any]) -> None:
         raise _paging_file_error()
@@ -244,28 +278,11 @@ class _FailingBackend:
 def test_a_session_worker_reports_the_os_error_and_keeps_its_failure_frame(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    start = encode_control(
-        SessionFrameType.START,
-        {
-            "protocolVersion": "3",
-            "sessionId": "session-1",
-            "sampleRate": 16_000,
-            "channels": 1,
-            "windowMs": 120_000,
-            "overlapMs": 30_000,
-            "source": {
-                "sha256": "a" * 64,
-                "fileName": "sample.wav",
-                "mediaType": "audio/wav",
-                "bytes": 1_000,
-            },
-        },
-    )
     output = io.BytesIO()
 
     serve_session(
         _FailingBackend(),
-        stdin=io.BytesIO(start),
+        stdin=io.BytesIO(_START),
         stdout=output,
         failure_context=lambda: "speech-transcription-call-complete",
     )
@@ -277,6 +294,34 @@ def test_a_session_worker_reports_the_os_error_and_keeps_its_failure_frame(
         "code": "session_failed",
         "message": "Speech recognition session failed at OSError after stage "
         "speech-transcription-call-complete.",
+        "retryable": True,
+    }
+    assert capsys.readouterr().err == "\ncapture-worker-error:OSError:1455\n"
+
+
+class _MemoryExhaustedBackend(_FailingBackend):
+    def start(self, metadata: dict[str, Any]) -> None:
+        raise SpeechRecognitionMemoryExhausted() from _paging_file_error()
+
+
+def test_a_session_worker_that_ran_out_of_memory_reports_its_code_and_the_number(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    output = io.BytesIO()
+
+    serve_session(
+        _MemoryExhaustedBackend(),
+        stdin=io.BytesIO(_START),
+        stdout=output,
+        failure_context=lambda: "speech-transcription-call-complete",
+    )
+
+    frame = output.getvalue()
+    frame_type, size = struct.unpack(">BI", frame[:5])
+    assert frame_type == ord(SessionFrameType.ERROR.value)
+    assert json.loads(frame[5 : 5 + size]) == {
+        "code": "speech_recognition_memory_exhausted",
+        "message": "Speech recognition ran out of memory.",
         "retryable": True,
     }
     assert capsys.readouterr().err == "\ncapture-worker-error:OSError:1455\n"

@@ -117,20 +117,32 @@ def os_error_number(error: OSError) -> int | None:
     return None if suffix is None else sanitize_os_error_number(int(suffix.group(1)))
 
 
+def _find_os_error(error: object) -> OSError | None:
+    current = error
+    for _ in range(4):
+        if isinstance(current, OSError):
+            return current
+        if not isinstance(current, BaseException):
+            return None
+        current = current.__cause__
+    return None
+
+
 def worker_error_marker(error: object) -> str | None:
     """The stderr line naming an OSError by type and number, or ``None`` for other errors.
 
     Only these two travel. An OSError's message and file names carry paths.
     """
 
-    if not isinstance(error, OSError):
+    os_error = _find_os_error(error)
+    if os_error is None:
         return None
     error_type = next(
         base.__name__
-        for base in type(error).__mro__
+        for base in type(os_error).__mro__
         if base.__module__ == "builtins" and base.__name__ in WORKER_OS_ERROR_TYPES
     )
-    number = os_error_number(error)
+    number = os_error_number(os_error)
     return f"{WORKER_ERROR_MARKER_PREFIX}{error_type}" + ("" if number is None else f":{number}")
 
 

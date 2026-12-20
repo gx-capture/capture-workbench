@@ -831,9 +831,38 @@ def test_progressive_worker_exit_records_diagnostics(
         (b"", "workerErrorType=none osErrorNumber=none"),
     ],
 )
+@pytest.mark.parametrize("memory_exhausted", [False, True])
 def test_a_failed_session_logs_the_workers_os_error_without_changing_the_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: bytes, logged: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    marker: bytes,
+    logged: str,
+    memory_exhausted: bool,
 ) -> None:
+    # A session worker that ran out of memory reports its own code (#515); its log line
+    # carries the same marker.
+    worker_error = (
+        {
+            "code": "speech_recognition_memory_exhausted",
+            "message": "Speech recognition ran out of memory.",
+            "retryable": True,
+        }
+        if memory_exhausted
+        else {
+            "code": "session_failed",
+            "message": "Speech recognition session failed at OSError after "
+            "stage speech-transcription-call-complete.",
+            "retryable": True,
+        }
+    )
+    host_error = {
+        **worker_error,
+        "stage": "extraction",
+        "message": worker_error["message"]
+        if memory_exhausted
+        else "Speech recognition session failed at stages "
+        "speech-transcription-call-start>speech-transcription-call-complete.",
+    }
     private_path = r"C:\Users\secret-user\models\aligner\model.safetensors"
 
     class Decoder:
@@ -869,14 +898,7 @@ def test_a_failed_session_logs_the_workers_os_error_without_changing_the_failure
             self.stdout.feed_data(
                 _session_frame(
                     SessionFrameType.ERROR,
-                    json.dumps(
-                        {
-                            "code": "session_failed",
-                            "message": "Speech recognition session failed at OSError after "
-                            "stage speech-transcription-call-complete.",
-                            "retryable": True,
-                        }
-                    ).encode(),
+                    json.dumps(worker_error).encode(),
                 )
             )
 
@@ -933,13 +955,7 @@ def test_a_failed_session_logs_the_workers_os_error_without_changing_the_failure
             failed = service.get_capture(operation.capture_id)
             assert failed.error is not None
             # What the host receives does not depend on the marker.
-            assert failed.error.model_dump() == {
-                "code": "session_failed",
-                "message": "Speech recognition session failed at stages "
-                "speech-transcription-call-start>speech-transcription-call-complete.",
-                "stage": "extraction",
-                "retryable": True,
-            }
+            assert failed.error.model_dump() == host_error
         finally:
             await service.shutdown()
 
@@ -952,7 +968,7 @@ def test_a_failed_session_logs_the_workers_os_error_without_changing_the_failure
     log = Path(handler.baseFilename).read_text(encoding="utf-8")
     assert log.count(" worker-failure ") == 1
     assert (
-        "worker-failure requirement=speech-recognition code=session_failed class=worker "
+        f"worker-failure requirement=speech-recognition code={worker_error['code']} class=worker "
         "exit=none cause=none "
         "stages=speech-transcription-call-start>speech-transcription-call-complete "
         f"elapsedMs=0 {logged}\n"

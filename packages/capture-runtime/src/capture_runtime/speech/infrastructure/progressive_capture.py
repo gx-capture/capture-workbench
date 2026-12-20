@@ -94,6 +94,7 @@ _WORKER_FAILURE_CLASSES: dict[str, WorkerFailureClass] = {
     "progressive_worker_input_failed": "worker",
     "progressive_worker_start_failed": "worker",
     "session_failed": "worker",
+    "speech_recognition_memory_exhausted": "worker",
 }
 
 

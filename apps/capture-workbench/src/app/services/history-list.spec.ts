@@ -24,6 +24,19 @@ describe('history list', () => {
       .toBe(reason);
     expect(resultRowState(item, free).failureReason).toBe(reason);
   });
+  it.each(['zh-TW', 'en'] as const)('uses the same memory-exhausted guidance on every recording page in %s', (locale) => {
+    setDesktopLocale(locale);
+    const item = document({ mediaType: 'audio/mpeg', status: 'failed',
+      errorCode: 'speech_recognition_memory_exhausted', errorMessage: 'runtime failure' });
+    const reason = historyRow(item, free).failureReason;
+    expect(reason).toContain(locale === 'zh-TW' ? '關閉其他程式後按「重新開始」' : 'Close other programs, then choose Start again');
+    expect(describeAsrDocument({ ...free, document: item, speechReady: true, installPercent: null }).errorMessage)
+      .toBe(reason);
+    expect(resultRowState(item, free).failureReason).toBe(reason);
+    const other = document({ mediaType: 'audio/mpeg', status: 'failed',
+      errorCode: 'speech_recognition_worker_failed', errorMessage: 'runtime failure' });
+    expect(historyRow(other, free).failureReason).toBeNull();
+  });
   it.each(['application/pdf', 'audio/mpeg'])('maps the five statuses for %s', (mediaType) => {
     for (const [status, expected] of [
       ['queued', 'waiting'], ['processing', 'needs-attention'], ['completed', 'done'],

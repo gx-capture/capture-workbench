@@ -417,8 +417,20 @@ DEFAULT_FAILURE_CODE_REGISTRY = FailureCodeRegistry(
         _failure(
             "speech_recognition_worker_failed",
             "The speech recognition worker failed.",
-            # Owner decision open in #515 (a worker that ran out of memory).
+            # The worker's failure does not say whether its cause is transient;
+            # a worker that ran out of memory reports
+            # speech_recognition_memory_exhausted instead.
             retryable=False,
+        ),
+        _failure(
+            "speech_recognition_memory_exhausted",
+            "Speech recognition ran out of memory.",
+            # The speech recognition worker, with or without speaker
+            # identification, could not get the memory it needed: the system's
+            # commit limit was reached (Windows error 1455), an allocation
+            # failed, or the GPU ran out of memory where no CPU fallback
+            # applies. Memory other programs held can be free the next time.
+            retryable=True,
         ),
         _failure(
             "speaker_identification_worker_failed",
@@ -553,7 +565,8 @@ DEFAULT_FAILURE_CODE_REGISTRY = FailureCodeRegistry(
         _failure(
             "session_failed",
             "The transcription session failed.",
-            # Owner decision open in #515 (a worker that ran out of memory).
+            # Unchanged since #525; a session worker that ran out of memory
+            # reports speech_recognition_memory_exhausted instead.
             retryable=True,
         ),
         _failure(

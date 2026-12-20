@@ -62,7 +62,10 @@ from capture_runtime.problem_registry import (
     failure_retryable,
     reported_retryable,
 )
-from capture_runtime.processing_error import CaptureProcessingError
+from capture_runtime.processing_error import (
+    CaptureProcessingError,
+    SpeechRecognitionMemoryExhausted,
+)
 from capture_runtime.provisioning.infrastructure.engine_installation import (
     ExtractionRuntimeUnavailableError,
     RequirementResolutionTimeoutError,
@@ -131,6 +134,7 @@ EXPECTED_RETRYABLE: dict[str, bool | None] = {
     "extraction_runtime_unavailable": False,
     "requirement_unavailable": None,
     "speech_recognition_worker_failed": False,
+    "speech_recognition_memory_exhausted": True,
     "speaker_identification_worker_failed": False,
     "worker_failed": False,
     "ocr_source_preflight_failed": False,
@@ -235,6 +239,12 @@ EXTRACTION_FAILURES: list[tuple[str, Any, str, bool]] = [
         _recording_worker_failure("speech_recognition_worker_failed"),
         "speech_recognition_worker_failed",
         False,
+    ),
+    (
+        "speech worker out of memory",
+        _recording_worker_failure("speech_recognition_memory_exhausted"),
+        "speech_recognition_memory_exhausted",
+        True,
     ),
     (
         "speaker worker",
@@ -650,6 +660,11 @@ class _FailingBackend(FakeBackend):
         raise RuntimeError("synthetic worker failure")
 
 
+class _MemoryExhaustedBackend(FakeBackend):
+    def input(self, window: DecodedAudioWindow) -> list[ProgressiveSessionEvent]:
+        raise SpeechRecognitionMemoryExhausted() from OSError("synthetic (os error 1455)")
+
+
 def _session_failure(code: str) -> list[bytes]:
     if code == "session_cancelled":
         return _started().handle(_decoded(encode_control(SessionFrameType.CANCEL)))
@@ -677,8 +692,9 @@ def _session_failure(code: str) -> list[bytes]:
         return protocol.handle(_frame(SessionFrameType.INPUT, b"\x00" * 16))
     if code == "session_frame_invalid":
         return _started().handle(_frame(SessionFrameType.HEARTBEAT, b"{}"))
-    if code == "session_failed":
-        protocol = _started(_FailingBackend())
+    if code in {"session_failed", "speech_recognition_memory_exhausted"}:
+        backend = _FailingBackend() if code == "session_failed" else _MemoryExhaustedBackend()
+        protocol = _started(backend)
         protocol.handle(_decoded(encode_credit(1)))
         return protocol.handle(_decoded(encode_audio_input(DecodedAudioWindow(0, 1, b"x"))))
     raise AssertionError(code)
@@ -696,6 +712,7 @@ SESSION_PROTOCOL_CODES = [
     "session_input_invalid",
     "session_frame_invalid",
     "session_failed",
+    "speech_recognition_memory_exhausted",
 ]
 
 

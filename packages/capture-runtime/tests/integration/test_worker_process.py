@@ -1380,6 +1380,49 @@ serve(handle)
         assert text not in str(failure)
 
 
+def test_a_speech_worker_that_ran_out_of_memory_answers_with_its_code_and_logs_the_number(
+    tmp_path: Path,
+) -> None:
+    source_root = Path(capture_runtime.__file__).parents[1]
+    private = r"C:\Users\secret-user\models\aligner\model.safetensors"
+    worker = tmp_path / "memory_worker.py"
+    worker.write_text(
+        f"""
+import sys
+
+sys.path.insert(0, {str(source_root)!r})
+from capture_runtime.processing_error import SpeechRecognitionMemoryExhausted
+from capture_runtime.workers.server import serve
+
+
+def handle(request, _cancellation, _progress):
+    # What safetensors raises when the commit limit is reached while it opens a file.
+    cause = OSError("The paging file is too small " + {private!r} + " (os error 1455)")
+    raise SpeechRecognitionMemoryExhausted() from cause
+
+
+serve(handle)
+""".lstrip(),
+        encoding="utf-8",
+    )
+    owner = WorkerProcess()
+
+    async def run() -> WorkerExecutionError:
+        with pytest.raises(WorkerExecutionError) as raised:
+            await owner.request(worker, "run", {}, timeout_seconds=30)
+        return raised.value
+
+    failure = asyncio.run(run())
+
+    assert failure.code == "speech_recognition_memory_exhausted"
+    assert (failure.diagnostics.worker_error_type, failure.diagnostics.os_error_number) == (
+        "OSError",
+        1455,
+    )
+    for text in (private, "secret-user", "paging file"):
+        assert text not in str(failure)
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows worker-tree release boundary")
 def test_worker_response_releases_descendant_after_parent_exits(tmp_path: Path) -> None:
     worker = tmp_path / "failure_worker_with_child.py"

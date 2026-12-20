@@ -8,7 +8,7 @@ import pytest
 
 import capture_runtime.workers.speech_recognition_main as speech_main
 from capture_runtime.constants.runtime_version import RUNTIME_VERSION
-from capture_runtime.processing_error import SpeechGpuUnavailable
+from capture_runtime.processing_error import SpeechGpuUnavailable, SpeechRecognitionMemoryExhausted
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     speech_content_allows_model,
 )
@@ -350,7 +350,9 @@ def test_worker_strict_cuda_failure_does_not_run_cpu_fallback(
     source = tmp_path / "fixture.wav"
     source.write_bytes(b"RIFF" + b"\x00" * 8 + b"WAVE")
 
-    with pytest.raises(RuntimeError, match="CUDA out of memory"):
+    # Without the CPU fallback the GPU's out-of-memory error ends the run as memory
+    # exhaustion (#515); the CUDA error stays its cause for the diagnostic log.
+    with pytest.raises(SpeechRecognitionMemoryExhausted) as caught:
         _run_with_factory(
             monkeypatch,
             _request(
@@ -361,6 +363,7 @@ def test_worker_strict_cuda_failure_does_not_run_cpu_fallback(
             ),
             fail_cuda=True,
         )
+    assert "CUDA out of memory" in str(caught.value.__cause__)
 
 
 def test_worker_cpu_content_loads_mini_on_cpu_even_when_fallback_is_disallowed(
