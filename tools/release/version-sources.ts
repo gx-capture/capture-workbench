@@ -20,7 +20,7 @@ const EXPECTED_CONTRACT_SET_VERSION = '2';
 const EXPECTED_NX_VERSION = '24.0.3';
 const EXPECTED_PROJECTION_SCHEMA_VERSION = '3';
 const EXPECTED_CONTRACT_SET_SHA256 =
-  '8894886e038fc05ea59d4eb0af5c9fc9fb0de2e0702b65b263f928422906f958';
+  '34e72875ab9a48c3d5254a0faecc6ac38af9b1038f19af272df9a7ab0f69b47f';
 const EXPECTED_REPOSITORY = 'https://github.com/gx-capture/capture-workbench';
 const EXPECTED_GIT_REPOSITORY =
   'git+https://github.com/gx-capture/capture-workbench.git';

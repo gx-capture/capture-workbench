@@ -205,6 +205,18 @@ def test_python_project_declares_the_packaged_contract_set_hash() -> None:
     )
 
 
+def test_bundled_contract_set_includes_speech_recognition_memory_exhausted() -> None:
+    bundle = json.loads(
+        files("capture_runtime_client.private.assets")
+        .joinpath("contract-set.json")
+        .read_text(encoding="utf-8")
+    )
+    assert {
+        "code": "speech_recognition_memory_exhausted",
+        "message": "Speech recognition ran out of memory.",
+    } in bundle["failureCodes"]
+
+
 def _ready(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "ready": True,

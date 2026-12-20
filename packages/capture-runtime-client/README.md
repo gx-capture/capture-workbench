@@ -14,7 +14,9 @@ origin. Requests always omit browser credentials and reject redirects.
 A failed capture's `error.retryable` is true only when trying the same capture
 again, without changing its input or the environment, may succeed: the cause
 is transient by nature, such as an interrupted capture or a worker that timed
-out. A failure the same input repeats, or whose cause the runtime cannot tell,
+out. A recording whose speech recognition ran out of memory fails with
+`speech_recognition_memory_exhausted` (`retryable: true`); starting the capture
+again can succeed. A failure the same input repeats, or whose cause the runtime cannot tell,
 reports false, so a host that resends on `retryable` does not loop.
 
 ## Speech recognition on the GPU

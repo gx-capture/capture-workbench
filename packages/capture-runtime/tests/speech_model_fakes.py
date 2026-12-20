@@ -272,6 +272,9 @@ def model_tree(root):
             (root / folder / name).write_bytes(f"{folder}:{name}".encode())
 
 
+AMPLE_COMMIT_BYTES = 64 * 1024**3
+
+
 def adapter(root, fake, *, audio=None, **options):
     model_tree(root)
     return backends.TeaAsrAdapter(
@@ -281,5 +284,7 @@ def adapter(root, fake, *, audio=None, **options):
         torch_module=fake._torch(),
         transformers_module=fake._transformers(),
         decoder=lambda *a, **k: np.asarray(AUDIO if audio is None else audio, dtype=np.float32),
+        # Ample free commit unless a test says otherwise, whatever the machine has.
+        available_commit=options.pop("available_commit", lambda: AMPLE_COMMIT_BYTES),
         **options,
     )

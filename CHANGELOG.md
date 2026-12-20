@@ -54,9 +54,27 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   are unchanged; on the `cpu` content the peak drops from about 10.2 to
   6.9 GiB. Recordings without speaker identification keep both models
   for the next window, as before.
+- The speech recognition worker for recordings without speaker
+  identification still keeps both models for the next window, but releases
+  the other model before a load when the system's free commit (commit limit
+  less commit total) is below what that model needs: 2.5 GiB for the aligner,
+  4.5 GiB for the recognizer.
+  With ample memory, residency and timing do not change. The free commit is
+  read on Windows only, where a worker's GPU memory counts against its commit.
 
 ### Changed
 
+- **Contract:** a capture whose speech recognition worker ran out of memory
+  now fails with the new failure code `speech_recognition_memory_exhausted`
+  (`retryable: true`), with or without speaker identification, instead of
+  `speech_recognition_worker_failed` (not retryable) or `session_failed`
+  (retryable). It covers Windows errors 1455 (commit limit reached), 8 and 14,
+  also when only a Rust library's `(os error N)` message carries the number,
+  `ENOMEM`, `MemoryError`, and a GPU out of memory when the CPU fallback is
+  turned off; a required GPU still reports `speech_recognition_gpu_unavailable`.
+  Other worker failures keep their codes. The Workbench advises closing other
+  programs and starting again. The contract-set hash moves to
+  `34e72875…` (together with `installKind`).
 - Engine worker code no longer contains the release version, so the speech
   and diarization worker archives keep the same SHA-256 in the next release
   when they did not change (step 2 of reusing installed engines after an

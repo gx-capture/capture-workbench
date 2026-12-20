@@ -2334,6 +2334,13 @@
       "retired": false
     },
     {
+      "id": "FailureCode.speech_recognition_memory_exhausted",
+      "label": "失敗代碼：speech_recognition_memory_exhausted",
+      "codeName": "FailureCode.speech_recognition_memory_exhausted",
+      "enum": { "enumId": "FailureCode", "value": "speech_recognition_memory_exhausted" },
+      "retired": false
+    },
+    {
       "id": "FailureCode.speech_recognition_worker_failed",
       "label": "失敗代碼：speech_recognition_worker_failed",
       "codeName": "FailureCode.speech_recognition_worker_failed",

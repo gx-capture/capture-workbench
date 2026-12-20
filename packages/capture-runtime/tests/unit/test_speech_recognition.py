@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import errno
 import gc
+import sys
 import wave
 from array import array
 from pathlib import Path
@@ -9,7 +11,10 @@ import av
 import numpy as np
 import pytest
 
-from capture_runtime.processing_error import SpeechGpuUnavailable
+from capture_runtime.processing_error import (
+    SpeechGpuUnavailable,
+    SpeechRecognitionMemoryExhausted,
+)
 from capture_runtime.speech.domain.transcript.models import UnfinishedChunk
 from capture_runtime.speech.infrastructure import speech_recognition as speech
 from capture_runtime.speech.infrastructure.progressive_audio import DecodedAudioWindow
@@ -496,6 +501,193 @@ def test_a_one_model_aligner_out_of_memory_on_a_required_gpu_is_gpu_unavailable(
 
     assert fake.devices("aligner") == ["cuda"]
     assert "cpu" not in fake.devices("asr")
+
+
+_ALIGNER = speech.ALIGNER_LOAD_COMMIT_RESERVE_BYTES
+_RECOGNIZER = speech.RECOGNIZER_LOAD_COMMIT_RESERVE_BYTES
+
+
+@pytest.mark.parametrize("device", ["cuda", "cpu"])
+@pytest.mark.parametrize(
+    ("readings", "recognizer_kept", "aligner_kept"),
+    [
+        # Ample, or not read (None, outside Windows): both stay, as before.
+        ([_RECOGNIZER], True, True),
+        ([None], True, True),
+        # Enough for the aligner beside the recognizer.
+        ([_ALIGNER], True, True),
+        # Too little for the aligner: the recognizer goes, and on the next window the
+        # recognizer reloads beside the aligner only when its larger reserve is free.
+        ([_ALIGNER - 1, _RECOGNIZER], False, True),
+        ([_ALIGNER - 1, _RECOGNIZER - 1, _ALIGNER - 1], False, False),
+    ],
+)
+def test_a_session_frees_the_other_model_before_a_load_only_when_free_commit_is_low(
+    tmp_path, monkeypatch, readings, recognizer_kept, aligner_kept, device
+):
+    # #515: a session keeps both models for its next window. It frees the other model
+    # before a load only when the system's free commit is below that model's reserve.
+    fake = FakeModels(monkeypatch)
+    remaining = list(readings)
+
+    def available_commit():
+        return remaining.pop(0)
+
+    session = adapter(
+        tmp_path, fake, available_commit=available_commit, prefer_gpu=device == "cuda"
+    )
+    recognizer_at_aligner_load = []
+    aligner_at_recognizer_load = []
+
+    def on_load():
+        if fake.events[-1][1] == "aligner":
+            recognizer_at_aligner_load.append(_alive(fake, "asr"))
+        else:
+            aligner_at_recognizer_load.append(_alive(fake, "aligner"))
+
+    fake.on_load = on_load
+    first = session.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+    second = session.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+
+    assert first.segments == second.segments
+    assert (second.model, second.device) == ("tea-asr-1.1", device)
+    # Every reading was taken: one before each load beside the other model.
+    assert remaining == []
+    # The first load has nothing to free; the aligner loads beside the recognizer only
+    # when it was kept.
+    assert recognizer_at_aligner_load[0] == ((True, True) if recognizer_kept else (False, False))
+    assert aligner_at_recognizer_load[0] == (False, False)
+    if recognizer_kept:
+        assert len(fake.devices("asr")) == len(fake.devices("aligner")) == 1
+    else:
+        # The recognizer reloads on the next window, beside the aligner only if it stayed.
+        assert aligner_at_recognizer_load[1] == ((True, True) if aligner_kept else (False, False))
+        assert len(fake.devices("asr")) == 2
+        assert len(fake.devices("aligner")) == (1 if aligner_kept else 2)
+
+
+def test_a_one_model_adapter_does_not_read_the_free_commit(tmp_path, monkeypatch):
+    # The one-shot worker always holds one model at a time (#628).
+    fake = FakeModels(monkeypatch)
+
+    def available_commit():
+        raise AssertionError("a one-model adapter does not read the free commit")
+
+    one_shot = adapter(tmp_path, fake, one_model_resident=True, available_commit=available_commit)
+    for _ in range(2):
+        one_shot.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+
+    assert fake.devices("asr") == fake.devices("aligner") == ["cuda", "cuda"]
+
+
+def _windows_error(number: int) -> OSError:
+    error = OSError(None, "synthetic")
+    error.winerror = number  # type: ignore[attr-defined]
+    return error
+
+
+_MEMORY_FAILURES = {
+    "commit limit in a Rust library's message": lambda: OSError(
+        "The paging file is too small for this operation to complete. (os error 1455)"
+    ),
+    "commit limit": lambda: _windows_error(1455),
+    "not enough memory": lambda: _windows_error(8),
+    "out of memory": lambda: _windows_error(14),
+    "errno": lambda: OSError(errno.ENOMEM, "synthetic"),
+    "allocation": lambda: MemoryError(),
+    "wrapped": lambda: _wrapped(MemoryError()),
+}
+
+
+def _wrapped(cause: BaseException) -> RuntimeError:
+    try:
+        raise RuntimeError("synthetic loader failure") from cause
+    except RuntimeError as error:
+        return error
+
+
+@pytest.mark.parametrize("one_model_resident", [False, True])
+@pytest.mark.parametrize("stage", [("aligner", "load"), ("asr", "load")])
+@pytest.mark.parametrize("failure", sorted(_MEMORY_FAILURES))
+def test_a_failure_that_ran_out_of_memory_is_memory_exhausted(
+    tmp_path, monkeypatch, failure, stage, one_model_resident
+):
+    if (
+        sys.platform != "win32"
+        and "errno" not in failure
+        and failure
+        not in {
+            "allocation",
+            "wrapped",
+        }
+    ):
+        pytest.skip("Windows error numbers are read on Windows only")
+    fake = FakeModels(monkeypatch)
+    fake.failures[stage] = _MEMORY_FAILURES[failure]()
+    recognizer = adapter(tmp_path, fake, one_model_resident=one_model_resident)
+
+    with pytest.raises(SpeechRecognitionMemoryExhausted) as caught:
+        recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+
+    assert caught.value.code == "speech_recognition_memory_exhausted"
+    assert caught.value.retryable is True
+    assert caught.value.__cause__ is fake.failures[stage]
+
+
+@pytest.mark.parametrize("require_gpu", [False, True])
+@pytest.mark.parametrize(
+    "failure_factory",
+    [
+        lambda: OutOfMemoryError("CUDA out of memory"),
+        lambda: RuntimeError("CUDA error: out of memory"),
+    ],
+)
+def test_a_gpu_out_of_memory_without_a_cpu_fallback_is_memory_exhausted_unless_gpu_is_required(
+    tmp_path, monkeypatch, require_gpu, failure_factory
+):
+    fake = FakeModels(monkeypatch)
+    fake.failures[("asr", "inference")] = failure_factory()
+    recognizer = adapter(tmp_path, fake, allow_cpu_fallback=False, require_gpu=require_gpu)
+
+    # A required GPU keeps its own code; otherwise the run had no fallback and ran out of memory.
+    expected = SpeechGpuUnavailable if require_gpu else SpeechRecognitionMemoryExhausted
+    with pytest.raises(expected) as caught:
+        recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+    if not require_gpu:
+        assert caught.value.code == "speech_recognition_memory_exhausted"
+
+
+def test_runtime_cuda_oom_with_cpu_fallback_on_still_falls_back_to_cpu(tmp_path, monkeypatch):
+    fake = FakeModels(monkeypatch)
+    fake.failures[("asr", "inference")] = RuntimeError("CUDA error: out of memory")
+    recognizer = adapter(tmp_path, fake, allow_cpu_fallback=True, require_gpu=False)
+
+    result = recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+
+    assert result.device == "cpu"
+    assert result.warning == "Speech recognition GPU fallback: RuntimeError"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError("The system cannot find the file specified. (os error 2)"),
+        OSError(errno.ENOEXEC, "synthetic"),
+        OSError(errno.EFAULT, "synthetic"),
+        PermissionError(13, "synthetic"),
+        RuntimeError("synthetic"),
+        ValueError("synthetic"),
+    ],
+)
+def test_other_failures_are_not_memory_exhausted(tmp_path, monkeypatch, error):
+    fake = FakeModels(monkeypatch)
+    fake.failures[("aligner", "load")] = error
+    recognizer = adapter(tmp_path, fake)
+
+    with pytest.raises(type(error)) as caught:
+        recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
+
+    assert caught.value is error
 
 
 @pytest.mark.parametrize("engine", ["asr", "aligner"])

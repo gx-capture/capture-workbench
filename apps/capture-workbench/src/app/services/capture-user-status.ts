@@ -96,17 +96,23 @@ export function captureRowState(input: CaptureRowInput): CaptureRowState {
 }
 
 /**
- * A required GPU that could not be used is the one stored failure with its own
- * advice: starting again keeps the requirement, so the row says how to drop it.
+ * Two stored failures have their own advice: a required GPU that could not be
+ * used (starting again keeps the requirement, so the row says how to drop it)
+ * and speech recognition running out of memory (close other programs and start
+ * again).
  */
 function storedFailureGuidance(
   document: DesktopLibrarySummary,
   userStatus: CaptureUserStatus,
 ): string | null {
-  return userStatus === 'needs-attention'
-    && document.errorCode === 'speech_recognition_gpu_unavailable'
-    ? desktopMessages().asrGpuUnavailable
-    : null;
+  if (userStatus !== 'needs-attention') return null;
+  if (document.errorCode === 'speech_recognition_gpu_unavailable') {
+    return desktopMessages().asrGpuUnavailable;
+  }
+  if (document.errorCode === 'speech_recognition_memory_exhausted') {
+    return desktopMessages().asrMemoryExhausted;
+  }
+  return null;
 }
 
 /** The status of a stored document no attempt of this run owns and that is not interrupted. */

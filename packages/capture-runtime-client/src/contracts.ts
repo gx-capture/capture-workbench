@@ -111,7 +111,7 @@ export {
 
 /** Approved current runtime contract-set identity; update only with a release. */
 export const CAPTURE_CONTRACT_SET_SHA256 =
-  '8894886e038fc05ea59d4eb0af5c9fc9fb0de2e0702b65b263f928422906f958';
+  '34e72875ab9a48c3d5254a0faecc6ac38af9b1038f19af272df9a7ab0f69b47f';
 
 export interface RuntimeDiscovery {
   readonly ready: RuntimeReady;
