@@ -1896,6 +1896,7 @@ test('checkpoint screenshots mask private OCR and ASR content and values that ch
       { kind: 'locator', selector: '[data-testid^="first-run-size-"]' },
       { kind: 'testId', testId: 'first-run-install' },
       { kind: 'testId', testId: 'asr-install-speakers' },
+      { kind: 'testId', testId: 'asr-install-high-accuracy' },
       { kind: 'testId', testId: 'engine-card-size' },
       { kind: 'testId', testId: 'engine-card-install' },
       { kind: 'testId', testId: 'engine-row-size' },

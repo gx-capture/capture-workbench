@@ -282,7 +282,7 @@ test('shows the first-run recognition card on /ocr and remembers dismissing it a
     page,
     [
       requirement('text-recognition', 'Text recognition', 'installable', 296_000_000),
-      requirement('speech-recognition', '本機語音轉文字', 'installable', 10_500_000_000),
+      requirement('speech-recognition', '本機語音轉文字', 'installable', 6_400_000_000),
       requirement('speaker-diarization', '說話者辨識', 'installable', 714_000_000),
     ],
     '/ocr',
@@ -292,7 +292,7 @@ test('shows the first-run recognition card on /ocr and remembers dismissing it a
   await expect(card).toBeVisible();
   await expect(card.getByRole('heading', { name: '要安裝哪些辨識功能？' })).toBeVisible();
   await expect(card.getByTestId('first-run-size-ocr')).toHaveText('約 296 MB');
-  await expect(card.getByTestId('first-run-size-asr')).toHaveText('約 10.5 GB');
+  await expect(card.getByTestId('first-run-size-asr')).toHaveText('約 6.4 GB');
   await expect(card.getByTestId('first-run-size-speakers')).toHaveText('約 714 MB');
   await expect(card.getByTestId('first-run-install')).toHaveText('安裝所選（約 296 MB）');
 
@@ -309,7 +309,7 @@ test('lets an ASR-only user install speech recognition on /asr without ever requ
     page,
     [
       requirement('text-recognition', 'Text recognition', 'installable', 296_000_000),
-      requirement('speech-recognition', '本機語音轉文字', 'installable', 10_500_000_000),
+      requirement('speech-recognition', '本機語音轉文字', 'installable', 6_400_000_000),
       requirement('speaker-diarization', '說話者辨識', 'installable', 714_000_000),
     ],
     '/asr',
@@ -323,7 +323,7 @@ test('lets an ASR-only user install speech recognition on /asr without ever requ
   await expect(panel.locator('[data-requirement-id="text-recognition"]')).toHaveCount(0);
 
   const speechCard = panel.locator('[data-testid="engine-card"][data-requirement-id="speech-recognition"]');
-  await expect(speechCard.getByTestId('engine-card-install')).toHaveText('安裝（約 10.5 GB）');
+  await expect(speechCard.getByTestId('engine-card-install')).toHaveText('安裝（約 6.4 GB）');
   await speechCard.getByTestId('engine-card-install').click();
 
   await expect(panel).toHaveCount(0);
@@ -343,7 +343,7 @@ test('shows the size, then progress, cancel and retry on /settings/engines', asy
     page,
     [
       requirement('text-recognition', 'Text recognition', 'ready', 296_000_000),
-      requirement('speech-recognition', '本機語音轉文字', 'installable', 10_500_000_000),
+      requirement('speech-recognition', '本機語音轉文字', 'installable', 6_400_000_000),
       requirement('speaker-diarization', '說話者辨識', 'installable', 714_000_000),
     ],
     '/settings/engines',
@@ -364,7 +364,7 @@ test('shows the size, then progress, cancel and retry on /settings/engines', asy
     table.locator('[data-testid="engine-row-details"][data-requirement-id="speech-recognition"]'),
   ).toContainText('TEA-ASR 1.1');
 
-  await expect(speechRow.getByTestId('engine-row-install')).toHaveText('安裝（約 10.5 GB）');
+  await expect(speechRow.getByTestId('engine-row-install')).toHaveText('安裝（約 6.4 GB）');
   await speechRow.getByTestId('engine-row-install').click();
 
   await expect(speechRow.getByTestId('engine-row-progress')).toContainText('正在下載 50%');
@@ -391,7 +391,7 @@ test('removes an installed engine after confirming its size and shows it on the 
     page,
     [
       requirement('text-recognition', 'Text recognition', 'ready', 296_000_000),
-      requirement('speech-recognition', '本機語音轉文字', 'installable', 10_500_000_000),
+      requirement('speech-recognition', '本機語音轉文字', 'installable', 6_400_000_000),
     ],
     '/settings/engines',
   );
@@ -435,7 +435,7 @@ test('re-attaches to an in-progress installation returned by runtime_list_instal
     page,
     [
       requirement('text-recognition', 'Text recognition', 'installable', 296_000_000),
-      requirement('speech-recognition', '本機語音轉文字', 'installable', 10_500_000_000),
+      requirement('speech-recognition', '本機語音轉文字', 'installable', 6_400_000_000),
     ],
     '/settings/engines',
     {
@@ -446,7 +446,7 @@ test('re-attaches to an in-progress installation returned by runtime_list_instal
           status: 'running',
           progress: 0.5,
           downloadedBytes: 5_250_000_000,
-          downloadBytes: 10_500_000_000,
+          downloadBytes: 6_400_000_000,
           createdAt: '2026-11-03T00:00:00Z',
           updatedAt: '2026-11-03T00:00:00Z',
         },

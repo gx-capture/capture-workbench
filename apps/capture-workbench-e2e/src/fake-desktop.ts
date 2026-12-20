@@ -168,7 +168,8 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
   let activeModelOptionId = 'qwen3.5-0.8b-v1';
   const installedBytes: Record<string, number> = {
     'text-recognition': 296_000_000,
-    'speech-recognition': 10_500_000_000,
+    'speech-recognition': 6_400_000_000,
+    'speech-recognition-high-accuracy': 4_090_000_000,
     'speaker-diarization': 714_000_000,
   };
   function installByteTotal(
@@ -178,7 +179,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     const value = installation?.['downloadBytes'] === undefined
       ? requirement?.['downloadBytes']
       : installation['downloadBytes'];
-    if (value === undefined) return 10_500_000_000;
+    if (value === undefined) return 6_400_000_000;
     return typeof value === 'number' && value > 0 ? value : null;
   }
   const installStartedAtMs = new Map<string, number>();

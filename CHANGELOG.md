@@ -47,6 +47,17 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   cancel, and is not shown as an error; if it fails, the engine is offered as an
   `update`. The first-use install card lists only engines that were never
   installed. An `install` keeps the earlier wording.
+- The Workbench offers `speech-recognition-high-accuracy` on the speech page
+  once speech recognition is installed, like speaker identification: its
+  purpose and 安裝高準確度語音辨識（約 {size}） / Install high-accuracy speech
+  recognition (~{size}), then its progress; a `reuse` reads 正在確認引擎 with
+  progress and no button, an `update` offers 更新高準確度語音辨識 / Update
+  high-accuracy speech recognition with its download (#274). Recordings never
+  wait for it, and it is not offered where the runtime lists it `unavailable`
+  (`cpu` content). The Engines settings page lists it after speech-to-text and
+  says why it is unavailable on the `cpu` content, or why an earlier copy there
+  is installed but not used (it stays removable). Guides and messages no longer
+  name TEA-ASR 1.1 as the speech pack's model.
 
 ### Fixed
 

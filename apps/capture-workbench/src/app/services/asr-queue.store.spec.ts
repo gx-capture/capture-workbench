@@ -502,6 +502,63 @@ describe('AsrQueueStore', () => {
     expect(store.optionalSpeakerInstall()?.label).toBe('Installing speaker identification 25%');
   });
 
+  it.each(['zh-TW', 'en'] as const)(
+    'offers high-accuracy speech only while it is installable and never as a recording requirement (%s)',
+    (locale) => {
+      setDesktopLocale(locale);
+      const { store, features, requirements } = setup();
+      const labels = locale === 'zh-TW'
+        ? {
+          install: '安裝高準確度語音辨識（約 4.1 GB）',
+          preparing: '正在準備安裝高準確度語音辨識…',
+          downloading: '正在安裝高準確度語音辨識 25%',
+          finishing: '高準確度語音辨識下載完成，正在安裝…',
+        }
+        : {
+          install: 'Install high-accuracy speech recognition (~4.1 GB)',
+          preparing: 'Preparing high-accuracy speech recognition…',
+          downloading: 'Installing high-accuracy speech recognition 25%',
+          finishing: 'High-accuracy speech recognition downloaded, installing…',
+        };
+      const unit = (status: RuntimeRequirement['status']): RuntimeRequirement => ({
+        ...requirement('speech-recognition-high-accuracy', status),
+        downloadBytes: 4_090_000_000,
+      });
+      expect(store.optionalHighAccuracyInstall()).toBeNull();
+
+      requirements.set([requirement('speech-recognition', 'ready'), unit('installable')]);
+      expect(store.optionalHighAccuracyInstall()).toEqual({ installing: false, label: labels.install });
+      expect(store.speechReady()).toBe(true);
+      store.installHighAccuracy();
+      expect(features.installRequirement).toHaveBeenCalledExactlyOnceWith('speech-recognition-high-accuracy');
+
+      const installation = (fields: Partial<RuntimeInstallation>): RuntimeInstallation => ({
+        installationId: 'high-accuracy-install', requirementId: 'speech-recognition-high-accuracy',
+        status: 'running', progress: 0, downloadedBytes: null, downloadBytes: null,
+        createdAt: '2026-12-20T00:00:00Z', updatedAt: '2026-12-20T00:00:00Z',
+        ...fields,
+      });
+      // The installation is read through a mock; a new requirement list recomputes the offer.
+      const report = (next: RuntimeInstallation | null) => {
+        features.installationFor.mockReturnValue(next);
+        requirements.set([...requirements()]);
+      };
+      report(installation({ status: 'queued' }));
+      expect(store.optionalHighAccuracyInstall()).toEqual({ installing: true, label: labels.preparing });
+      report(installation({ downloadedBytes: 25, downloadBytes: 100, progress: 0.2 }));
+      expect(store.optionalHighAccuracyInstall()?.label).toBe(labels.downloading);
+      report(installation({ downloadedBytes: 100, downloadBytes: 100, progress: 0.95 }));
+      expect(store.optionalHighAccuracyInstall()?.label).toBe(labels.finishing);
+      report(null);
+
+      requirements.set([requirement('speech-recognition', 'ready'), unit('ready')]);
+      expect(store.optionalHighAccuracyInstall()).toBeNull();
+      requirements.set([requirement('speech-recognition', 'ready'), unit('unavailable')]);
+      expect(store.optionalHighAccuracyInstall()).toBeNull();
+      expect(store.speechReady()).toBe(true);
+    },
+  );
+
   it('supports cancel on queued & running rows, start again, view in /history, and txt export', () => {
     const queuedDoc = makeRecording({ documentId: '1'.repeat(32), status: 'queued' });
     const doneDoc = makeRecording({ documentId: '2'.repeat(32), status: 'completed' });

@@ -389,3 +389,130 @@ function libraryDocument(
     status,
   };
 }
+
+describe('EnginesPage high-accuracy speech row', () => {
+  afterEach(() => {
+    document.body.querySelectorAll('.cdk-overlay-container').forEach((node) => {
+      node.remove();
+    });
+  });
+
+  const words = {
+    'zh-TW': {
+      name: '高準確度語音辨識',
+      install: '安裝（約 4.1 GB）',
+      update: '更新',
+      updateStatus: '有新版本',
+      updateSize: '需下載約 1.2 GB',
+      checking: '正在確認引擎',
+      ready: '已安裝',
+      remove: '移除',
+      unavailable: '無法安裝',
+      notUsed: '這台電腦的語音辨識是 CPU 版，不會使用這個模型。',
+      gpuOnly: '只能搭配 GPU 版語音辨識使用；這台電腦使用 CPU 版。',
+    },
+    en: {
+      name: 'High-accuracy speech recognition',
+      install: 'Install (~4.1 GB)',
+      update: 'Update',
+      updateStatus: 'Update available',
+      updateSize: 'About 1.2 GB to download',
+      checking: 'Checking the engine',
+      ready: 'Installed',
+      remove: 'Remove',
+      unavailable: 'Unavailable',
+      notUsed: 'Speech recognition on this computer is the CPU version, so this model is not used.',
+      gpuOnly: 'Works only with the GPU version of speech recognition; this computer uses the CPU version.',
+    },
+  } as const;
+
+  function unit(
+    status: RuntimeRequirement['status'],
+    fields: Partial<RuntimeRequirement> = {},
+  ): RuntimeRequirement {
+    return {
+      ...requirement('speech-recognition-high-accuracy', status, 4_090_000_000),
+      ...fields,
+    };
+  }
+
+  async function renderUnit(
+    highAccuracy: RuntimeRequirement,
+    installation: RuntimeInstallation | null = null,
+  ): Promise<HTMLElement> {
+    TestBed.resetTestingModule();
+    const { fixture } = await renderEngines({
+      requirements: [requirement('speech-recognition', 'ready', 6_400_000_000), highAccuracy],
+      installation,
+    });
+    return engineRow(fixture.nativeElement, 'speech-recognition-high-accuracy');
+  }
+
+  function text(row: HTMLElement, testId: string): string | undefined {
+    return row.querySelector(`[data-testid="${testId}"]`)?.textContent?.trim();
+  }
+
+  it.each(['zh-TW', 'en'] as const)('lists the unit after speech-to-text with its install offer (%s)', async (locale) => {
+    setDesktopLocale(locale);
+    const row = await renderUnit(unit('installable', { installKind: 'install' }));
+    const ids = [...(row.parentElement as HTMLElement).querySelectorAll('[data-testid="engine-row"]')]
+      .map((item) => item.getAttribute('data-requirement-id'));
+    expect(ids).toEqual(['speech-recognition', 'speech-recognition-high-accuracy']);
+    expect(row.querySelector('[data-testid="engine-row-toggle"]')?.textContent).toContain(words[locale].name);
+    expect(text(row, 'engine-row-install')).toBe(words[locale].install);
+    expect(row.querySelector('[data-testid="engine-row-note"]')).toBeNull();
+  });
+
+  it.each(['zh-TW', 'en'] as const)('shows a reuse check without buttons (%s)', async (locale) => {
+    setDesktopLocale(locale);
+    const row = await renderUnit(unit('installable', { installKind: 'reuse', downloadBytes: null }), {
+      installationId: 'inst-reuse-high-accuracy',
+      requirementId: 'speech-recognition-high-accuracy',
+      status: 'running',
+      installKind: 'reuse',
+      progress: 0.3,
+      createdAt: '2026-12-20T00:00:00Z',
+      updatedAt: '2026-12-20T00:00:00Z',
+    });
+    expect(text(row, 'install-progress-label')).toBe(words[locale].checking);
+    expect(row.querySelector('button:not([data-testid="engine-row-toggle"])')).toBeNull();
+  });
+
+  it.each(['zh-TW', 'en'] as const)('offers an update with only the download in the size column (%s)', async (locale) => {
+    setDesktopLocale(locale);
+    const row = await renderUnit(unit('installable', { installKind: 'update', downloadBytes: 1_200_000_000 }));
+    expect(text(row, 'engine-row-status')).toBe(words[locale].updateStatus);
+    expect(text(row, 'engine-row-size')).toBe(words[locale].updateSize);
+    expect(text(row, 'engine-row-install')).toBe(words[locale].update);
+  });
+
+  it.each(['zh-TW', 'en'] as const)('shows an unused copy on the cpu content as installed, removable, with why (%s)', async (locale) => {
+    setDesktopLocale(locale);
+    const row = await renderUnit(unit('ready', {
+      detail: 'Installed but not used: the installed speech recognition content is cpu.',
+    }));
+    expect(row.querySelector('[data-testid="engine-row-status"] span')?.textContent?.trim()).toBe(words[locale].ready);
+    expect(text(row, 'engine-row-note')).toBe(words[locale].notUsed);
+    expect(text(row, 'engine-row-remove')).toBe(words[locale].remove);
+    expect(row.querySelector('[data-testid="engine-row-install"]')).toBeNull();
+  });
+
+  it('shows no note for the unit installed on the cuda content', async () => {
+    setDesktopLocale('zh-TW');
+    const row = await renderUnit(unit('ready'));
+    expect(row.querySelector('[data-testid="engine-row-note"]')).toBeNull();
+    expect(row.querySelector('[data-testid="engine-row-remove"]')).not.toBeNull();
+  });
+
+  it.each(['zh-TW', 'en'] as const)('says why the unit is unavailable and offers no action (%s)', async (locale) => {
+    setDesktopLocale(locale);
+    const row = await renderUnit(unit('unavailable', {
+      downloadBytes: null,
+      detail: 'The high-accuracy speech model runs only with the cuda speech recognition content.',
+    }));
+    expect(row.querySelector('[data-testid="engine-row-status"] span')?.textContent?.trim()).toBe(words[locale].unavailable);
+    expect(text(row, 'engine-row-note')).toBe(words[locale].gpuOnly);
+    expect(text(row, 'engine-row-size')).toBe('—');
+    expect(row.querySelector('button:not([data-testid="engine-row-toggle"])')).toBeNull();
+  });
+});

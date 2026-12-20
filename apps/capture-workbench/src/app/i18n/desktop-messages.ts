@@ -164,10 +164,6 @@ export interface DesktopMessages extends InstallationMessages, RecordingOptionMe
   readonly asrDropSectionLabel: string;
   readonly asrDropHint: string;
   readonly asrDropFormats: string;
-  readonly asrInstallSpeakers: (size: string | null) => string;
-  readonly asrInstallingSpeakers: (percent: number) => string;
-  readonly asrPreparingSpeakers: string;
-  readonly asrFinishingSpeakers: string;
   readonly asrHeardOf: (heard: string, total: string) => string;
   readonly asrLiveProgressLabel: (fileName: string) => string;
   readonly asrLivePartialNote: string;
@@ -326,7 +322,7 @@ const ZH_TW: DesktopMessages = {
   startTimeout: (detail) => `啟動逾時：${detail}`,
   canceled: '處理已取消。',
   desktopOnly: 'Capture Workbench 僅能在 Windows 桌面 App 中使用。',
-  speechRequirementNeeded: '處理錄音需要先安裝台灣語音轉文字（TEA-ASR 1.1）。',
+  speechRequirementNeeded: '處理錄音需要先安裝台灣語音轉文字。',
   offerInstall: '安裝',
   requirementReady: '已安裝',
   requirementUnavailable: '無法下載',
@@ -419,12 +415,14 @@ const ZH_TW: DesktopMessages = {
   requirementName: {
     'text-recognition': '文字辨識',
     'speech-recognition': '錄音轉文字',
+    'speech-recognition-high-accuracy': '高準確度語音辨識',
     'speaker-diarization': '說話者辨識',
     'vertical-japanese-reader': '直書日文',
   },
   requirementPurpose: {
     'text-recognition': '讀出掃描檔與照片的文字',
     'speech-recognition': '台灣華語與中英夾雜語音轉逐字稿',
+    'speech-recognition-high-accuracy': '更準確的語音轉逐字稿（僅限 GPU）',
     'speaker-diarization': '標出每段話是誰說的',
     'vertical-japanese-reader': '讀出直排日文頁面',
   },
@@ -479,10 +477,6 @@ const ZH_TW: DesktopMessages = {
   asrDropSectionLabel: '加入錄音',
   asrDropHint: '拖曳錄音或影片到這裡',
   asrDropFormats: 'MP3、M4A、WAV、MP4 等，每個檔案最長 90 分鐘、最大 2 GiB',
-  asrInstallSpeakers: (size) => `安裝說話者辨識${size ? `（${size}）` : ''}`,
-  asrInstallingSpeakers: (percent) => percent === 100 ? '正在安裝說話者辨識…' : `正在安裝說話者辨識 ${percent}%`,
-  asrPreparingSpeakers: '正在準備安裝說話者辨識…',
-  asrFinishingSpeakers: '說話者辨識下載完成，正在安裝…',
   asrHeardOf: (heard, total) => `已聽到 ${heard}／${total}`,
   asrLiveProgressLabel: (fileName) => `${fileName} 的進度`,
   asrLivePartialNote: '灰色的是即時結果，整段完成後會再校正。',
@@ -641,7 +635,7 @@ const EN: DesktopMessages = {
   startTimeout: (detail) => `Start-up timed out: ${detail}`,
   canceled: 'Processing was canceled.',
   desktopOnly: 'Capture Workbench runs only in the Windows desktop app.',
-  speechRequirementNeeded: 'Recordings need Taiwan speech-to-text (TEA-ASR 1.1) installed first.',
+  speechRequirementNeeded: 'Recordings need Taiwan speech-to-text installed first.',
   offerInstall: 'Install',
   requirementReady: 'Installed',
   requirementUnavailable: 'Not downloadable',
@@ -736,6 +730,7 @@ const EN: DesktopMessages = {
   requirementName: {
     'text-recognition': 'Text recognition',
     'speech-recognition': 'Speech to text',
+    'speech-recognition-high-accuracy': 'High-accuracy speech recognition',
     'speaker-diarization': 'Speaker identification',
     'vertical-japanese-reader': 'Vertical Japanese',
   },
@@ -743,6 +738,8 @@ const EN: DesktopMessages = {
     'text-recognition': 'Read text from scans and photos',
     'speech-recognition':
       'Taiwan Mandarin and mixed Mandarin-English speech to transcript',
+    'speech-recognition-high-accuracy':
+      'More accurate speech transcription (GPU only)',
     'speaker-diarization': 'Mark who said each segment',
     'vertical-japanese-reader': 'Read vertical Japanese pages',
   },
@@ -797,10 +794,6 @@ const EN: DesktopMessages = {
   asrDropSectionLabel: 'Add recordings',
   asrDropHint: 'Drag recordings or videos here',
   asrDropFormats: 'MP3, M4A, WAV, MP4 and more — up to 90 minutes and 2 GiB per file',
-  asrInstallSpeakers: (size) => `Install speaker identification${size ? ` (${size})` : ''}`,
-  asrInstallingSpeakers: (percent) => percent === 100 ? 'Installing speaker identification…' : `Installing speaker identification ${percent}%`,
-  asrPreparingSpeakers: 'Preparing speaker identification…',
-  asrFinishingSpeakers: 'Speaker identification downloaded, installing…',
   asrHeardOf: (heard, total) => `Heard ${heard} / ${total}`,
   asrLiveProgressLabel: (fileName) => `Progress for ${fileName}`,
   asrLivePartialNote: 'Gray lines are live previews and will be refined once finished.',

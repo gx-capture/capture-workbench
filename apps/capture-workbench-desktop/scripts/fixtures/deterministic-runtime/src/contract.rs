@@ -1443,12 +1443,20 @@ fn known_requirement(requirement_id: &str, status: &str) -> Option<Value> {
             &["recording"],
             status,
         ),
-        "speech-recognition-high-accuracy" => requirement(
-            "speech-recognition-high-accuracy",
-            "High-accuracy speech recognition",
-            &["recording"],
-            status,
-        ),
+        "speech-recognition-high-accuracy" => {
+            // The runtime gives this row a detail only when an installed copy is not
+            // used (cpu speech content); a fixture detail would claim exactly that.
+            let mut value = requirement(
+                "speech-recognition-high-accuracy",
+                "High-accuracy speech recognition",
+                &["recording"],
+                status,
+            );
+            if let Some(fields) = value.as_object_mut() {
+                fields.remove("detail");
+            }
+            value
+        }
         "speaker-diarization" => requirement(
             "speaker-diarization",
             "Speaker diarization",

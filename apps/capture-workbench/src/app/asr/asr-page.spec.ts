@@ -75,6 +75,7 @@ describe('AsrPage', () => {
       speakersReady,
       speechPack: requirements,
       optionalSpeakerInstall: signal({ installing: false, label: '安裝說話者辨識（約 300 MB）' }),
+      optionalHighAccuracyInstall: signal<{ installing: boolean; label: string } | null>(null),
       spokenLanguage,
       expectedTermsText: signal(''),
       termsError: signal(''),
@@ -90,6 +91,7 @@ describe('AsrPage', () => {
       chooseFiles: vi.fn(),
       install: vi.fn(),
       installSpeakers: vi.fn(),
+      installHighAccuracy: vi.fn(),
       cancel: vi.fn(),
       startAgain: vi.fn(),
       view: vi.fn(),
@@ -719,5 +721,137 @@ describe('AsrPage', () => {
     expect(el.querySelector('[data-testid="asr-row-install-progress"]')?.textContent?.trim()).toBe(
       '正在確認引擎',
     );
+  });
+
+  describe('optional high-accuracy speech recognition', () => {
+    const offerLabels = {
+      'zh-TW': {
+        install: '安裝高準確度語音辨識（約 4.1 GB）',
+        purpose: '更準確的語音轉逐字稿（僅限 GPU）',
+        update: '更新高準確度語音辨識',
+        updateHint: '有新版本，需下載約 1.2 GB',
+        checking: '正在確認引擎',
+      },
+      en: {
+        install: 'Install high-accuracy speech recognition (~4.1 GB)',
+        purpose: 'More accurate speech transcription (GPU only)',
+        update: 'Update high-accuracy speech recognition',
+        updateHint: 'A new version is available; about 1.2 GB to download',
+        checking: 'Checking the engine',
+      },
+    } as const;
+
+    function highAccuracy(
+      status: RuntimeRequirement['status'],
+      fields: Partial<RuntimeRequirement> = {},
+    ): RuntimeRequirement {
+      return {
+        ...makeRequirement('speech-recognition-high-accuracy', status, 4_090_000_000),
+        ...fields,
+      };
+    }
+
+    function offer(el: HTMLElement): HTMLElement | null {
+      return el.querySelector('[data-testid="asr-optional-high-accuracy"]');
+    }
+
+    it.each(['zh-TW', 'en'] as const)('offers the unit with its size and purpose and installs it on click (%s)', (locale) => {
+      setDesktopLocale(locale);
+      const { fixture, features, queue } = setup({ speechReady: true });
+      features.requirements.set([
+        makeRequirement('speech-recognition', 'ready', null),
+        highAccuracy('installable', { installKind: 'install' }),
+      ]);
+      queue.optionalHighAccuracyInstall.set({ installing: false, label: offerLabels[locale].install });
+      fixture.detectChanges();
+
+      const section = offer(fixture.nativeElement as HTMLElement) as HTMLElement;
+      expect(section.querySelector('[data-testid="asr-high-accuracy-purpose"]')?.textContent?.trim()).toBe(
+        offerLabels[locale].purpose,
+      );
+      const button = section.querySelector('[data-testid="asr-install-high-accuracy"]') as HTMLButtonElement;
+      expect(button.textContent?.trim()).toBe(offerLabels[locale].install);
+      expect(button.getAttribute('aria-describedby')).toBe('asr-high-accuracy-purpose');
+      expect(section.querySelector('[data-testid="asr-high-accuracy-update-hint"]')).toBeNull();
+      button.click();
+      expect(queue.installHighAccuracy).toHaveBeenCalledOnce();
+    });
+
+    it('shows the progress line instead of the button while the unit installs', () => {
+      const { fixture, features, queue } = setup({ speechReady: true });
+      features.requirements.set([
+        makeRequirement('speech-recognition', 'ready', null),
+        highAccuracy('installable', { installKind: 'install' }),
+      ]);
+      queue.optionalHighAccuracyInstall.set({ installing: true, label: '正在安裝高準確度語音辨識 40%' });
+      fixture.detectChanges();
+
+      const section = offer(fixture.nativeElement as HTMLElement) as HTMLElement;
+      expect(section.querySelector('[data-testid="asr-high-accuracy-progress"]')?.textContent?.trim()).toBe(
+        '正在安裝高準確度語音辨識 40%',
+      );
+      expect(section.querySelector('[data-testid="asr-install-high-accuracy"]')).toBeNull();
+    });
+
+    it.each(['zh-TW', 'en'] as const)('shows a reuse check as checking the engine with progress and no button (%s)', (locale) => {
+      setDesktopLocale(locale);
+      const { fixture, features, queue } = setup({ speechReady: true });
+      features.requirements.set([
+        makeRequirement('speech-recognition', 'ready', null),
+        highAccuracy('installable', { installKind: 'reuse', downloadBytes: null }),
+      ]);
+      features.installationFor.mockImplementation((id: CaptureRequirementId) =>
+        id === 'speech-recognition-high-accuracy'
+          ? {
+              installationId: 'inst-reuse-high-accuracy',
+              requirementId: 'speech-recognition-high-accuracy',
+              status: 'running',
+              installKind: 'reuse',
+              progress: 0.4,
+              createdAt: '2026-12-20T00:00:00Z',
+              updatedAt: '2026-12-20T00:00:00Z',
+            }
+          : null,
+      );
+      queue.optionalHighAccuracyInstall.set({ installing: true, label: 'not shown during a reuse check' });
+      fixture.detectChanges();
+
+      const section = offer(fixture.nativeElement as HTMLElement) as HTMLElement;
+      expect(section.querySelector('[data-testid="install-progress-label"]')?.textContent?.trim()).toBe(
+        offerLabels[locale].checking,
+      );
+      expect(section.querySelector('[data-testid="install-progress-bar"]')?.getAttribute('aria-valuenow')).toBe('40');
+      expect(section.querySelector('button')).toBeNull();
+      expect(section.textContent).not.toContain('not shown during a reuse check');
+    });
+
+    it.each(['zh-TW', 'en'] as const)('offers an update with its download and the update button (%s)', (locale) => {
+      setDesktopLocale(locale);
+      const { fixture, features, queue } = setup({ speechReady: true });
+      features.requirements.set([
+        makeRequirement('speech-recognition', 'ready', null),
+        highAccuracy('installable', { installKind: 'update', downloadBytes: 1_200_000_000 }),
+      ]);
+      queue.optionalHighAccuracyInstall.set({ installing: false, label: offerLabels[locale].install });
+      fixture.detectChanges();
+
+      const section = offer(fixture.nativeElement as HTMLElement) as HTMLElement;
+      expect(section.querySelector('[data-testid="asr-high-accuracy-update-hint"]')?.textContent?.trim()).toBe(
+        offerLabels[locale].updateHint,
+      );
+      const button = section.querySelector('[data-testid="asr-install-high-accuracy"]') as HTMLButtonElement;
+      expect(button.textContent?.trim()).toBe(offerLabels[locale].update);
+      expect(button.getAttribute('aria-label')).toBe(offerLabels[locale].update);
+    });
+
+    it('is hidden when the store offers nothing (ready, unavailable on cpu, or not listed)', () => {
+      const { fixture, features } = setup({ speechReady: true });
+      features.requirements.set([
+        makeRequirement('speech-recognition', 'ready', null),
+        highAccuracy('unavailable', { downloadBytes: null }),
+      ]);
+      fixture.detectChanges();
+      expect(offer(fixture.nativeElement as HTMLElement)).toBeNull();
+    });
   });
 });

@@ -18,6 +18,20 @@ export interface InstallationMessages {
   readonly asrUpdateNamed: (name: string) => string;
   readonly asrUpdateTitle: string;
   readonly asrUpdateSpeakers: string;
+  // The optional units offered on the speech page once speech recognition is installed.
+  readonly asrInstallSpeakers: (size: string | null) => string;
+  readonly asrInstallingSpeakers: (percent: number) => string;
+  readonly asrPreparingSpeakers: string;
+  readonly asrFinishingSpeakers: string;
+  readonly asrInstallHighAccuracy: (size: string | null) => string;
+  readonly asrInstallingHighAccuracy: (percent: number) => string;
+  readonly asrPreparingHighAccuracy: string;
+  readonly asrFinishingHighAccuracy: string;
+  readonly asrUpdateHighAccuracy: string;
+  // Why the high-accuracy speech unit is not used or not offered: it runs only with the
+  // GPU (cuda) speech recognition content.
+  readonly highAccuracyNotUsed: string;
+  readonly highAccuracyGpuOnly: string;
   readonly asrCheckingHint: string;
   readonly asrUpdateHint: string;
   readonly asrEmptyHintUpdate: string;
@@ -43,6 +57,18 @@ export const INSTALLATION_MESSAGES: Readonly<Record<DesktopLocale, InstallationM
     asrUpdateNamed: (name) => `更新語音辨識以處理 ${name}`,
     asrUpdateTitle: '先更新語音辨識',
     asrUpdateSpeakers: '更新說話者辨識',
+    asrInstallSpeakers: (size) => `安裝說話者辨識${size ? `（${size}）` : ''}`,
+    asrInstallingSpeakers: (percent) => percent === 100 ? '正在安裝說話者辨識…' : `正在安裝說話者辨識 ${percent}%`,
+    asrPreparingSpeakers: '正在準備安裝說話者辨識…',
+    asrFinishingSpeakers: '說話者辨識下載完成，正在安裝…',
+    asrInstallHighAccuracy: (size) => `安裝高準確度語音辨識${size ? `（${size}）` : ''}`,
+    asrInstallingHighAccuracy: (percent) =>
+      percent === 100 ? '正在安裝高準確度語音辨識…' : `正在安裝高準確度語音辨識 ${percent}%`,
+    asrPreparingHighAccuracy: '正在準備安裝高準確度語音辨識…',
+    asrFinishingHighAccuracy: '高準確度語音辨識下載完成，正在安裝…',
+    asrUpdateHighAccuracy: '更新高準確度語音辨識',
+    highAccuracyNotUsed: '這台電腦的語音辨識是 CPU 版，不會使用這個模型。',
+    highAccuracyGpuOnly: '只能搭配 GPU 版語音辨識使用；這台電腦使用 CPU 版。',
     asrCheckingHint: '確認期間其他功能照常可用。',
     asrUpdateHint: '更新期間其他功能照常可用。',
     asrEmptyHintUpdate: '更新完成後，拖曳錄音或影片到這裡，或按「選擇檔案」。',
@@ -66,6 +92,20 @@ export const INSTALLATION_MESSAGES: Readonly<Record<DesktopLocale, InstallationM
     asrUpdateNamed: (name) => `Update speech recognition for ${name}`,
     asrUpdateTitle: 'Update speech recognition first',
     asrUpdateSpeakers: 'Update speaker identification',
+    asrInstallSpeakers: (size) => `Install speaker identification${size ? ` (${size})` : ''}`,
+    asrInstallingSpeakers: (percent) => percent === 100 ? 'Installing speaker identification…' : `Installing speaker identification ${percent}%`,
+    asrPreparingSpeakers: 'Preparing speaker identification…',
+    asrFinishingSpeakers: 'Speaker identification downloaded, installing…',
+    asrInstallHighAccuracy: (size) => `Install high-accuracy speech recognition${size ? ` (${size})` : ''}`,
+    asrInstallingHighAccuracy: (percent) =>
+      percent === 100
+        ? 'Installing high-accuracy speech recognition…'
+        : `Installing high-accuracy speech recognition ${percent}%`,
+    asrPreparingHighAccuracy: 'Preparing high-accuracy speech recognition…',
+    asrFinishingHighAccuracy: 'High-accuracy speech recognition downloaded, installing…',
+    asrUpdateHighAccuracy: 'Update high-accuracy speech recognition',
+    highAccuracyNotUsed: 'Speech recognition on this computer is the CPU version, so this model is not used.',
+    highAccuracyGpuOnly: 'Works only with the GPU version of speech recognition; this computer uses the CPU version.',
     asrCheckingHint: 'Other features stay usable while the engine is checked.',
     asrUpdateHint: 'Other features stay usable during the update.',
     asrEmptyHintUpdate: 'Once updated, drag recordings or videos here or click Choose files.',

@@ -534,7 +534,7 @@ describe('App native drops', () => {
     expect(TestBed.inject(RecognitionFeaturesStore).requestedMissing().map((item) => item.requirementId)).toEqual([
       'speech-recognition',
     ]);
-    expect(store.message()).toBe('處理錄音需要先安裝台灣語音轉文字（TEA-ASR 1.1）。');
+    expect(store.message()).toBe('處理錄音需要先安裝台灣語音轉文字。');
     expect(library.importSelection).toHaveBeenCalledOnce();
   });
 
