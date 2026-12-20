@@ -27,7 +27,8 @@ FIRST_PARTY_ROOT = (
 )
 TEXT_RECOGNITION_PROVENANCE = "provenance/text-recognition.json"
 MAX_ENTRIES = 4096
-# Admit pinned TEA primary (~4 GB), mini and aligner while bounding all downloads.
+# Admit the pinned TEA-ASR-1.1 checkpoint (~4 GB, the high-accuracy unit) while
+# bounding every unit's downloads.
 MAX_SINGLE_FILE_BYTES = 4 * 1024**3
 MAX_TOTAL_BYTES = 8 * 1024**3
 MAX_SOURCE_LOCK_TOTAL_BYTES = 10 * 1024**3
@@ -513,8 +514,8 @@ def _validate_private_speech_fixture(value: object, *, require_approved: bool) -
         if expected_model is not None or expected_device is not None:
             raise ModelSourceLockError("private speech model/device pair must be frozen together")
     elif (expected_model, expected_device) not in {
-        # Shipping runs tea-asr-1.1 on CUDA when a GPU is present, and the same
-        # checkpoint on CPU when it is not (2026-11-04).
+        # The frozen fixture runs tea-asr-1.1 from the optional high-accuracy unit
+        # on CUDA (#274); the other pairs stay readable for earlier freezes.
         ("tea-asr-1.1", "cuda"),
         ("tea-asr-1.1", "cpu"),
         ("tea-asr-1.1-mini", "cpu"),

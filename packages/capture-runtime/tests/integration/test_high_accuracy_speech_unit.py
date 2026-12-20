@@ -9,6 +9,7 @@ the adoption fails.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import shutil
@@ -42,6 +43,7 @@ from capture_runtime.provisioning.infrastructure.installation_repository import 
 )
 from capture_runtime.provisioning.infrastructure.system_requirement_installer import (
     HIGH_ACCURACY_CPU_DETAIL,
+    HIGH_ACCURACY_UNUSED_DETAIL,
 )
 from tests.integration.test_engine_installation import (
     CopyDownloader,
@@ -227,7 +229,50 @@ def test_the_runtime_adopts_the_earlier_high_accuracy_model_without_a_download(
     ]
 
 
-def test_a_copy_that_does_not_fit_on_the_disk_adopts_nothing(
+def _republished(tmp_path: Path, version: str) -> tuple[EngineCatalog, dict[str, Path]]:
+    catalog, sources = _split_release(tmp_path)
+    payload = catalog.to_dict()
+    for requirement in payload["requirements"]:
+        for delivery in requirement.get("contents", [requirement]):
+            for artifact in delivery["artifacts"]:
+                artifact["artifactVersion"] = version
+            _republish_model_files(delivery["modelFiles"], version)
+    return EngineCatalog.from_dict(payload), sources
+
+
+@pytest.mark.parametrize("spare", [-1, 0], ids=["one-byte-short", "exactly-enough"])
+def test_a_copy_needs_room_for_the_files_and_the_margin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spare: int
+) -> None:
+    earlier = _earlier_cuda_install(tmp_path)
+    needed = sum(len(content) for content in {**SHARED, **HIGH_ACCURACY}.values())
+    free = needed + adoption_module._FREE_SPACE_MARGIN_BYTES + spare
+
+    def no_link(_source: Path, _target: Path) -> None:
+        raise OSError(17, "not the same device")
+
+    monkeypatch.setattr(adoption_module.os, "link", no_link)
+    monkeypatch.setattr(
+        adoption_module.shutil,
+        "disk_usage",
+        lambda _path: shutil._ntuple_diskusage(free * 2, free, free),
+    )
+    manager, _worker, _model = _split(tmp_path)
+
+    if spare == 0:
+        _run(manager, HIGH, reuse=True)
+        assert manager.active_model_unit(HIGH) is not None
+        return
+    # A full disk says so, and is no reason to download: the adoption is retried.
+    with pytest.raises(OSError, match="not enough free disk space") as raised:
+        _run(manager, HIGH, reuse=True)
+    assert raised.value.errno == errno.ENOSPC
+    assert manager.active_model_unit(HIGH) is None
+    assert all((earlier / path).is_file() for path in UNIT_ONLY)
+    assert _listed(manager, HIGH).install_kind == RuntimeInstallKind.REUSE
+
+
+def test_a_speech_update_on_a_full_disk_keeps_the_earlier_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     earlier = _earlier_cuda_install(tmp_path)
@@ -239,15 +284,102 @@ def test_a_copy_that_does_not_fit_on_the_disk_adopts_nothing(
     monkeypatch.setattr(
         adoption_module.shutil, "disk_usage", lambda _path: shutil._ntuple_diskusage(1, 1, 0)
     )
+    manager, _worker, _model = _split(tmp_path, offline=False)
+
+    _run(manager, SPEECH, reuse=False)
+
+    assert manager.active_engine(SPEECH) is not None
+    assert _speech_versions(tmp_path) == ["engine-1", "engine-2"]
+    assert all((earlier / path).is_file() for path in UNIT_ONLY)
+
+
+def test_a_same_version_speech_update_keeps_the_files_it_could_not_adopt(
+    tmp_path: Path,
+) -> None:
+    # A catalog that republishes the speech pack under the earlier artifactVersion
+    # swaps versions/<version> in place; unadopted files must survive that swap.
+    _earlier_cuda_install(tmp_path)
+    earlier = tmp_path / "engines" / SPEECH / "versions" / "engine-1" / "model"
+    changed = earlier / "model" / "primary" / "model.bin"
+    changed.write_bytes(b"X" * len(HIGH_ACCURACY["model/primary/model.bin"]))
+    catalog, sources = _republished(tmp_path, "engine-1")
+    manager, _worker, _model = _manager(tmp_path, catalog, sources)
+
+    _run(manager, SPEECH, reuse=False)
+
+    assert manager.active_engine(SPEECH) is not None
+    kept = [name for name in _speech_versions(tmp_path) if name != "engine-1"]
+    assert len(kept) == 1 and kept[0].startswith("engine-1-unadopted-")
+    held = tmp_path / "engines" / SPEECH / "versions" / kept[0] / "model"
+    assert all((held / path).is_file() for path in UNIT_ONLY)
+    assert manager.active_model_unit(HIGH) is None
+
+
+def test_an_adoption_retry_first_removes_what_an_interrupted_one_moved_into_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _earlier_cuda_install(tmp_path)
+    final = tmp_path / "engines" / HIGH / "versions" / "engine-2"
+    final.mkdir(parents=True)
+    (final / "left-behind.bin").write_bytes(b"x" * 64)
+    seen: list[bool] = []
+    real_stage = adoption_module.stage_model_unit_adoption
+
+    def stage(root, *args, **kwargs):
+        seen.append(final.exists())
+        return real_stage(root, *args, **kwargs)
+
+    monkeypatch.setattr(
+        "capture_runtime.provisioning.infrastructure.engine_installation.stage_model_unit_adoption",
+        stage,
+    )
     manager, _worker, _model = _split(tmp_path)
 
-    with pytest.raises(EngineInstallationError, match="files differ"):
-        _run(manager, HIGH, reuse=True)
+    _run(manager, HIGH, reuse=True)
 
-    assert manager.active_model_unit(HIGH) is None
-    assert all((earlier / path).is_file() for path in UNIT_ONLY)
-    # The user now decides: an update downloads the model.
-    assert _listed(manager, HIGH).install_kind == RuntimeInstallKind.UPDATE
+    # Gone before staging, so the disk check counts its space.
+    assert seen == [False]
+    assert manager.active_model_unit(HIGH) is not None
+    assert not (final / "left-behind.bin").exists()
+
+
+def test_an_installed_unit_stays_removable_where_speech_runs_on_the_cpu(tmp_path: Path) -> None:
+    _earlier_cuda_install(tmp_path)
+    manager, _worker, _model = _split(tmp_path)
+    _run(manager, HIGH, reuse=True)
+    # Speech recognition moves to the cpu content: the unit is not used, but stays listed.
+    catalog, sources = _republished(tmp_path, "engine-3")
+    cpu, _worker, _model = _manager(tmp_path, catalog, sources, speech_variant="cpu")
+    _run(cpu, SPEECH, reuse=False)
+    assert _listed(cpu, HIGH).status == RuntimeRequirementStatus.READY
+    # After the next application update its record names an earlier release.
+    catalog, sources = _republished(tmp_path, "engine-4")
+    later, _worker, _model = _manager(tmp_path, catalog, sources, speech_variant="cpu")
+    assert later.active_model_unit(HIGH) is None
+
+    listed = _listed(later, HIGH)
+
+    assert listed.status == RuntimeRequirementStatus.READY
+    assert listed.detail == HIGH_ACCURACY_UNUSED_DETAIL
+    assert listed.install_kind is None
+    asyncio.run(later.uninstall(HIGH))
+    assert _listed(later, HIGH).status == RuntimeRequirementStatus.UNAVAILABLE
+
+
+def test_removing_speech_recognition_after_a_hard_link_adoption_keeps_the_unit(
+    tmp_path: Path,
+) -> None:
+    _earlier_cuda_install(tmp_path)
+    manager, _worker, _model = _split(tmp_path)
+    _run(manager, HIGH, reuse=True)
+    adopted = _unit_files(tmp_path)
+
+    asyncio.run(manager.uninstall(SPEECH))
+
+    assert not (tmp_path / "engines" / SPEECH / "versions").exists()
+    assert _unit_files(tmp_path) == adopted
+    fresh, _worker, _model = _split(tmp_path)
+    assert fresh.active_model_unit(HIGH) is not None
 
 
 def test_a_changed_file_is_not_adopted_and_the_speech_update_keeps_the_earlier_directory(
@@ -379,8 +511,9 @@ def test_without_an_earlier_install_the_unit_is_a_download(tmp_path: Path) -> No
 
 @pytest.mark.parametrize("variant", ["cpu", "no-driver"])
 def test_the_unit_is_not_offered_where_speech_runs_on_the_cpu(tmp_path: Path, variant: str) -> None:
+    # The cpu variant wins over a driver; without one, auto chooses cpu.
     manager, _worker, _model = _split(
-        tmp_path, speech_variant="cpu" if variant == "cpu" else "auto", driver=False
+        tmp_path, speech_variant="cpu" if variant == "cpu" else "auto", driver=variant == "cpu"
     )
 
     listed = _listed(manager, HIGH)

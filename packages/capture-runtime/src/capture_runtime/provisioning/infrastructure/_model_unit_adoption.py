@@ -13,6 +13,7 @@ was, and a speech recognition update then keeps that earlier directory.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import shutil
@@ -177,9 +178,9 @@ def stage_model_unit_adoption(
     """Link or copy the files of ``source`` beside the unit's versions and hash them in full.
 
     Writes nothing the unit reads: ``commit_model_unit_adoption`` activates.
-    Raises EngineInstallationError when a file differs, the disk lacks room for
-    a copy, or the files cannot be linked or copied; the staged copy is then
-    removed and ``source`` is untouched.
+    Raises EngineInstallationError when a file differs or the files cannot be
+    linked or copied, and OSError ENOSPC when the disk lacks room for a copy;
+    the staged copy is then removed and ``source`` is untouched.
     """
 
     delivery = requirement.model_delivery()
@@ -191,8 +192,9 @@ def stage_model_unit_adoption(
         copies = _link_or_list(source / "model", model_root, delivery, stop)
         copy_bytes = sum(origin.stat().st_size for origin, _target in copies)
         if copies and shutil.disk_usage(model_root).free < copy_bytes + _FREE_SPACE_MARGIN_BYTES:
-            raise EngineInstallationError(
-                "there is not enough free disk space to copy the installed model files"
+            # Not a property of the files: the adoption is retried, never turned into a download.
+            raise OSError(
+                errno.ENOSPC, "there is not enough free disk space to copy the model files"
             )
         total = copy_bytes + delivery.extracted_bytes
         done = 0
@@ -213,11 +215,21 @@ def stage_model_unit_adoption(
         return ModelUnitAdoption(staging=staging, source=source, state=state, record=record)
     except BaseException as error:
         shutil.rmtree(staging, ignore_errors=True)
-        if isinstance(error, OSError):
+        if isinstance(error, OSError) and error.errno != errno.ENOSPC:
             raise EngineInstallationError(
                 "installed model files could not be linked or copied into their unit"
             ) from error
         raise
+
+
+def remove_unactivated_version(root: Path, requirement: EngineRequirementDescriptor) -> None:
+    """Remove what an adoption interrupted before its state write left in the final place.
+
+    Called before staging, so the disk check counts the space that directory held.
+    """
+
+    if not has_model_unit_record(root):
+        remove_residue_path(root / "versions" / requirement.model_delivery().artifact_version)
 
 
 def commit_model_unit_adoption(
@@ -279,5 +291,6 @@ __all__ = [
     "adoption_sources",
     "commit_model_unit_adoption",
     "release_adopted_source",
+    "remove_unactivated_version",
     "stage_model_unit_adoption",
 ]

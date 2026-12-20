@@ -248,10 +248,10 @@ class SystemRequirementInstaller:
     def _high_accuracy_on_cpu(
         self, manager: EngineInstallationManager, descriptor: EngineRequirementDescriptor
     ) -> RuntimeRequirement:
-        """Not offered on the cpu content; an earlier install can still be removed."""
+        """Not offered on the cpu content; an install of any release stays removable."""
 
         display_name, required_for, optional = _ENGINE_ROWS[HIGH_ACCURACY_SPEECH_REQUIREMENT_ID]
-        installed = manager.is_installed(HIGH_ACCURACY_SPEECH_REQUIREMENT_ID)
+        installed = manager.has_model_unit_record(HIGH_ACCURACY_SPEECH_REQUIREMENT_ID)
         return RuntimeRequirement(
             requirement_id=HIGH_ACCURACY_SPEECH_REQUIREMENT_ID,
             kind=HIGH_ACCURACY_SPEECH_REQUIREMENT_ID,
