@@ -148,6 +148,42 @@ source of truth for inputs.
   Push CI on `main` builds and probes it too. Size budgets still cover only
   the runtime executable and the NSIS installer.
 
+## In preparation: 0.15.0 (minor, changes the contract)
+
+- Release-preparation pull request #635 (tracking issue #634; the release
+  blockers check passes). Model-source tag
+  `capture-runtime-model-sources-v0.15.0` on `61eb792a` (OCR profile
+  `ocr-b9d0d036f63a6582`, the first without the release version). The lock's
+  `speech-recognition-high-accuracy` unit was split from `speech-recognition`
+  by #632 with unchanged hashes and approval; this release only moves the
+  version and the text-recognition pins.
+- Full local model check (`verify-release-model-candidate`): required, because
+  the OCR worker (its profile) and the speech model deliveries changed. It
+  passed on 2026-12-20 on the release-preparation branch with every worker
+  rebuilt (worker builds 12 minutes from a cold cache, the check 32 minutes):
+  - OCR: `text-recognition` / `pp-ocrv6-medium` / `directml`, on the dedicated
+    GPU; normalized output as in 0.14.1;
+  - the `cuda` pack alone: `tea-asr-1.1-mini` / `cuda` on the private fixture,
+    132 ordered segments, on the dedicated GPU (no transcript frozen);
+  - with `speech-recognition-high-accuracy`: `tea-asr-1.1` / `cuda`, 105
+    ordered segments, normalized output equal to the frozen value
+    (`38a787c2…`), on the dedicated GPU;
+  - the `cpu` pack: `tea-asr-1.1-mini` / `cpu` on the same fixture, 118
+    ordered segments (the same output as 0.14.1), 20 minutes on the CPU with
+    no GPU use.
+  The integrated GPU was not used. Evidence `model-probe-evidence.json`
+  (hashes and counts only): SHA-256 `a6ed8347…`, catalog `43879964…`, source
+  lock `2f82aed6…`. The separate speech preflight was not run: it accepts
+  only a lock blocked for a new freeze, and the frozen value is unchanged.
+- Comparison with 0.14.1 (speech recognition changed by #515 and #274), on
+  2026-12-20 with `tea-asr-1.1` / `cuda` on the dedicated GPU and the same
+  model files: three synthetic dialogues, the private recording and one public
+  listening exam, each windowed and whole. Every recording and path gave the
+  same text in both versions (dialogues: 97.8, 92.1 and 93.2 % of the
+  characters kept windowed, 99.5, 91.8 and 85.9 % whole, no repeated
+  characters). `speech_completeness.py` needs `--high-accuracy-model-dir` for
+  `tea-asr-1.1` from 0.15.0.
+
 ## Published: 0.14.1 (patch)
 
 - Published through Route A and through the full route on 2026-12-19.
