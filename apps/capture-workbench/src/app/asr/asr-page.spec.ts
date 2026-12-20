@@ -100,6 +100,7 @@ describe('AsrPage', () => {
 
     const progressUnavailable = signal<ReadonlySet<CaptureRequirementId>>(new Set());
     const features = {
+      requirements,
       installing: signal(false),
       startingRequirementId: signal<CaptureRequirementId | null>(null),
       progressUnavailable,
@@ -511,5 +512,212 @@ describe('AsrPage', () => {
     const keptRow = el.querySelectorAll('[data-testid="asr-queue-row"]')[3];
     expect(keptRow?.querySelector('[data-testid="asr-row-restart"]')).toBeNull();
     expect(keptRow?.querySelector('[data-testid="asr-row-view"]')).not.toBeNull();
+  });
+
+  it('shows update wording on the install panel, engine card, row button, and optional speakers when installKind is update', () => {
+    const waitingRow: AsrQueueView = {
+      documentId: '4'.repeat(32),
+      fileName: 'meeting.mp3',
+      mediaType: 'audio/mpeg',
+      byteLength: 1000,
+      durationLabel: '10:00',
+      userStatus: 'waiting',
+      statusText: '等待中',
+      needsInstall: true,
+      installPercent: null,
+      interrupted: false,
+      canCancel: false,
+      cancelling: false,
+      canStartAgain: false,
+      canView: false,
+      speakerCount: null,
+      playbackUnavailable: false,
+      canExport: false,
+      errorMessage: '',
+      failureReason: null,
+    };
+    const { fixture, features, queue } = setup({ speechReady: false, rows: [waitingRow] });
+    const speechUpdate: RuntimeRequirement = {
+      requirementId: 'speech-recognition',
+      kind: 'speech-recognition',
+      displayName: 'Speech recognition',
+      status: 'installable',
+      installKind: 'update',
+      requiredFor: ['capture'],
+      installStrategy: 'runtime-catalog',
+      downloadBytes: 1_200_000_000,
+    };
+    const speakersUpdate: RuntimeRequirement = {
+      requirementId: 'speaker-diarization',
+      kind: 'speaker-diarization',
+      displayName: 'Speaker diarization',
+      status: 'installable',
+      installKind: 'update',
+      requiredFor: ['capture'],
+      installStrategy: 'runtime-catalog',
+      downloadBytes: 300_000_000,
+    };
+    features.requirements.set([speechUpdate, speakersUpdate]);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('#asr-install-title')?.textContent?.trim()).toBe('先更新語音辨識');
+    expect(el.querySelector('[data-testid="asr-install-panel"] p')?.textContent?.trim()).toBe(
+      '更新期間其他功能照常可用。',
+    );
+    const speechCard = el.querySelector('[data-testid="engine-card"][data-requirement-id="speech-recognition"]');
+    expect(speechCard?.querySelector('[data-testid="engine-card-size"]')?.textContent?.trim()).toBe(
+      '有新版本，需下載約 1.2 GB',
+    );
+    expect(speechCard?.querySelector('[data-testid="engine-card-install"]')?.textContent?.trim()).toBe('更新');
+
+    const rowInstallBtn = el.querySelector('[data-testid="asr-row-install"]');
+    expect(rowInstallBtn?.textContent?.trim()).toBe('更新');
+    expect(rowInstallBtn?.getAttribute('aria-label')).toBe('更新語音辨識以處理 meeting.mp3');
+
+    setDesktopLocale('en');
+    fixture.detectChanges();
+    expect(rowInstallBtn?.textContent?.trim()).toBe('Update');
+    expect(rowInstallBtn?.getAttribute('aria-label')).toBe('Update speech recognition for meeting.mp3');
+    setDesktopLocale('zh-TW');
+
+    features.requirements.set([{ ...speechUpdate, status: 'ready' }, speakersUpdate]);
+    queue.optionalSpeakerInstall.set({ installing: false, label: '安裝說話者辨識（約 300 MB）' });
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="asr-speakers-update-hint"]')?.textContent?.trim()).toBe(
+      '有新版本，需下載約 300 MB',
+    );
+    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.textContent?.trim()).toBe(
+      '更新說話者辨識',
+    );
+    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.getAttribute('aria-label')).toBe(
+      '更新說話者辨識',
+    );
+
+    setDesktopLocale('en');
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.textContent?.trim()).toBe(
+      'Update speaker identification',
+    );
+    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.getAttribute('aria-label')).toBe(
+      'Update speaker identification',
+    );
+    setDesktopLocale('zh-TW');
+
+    features.requirements.set([
+      { ...speechUpdate, status: 'ready' },
+      { ...speakersUpdate, downloadBytes: null },
+    ]);
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="asr-speakers-update-hint"]')?.textContent?.trim()).toBe(
+      '已在這台電腦上，不需下載',
+    );
+    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.textContent?.trim()).toBe(
+      '更新說話者辨識',
+    );
+  });
+
+  it('shows checking progress bar and label for optional speaker pack reuse', () => {
+    const { fixture, features, queue } = setup({ speechReady: true });
+    const speechReady: RuntimeRequirement = makeRequirement('speech-recognition', 'ready', null);
+    const speakersReuse: RuntimeRequirement = {
+      ...makeRequirement('speaker-diarization', 'installable', null),
+      installKind: 'reuse',
+    };
+    features.requirements.set([speechReady, speakersReuse]);
+    features.installationFor.mockImplementation((id: CaptureRequirementId) =>
+      id === 'speaker-diarization'
+        ? {
+            installationId: 'inst-reuse-speakers',
+            requirementId: 'speaker-diarization',
+            status: 'running',
+            installKind: 'reuse',
+            progress: 0.35,
+            createdAt: '2026-12-20T00:00:00Z',
+            updatedAt: '2026-12-20T00:00:00Z',
+          }
+        : null,
+    );
+    queue.optionalSpeakerInstall.set({ installing: true, label: '正在安裝說話者辨識 35%' });
+    fixture.detectChanges();
+
+    const optionalSpeakers = fixture.nativeElement.querySelector('[data-testid="asr-optional-speakers"]') as HTMLElement;
+    expect(optionalSpeakers.querySelector('[data-testid="install-progress-label"]')?.textContent?.trim()).toBe(
+      '正在確認引擎',
+    );
+    expect(optionalSpeakers.querySelector('[data-testid="install-progress-bar"]')?.getAttribute('aria-valuenow')).toBe(
+      '35',
+    );
+    expect(optionalSpeakers.querySelector('[data-testid="asr-install-speakers"]')).toBeNull();
+
+    features.installationFor.mockReturnValue(null);
+    queue.optionalSpeakerInstall.set({ installing: false, label: '安裝說話者辨識' });
+    fixture.detectChanges();
+    expect(optionalSpeakers.querySelector('[data-testid="install-progress-label"]')?.textContent?.trim()).toBe(
+      '正在確認引擎',
+    );
+    expect(optionalSpeakers.querySelector('[data-testid="install-progress-bar"]')?.getAttribute('aria-valuenow')).toBeNull();
+  });
+
+  it('shows checking the engine without install or cancel buttons when speech-recognition installKind is reuse', () => {
+    const waitingRow: AsrQueueView = {
+      documentId: '5'.repeat(32),
+      fileName: 'queued.mp3',
+      mediaType: 'audio/mpeg',
+      byteLength: 1000,
+      durationLabel: '05:00',
+      userStatus: 'waiting',
+      statusText: '等待中',
+      needsInstall: true,
+      installPercent: null,
+      interrupted: false,
+      canCancel: false,
+      cancelling: false,
+      canStartAgain: false,
+      canView: false,
+      speakerCount: null,
+      playbackUnavailable: false,
+      canExport: false,
+      errorMessage: '',
+      failureReason: null,
+    };
+    const { fixture, features } = setup({ speechReady: false, rows: [waitingRow] });
+    const speechReuse: RuntimeRequirement = {
+      requirementId: 'speech-recognition',
+      kind: 'speech-recognition',
+      displayName: 'Speech recognition',
+      status: 'installable',
+      installKind: 'reuse',
+      requiredFor: ['capture'],
+      installStrategy: 'runtime-catalog',
+      downloadBytes: null,
+    };
+    features.requirements.set([speechReuse]);
+    features.installationFor.mockReturnValue({
+      installationId: 'inst-reuse-speech',
+      requirementId: 'speech-recognition',
+      status: 'running',
+      installKind: 'reuse',
+      progress: 0.35,
+      createdAt: '2026-12-20T00:00:00Z',
+      updatedAt: '2026-12-20T00:00:00Z',
+    });
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('#asr-install-title')?.textContent?.trim()).toBe('正在確認引擎');
+    expect(el.querySelector('[data-testid="asr-install-panel"] p')?.textContent?.trim()).toBe(
+      '確認期間其他功能照常可用。',
+    );
+    const speechCard = el.querySelector('[data-testid="engine-card"][data-requirement-id="speech-recognition"]');
+    expect(speechCard?.querySelector('[data-testid="install-progress-label"]')?.textContent?.trim()).toBe(
+      '正在確認引擎',
+    );
+    expect(speechCard?.querySelector('[data-testid="engine-card-install"]')).toBeNull();
+    expect(speechCard?.querySelector('[data-testid="engine-card-cancel"]')).toBeNull();
+    expect(el.querySelector('[data-testid="asr-row-install"]')).toBeNull();
+    expect(el.querySelector('[data-testid="asr-row-install-progress"]')?.textContent?.trim()).toBe(
+      '正在確認引擎',
+    );
   });
 });

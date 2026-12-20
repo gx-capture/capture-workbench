@@ -235,6 +235,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     );
     if (req) {
       req['status'] = 'ready';
+      req['installKind'] = null;
       if (req['downloadBytes'] === null && req['installStrategy'] === 'runtime-catalog') {
         req['downloadBytes'] = installedBytes[String(req['requirementId'])] ?? 1_000_000;
       }
@@ -1039,6 +1040,7 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
             progress: 0.5,
             downloadedBytes: downloadBytes == null ? null : Math.round(downloadBytes / 2),
             downloadBytes,
+            ...(req?.['installKind'] !== undefined ? { installKind: req['installKind'] } : {}),
             createdAt: '2026-11-03T00:00:00Z',
             updatedAt: '2026-11-03T00:00:00Z',
           };

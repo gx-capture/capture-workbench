@@ -22,6 +22,7 @@ import {
   modelSelectionRequired as selectModelSelectionRequired,
   type RecognitionFeature,
   selectFeatureMissing,
+  selectFirstRunInstallableRequirements,
   selectInstallableRequirements,
   selectRecognitionRequirements,
   selectRequestedMissing,
@@ -163,7 +164,10 @@ export class RecognitionFeaturesStore {
   );
 
   readonly firstRunInstallableRequirements = computed(() =>
-    selectInstallableRequirements(this.requirements(), FIRST_RUN_REQUIREMENT_IDS),
+    selectFirstRunInstallableRequirements(
+      this.requirements(),
+      FIRST_RUN_REQUIREMENT_IDS,
+    ),
   );
   readonly showFirstRunCard = computed(
     () =>
@@ -203,6 +207,9 @@ export class RecognitionFeaturesStore {
     .subscribe((end) => {
       this.runtime.reload();
       this.requirementsResource.reload();
+      // A `reuse` check installs nothing: its end is shown by the requirement it leaves
+      // (ready, or an `update` offer), not by an installation notice or error.
+      if (end.record?.installKind === 'reuse') return;
       if (end.outcome === 'completed') {
         this.message.set(desktopMessages().recheck);
       } else if (end.outcome === 'failed' && end.record) {

@@ -3,13 +3,18 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { setDesktopLocale } from '../i18n/desktop-messages';
 import { InstallProgress } from './install-progress';
 
-function render(installation: {
-  progress: number;
-  downloadedBytes?: number | null;
-  downloadBytes?: number | null;
-} | null) {
+function render(
+  installation: {
+    progress: number;
+    downloadedBytes?: number | null;
+    downloadBytes?: number | null;
+    installKind?: 'install' | 'update' | 'reuse' | null;
+  } | null,
+  checking = false,
+) {
   const fixture = TestBed.createComponent(InstallProgress);
   fixture.componentRef.setInput('installation', installation);
+  fixture.componentRef.setInput('checking', checking);
   fixture.detectChanges();
   const root = fixture.nativeElement as HTMLElement;
   const bar = root.querySelector('[data-testid="install-progress-bar"]') as HTMLElement;
@@ -59,5 +64,18 @@ describe('InstallProgress', () => {
     expect(view.now).toBeNull();
     expect(view.fill).toBe('scaleX(1)');
     expect(view.pulsing).toBe(true);
+  });
+
+  it('shows checking the engine for reuse installations and checking inputs in both locales', () => {
+    const view = render({ progress: 0.4, installKind: 'reuse' });
+    expect(view.label).toBe('正在確認引擎');
+    expect(view.phase).toBe('overall');
+    expect(view.now).toBe('40');
+
+    setDesktopLocale('en');
+    const enView = render(null, true);
+    expect(enView.label).toBe('Checking the engine');
+    expect(enView.phase).toBe('preparing');
+    expect(enView.pulsing).toBe(true);
   });
 });

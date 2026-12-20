@@ -24,7 +24,9 @@
         >
           {{ m().requirementReady }}
         </span>
-      } @else if (isRunning()) {
+      } @else if (isReuseChecking()) {
+        <!-- Reuse verification runs at startup and cannot be cancelled or re-triggered. -->
+      } @else if (canCancel()) {
         <button
           hlmBtn
           variant="outline"
@@ -106,11 +108,15 @@
         data-testid="engine-card-progress"
         aria-live="polite"
       >
-        <app-install-progress [installation]="runningInstallation()" [retrying]="retrying()" />
+        <app-install-progress
+          [installation]="runningInstallation()"
+          [checking]="isReuseChecking()"
+          [retrying]="retrying()"
+        />
       </div>
     }
 
-    @if (!starting() && isFailed() && installation()?.error; as error) {
+    @if (!starting() && !isReuseChecking() && isFailed() && installation()?.error; as error) {
       <p
         class="text-destructive text-xs"
         role="alert"

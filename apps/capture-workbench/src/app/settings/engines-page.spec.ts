@@ -194,6 +194,96 @@ describe('EnginesPage removal', () => {
     expect(alert?.getAttribute('role')).toBe('alert');
     expect(alert?.textContent).toContain('安裝或辨識還在進行，請稍後再移除');
   });
+
+  it('shows update wording and Update button when installKind is update', async () => {
+    const { fixture } = await renderEngines({
+      requirements: [
+        { ...requirement('text-recognition', 'installable', 144_000_000), installKind: 'update' },
+        { ...requirement('vertical-japanese-reader', 'installable', 1_200_000_000), installKind: 'update' },
+        { ...requirement('speech-recognition', 'installable', null), installKind: 'update' },
+      ],
+    });
+    const page = fixture.nativeElement as HTMLElement;
+    const ocr = engineRow(page, 'text-recognition');
+    expect(ocr.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('有新版本');
+    expect(ocr.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
+      '需下載約 144 MB',
+    );
+    expect(ocr.querySelector('[data-testid="engine-row-install"]')?.textContent?.trim()).toBe('更新');
+
+    const vjr = engineRow(page, 'vertical-japanese-reader');
+    expect(vjr.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('有新版本');
+    expect(vjr.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
+      '需下載約 1.2 GB',
+    );
+
+    const speech = engineRow(page, 'speech-recognition');
+    expect(speech.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('有新版本');
+    expect(speech.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
+      '已在這台電腦上，不需下載',
+    );
+    expect(speech.querySelector('[data-testid="engine-row-install"]')?.textContent?.trim()).toBe('更新');
+
+    setDesktopLocale('en');
+    fixture.detectChanges();
+    expect(ocr.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('Update available');
+    expect(ocr.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
+      'About 144 MB to download',
+    );
+    expect(vjr.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
+      'About 1.2 GB to download',
+    );
+    expect(ocr.querySelector('[data-testid="engine-row-install"]')?.textContent?.trim()).toBe('Update');
+  });
+
+  it('shows checking the engine without install or cancel buttons for reuse', async () => {
+    const { fixture } = await renderEngines({
+      requirements: [
+        { ...requirement('text-recognition', 'installable', null), installKind: 'reuse' },
+      ],
+      installation: {
+        installationId: 'inst-reuse-1',
+        requirementId: 'text-recognition',
+        status: 'running',
+        installKind: 'reuse',
+        progress: 0.4,
+        createdAt: '2026-12-20T00:00:00Z',
+        updatedAt: '2026-12-20T00:00:00Z',
+      },
+    });
+    const row = engineRow(fixture.nativeElement, 'text-recognition');
+    expect(row.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('正在確認引擎');
+    expect(row.querySelector('[data-testid="install-progress-label"]')?.textContent?.trim()).toBe(
+      '正在確認引擎',
+    );
+    expect(row.querySelector('[data-testid="engine-row-install"]')).toBeNull();
+    expect(row.querySelector('[data-testid="engine-row-cancel"]')).toBeNull();
+  });
+
+  it('offers the update, not a retry or an error, when a reuse check fails and becomes update', async () => {
+    const { fixture } = await renderEngines({
+      requirements: [
+        { ...requirement('text-recognition', 'installable', 144_000_000), installKind: 'update' },
+      ],
+      installation: {
+        installationId: 'inst-reuse-fail',
+        requirementId: 'text-recognition',
+        status: 'failed',
+        installKind: 'reuse',
+        progress: 0.2,
+        error: { code: 'installation_failed', message: 'Hash mismatch', retryable: true },
+        createdAt: '2026-12-20T00:00:00Z',
+        updatedAt: '2026-12-20T00:00:00Z',
+      },
+    });
+    const row = engineRow(fixture.nativeElement, 'text-recognition');
+    expect(row.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
+      '需下載約 144 MB',
+    );
+    expect(row.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('有新版本');
+    expect(row.querySelector('[data-testid="engine-row-install"]')?.textContent?.trim()).toBe('更新');
+    expect(row.querySelector('[data-testid="engine-row-retry"]')).toBeNull();
+  });
 });
 
 async function renderEngines(

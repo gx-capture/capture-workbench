@@ -10,7 +10,7 @@ import { DesktopRuntimeClientService } from '../services/desktop-runtime-client.
 import { DesktopCaptureService } from '../services/desktop-capture.service';
 import { isFeatureReady, type RecognitionFeature } from '../services/recognition-requirements';
 import { LibraryStore } from '../services/library.store';
-import { RecognitionFeaturesStore } from '../services/recognition-features.store';
+import { FIRST_RUN_DISMISSED_STORAGE_KEY, RecognitionFeaturesStore } from '../services/recognition-features.store';
 import type { DesktopLibrarySummary } from '../contracts';
 import { OcrPage } from './ocr-page';
 
@@ -577,6 +577,117 @@ describe('OcrPage queue', () => {
     const statusChip = waitingRow.querySelector('[data-testid="ocr-row-status"] span');
     expect(statusChip?.textContent?.trim()).toBe('等待中');
     expect(statusChip?.className).toContain('border-border');
+  });
+
+  it('hides the first-run card and shows update wording when text-recognition installKind is update', async () => {
+    globalThis.localStorage?.removeItem(FIRST_RUN_DISMISSED_STORAGE_KEY);
+    const updateRequirements: readonly RuntimeRequirement[] = [
+      { ...requirement('text-recognition', 'installable', 144_000_000), installKind: 'update' },
+    ];
+    const documents = [doc({ documentId: 'c'.repeat(32), fileName: 'scan.pdf', status: 'queued' })];
+    TestBed.configureTestingModule({
+      imports: [OcrPage],
+      providers: [
+        provideRouter([]),
+        { provide: DesktopLibraryService, useValue: { selectSources: vi.fn(), importFiles: vi.fn(), listDocuments: vi.fn(() => of([])), startCapture: vi.fn(), readDocument: vi.fn(), exportDocument: vi.fn() } },
+        {
+          provide: DesktopRuntimeClientService,
+          useValue: {
+            started: signal(true),
+            reload: vi.fn(),
+            deleteCapture: vi.fn(),
+            getCaptureEvents: vi.fn(),
+            readCapture: vi.fn(),
+            getRequirements: vi.fn(() => of(updateRequirements)),
+            listInstallations: vi.fn(() => of([])),
+            getModelOptions: vi.fn(() => of([])),
+            listModelInstallations: vi.fn(() => of([])),
+          },
+        },
+        RecognitionFeaturesStore,
+        { provide: LibraryStore, useValue: { allDocuments: signal(documents), refreshDocuments: vi.fn() } },
+        DesktopCaptureService,
+        OcrQueueStore,
+      ],
+    });
+    const fixture = TestBed.createComponent(OcrPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('[data-testid="first-run-card"]')).toBeNull();
+    expect(page.querySelector('[data-testid="ocr-dropzone"]')?.textContent).toContain(
+      '有新版本，需下載約 144 MB',
+    );
+    const waitingRow = row(page, 'scan.pdf');
+    expect(waitingRow.textContent).toContain('有新版本，需下載約 144 MB');
+    const rowBtn = waitingRow.querySelector('[data-testid="ocr-row-install"]');
+    expect(rowBtn?.textContent?.trim()).toBe('更新');
+    expect(rowBtn?.getAttribute('aria-label')).toBe('更新文字辨識以處理 scan.pdf');
+
+    setDesktopLocale('en');
+    fixture.detectChanges();
+    expect(rowBtn?.textContent?.trim()).toBe('Update');
+    expect(rowBtn?.getAttribute('aria-label')).toBe('Update text recognition for scan.pdf');
+  });
+
+  it('shows checking the engine without install or cancel buttons when text-recognition installKind is reuse', async () => {
+    const requirements = signal<readonly RuntimeRequirement[]>([
+      { ...requirement('text-recognition', 'installable', null), installKind: 'reuse' },
+    ]);
+    const reuseInstall: RuntimeInstallation = {
+      installationId: 'inst-reuse-ocr',
+      requirementId: 'text-recognition',
+      status: 'running',
+      installKind: 'reuse',
+      progress: 0.4,
+      createdAt: '2026-12-20T00:00:00Z',
+      updatedAt: '2026-12-20T00:00:00Z',
+    };
+    const documents = [doc({ documentId: 'd'.repeat(32), fileName: 'waiting.pdf', status: 'queued' })];
+    TestBed.configureTestingModule({
+      imports: [OcrPage],
+      providers: [
+        provideRouter([]),
+        { provide: DesktopLibraryService, useValue: { selectSources: vi.fn(), importFiles: vi.fn(), listDocuments: vi.fn(() => of([])), startCapture: vi.fn(), readDocument: vi.fn(), exportDocument: vi.fn() } },
+        { provide: DesktopRuntimeClientService, useValue: { started: signal(true), reload: vi.fn(), deleteCapture: vi.fn(), getCaptureEvents: vi.fn(), readCapture: vi.fn() } },
+        {
+          provide: RecognitionFeaturesStore,
+          useValue: {
+            requirements,
+            firstRunInstallableRequirements: signal([]),
+            showFirstRunCard: signal(false),
+            installing: signal(false),
+            activeInstallation: signal(reuseInstall),
+            startingRequirementId: signal(null),
+            isProgressUnavailable: () => false,
+            installationFor: (id: string) => (id === 'text-recognition' ? reuseInstall : null),
+            isFeatureReady: () => false,
+            installRequirement: vi.fn(),
+            installFirstRunSelection: vi.fn(),
+            cancelInstallation: vi.fn(),
+            dismissFirstRun: vi.fn(),
+            requestedRequirements: signal(new Set()),
+          },
+        },
+        { provide: LibraryStore, useValue: { allDocuments: signal(documents), refreshDocuments: vi.fn() } },
+        DesktopCaptureService,
+        OcrQueueStore,
+      ],
+    });
+    const fixture = TestBed.createComponent(OcrPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('[data-testid="first-run-card"]')).toBeNull();
+    expect(page.querySelector('[data-testid="ocr-install-progress"]')?.textContent).toContain('正在確認引擎');
+    expect(page.querySelector('[data-testid="ocr-install-cancel"]')).toBeNull();
+    const waitingRow = row(page, 'waiting.pdf');
+    expect(waitingRow.querySelector('[data-testid="ocr-row-install"]')).toBeNull();
+    expect(waitingRow.querySelector('[data-testid="ocr-row-install-progress"]')?.textContent?.trim()).toBe('正在確認引擎');
   });
 });
 

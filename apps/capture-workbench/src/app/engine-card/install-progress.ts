@@ -25,6 +25,8 @@ import {
 export class InstallProgress {
   /** The running installation; `null` while its start request is in flight. */
   readonly installation = input<InstallationProgressSource | null>(null);
+  /** True when verifying an existing engine (`reuse`) rather than downloading/installing. */
+  readonly checking = input(false);
   /** Status requests are failing and being retried: the progress shown is the last known one. */
   readonly retrying = input(false);
 
@@ -33,8 +35,13 @@ export class InstallProgress {
   protected readonly progress = computed(() =>
     installationProgress(this.installation()),
   );
+  protected readonly isChecking = computed(
+    () => this.checking() || this.installation()?.installKind === 'reuse',
+  );
   protected readonly label = computed(() =>
-    installationProgressLabel(this.progress(), desktopMessages()),
+    this.isChecking()
+      ? this.m().installProgressChecking
+      : installationProgressLabel(this.progress(), desktopMessages()),
   );
   protected readonly determinate = computed(
     () => this.progress().phase === 'downloading' || this.progress().phase === 'overall',
