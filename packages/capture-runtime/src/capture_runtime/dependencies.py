@@ -18,6 +18,7 @@ from capture_runtime.clock import Clock, SystemClock
 from capture_runtime.config import RuntimeSettings
 from capture_runtime.constants import (
     DIARIZATION_REQUIREMENT_ID,
+    HIGH_ACCURACY_SPEECH_REQUIREMENT_ID,
     SPEECH_RECOGNITION_REQUIREMENT_ID,
     STRUCTURING_MODEL_REQUIREMENT_ID,
     STRUCTURING_RUNTIME_REQUIREMENT_ID,
@@ -190,6 +191,7 @@ def build_runtime_dependencies(
         {
             TEXT_RECOGNITION_REQUIREMENT_ID,
             SPEECH_RECOGNITION_REQUIREMENT_ID,
+            HIGH_ACCURACY_SPEECH_REQUIREMENT_ID,
             DIARIZATION_REQUIREMENT_ID,
             VERTICAL_READER_REQUIREMENT_ID,
         }

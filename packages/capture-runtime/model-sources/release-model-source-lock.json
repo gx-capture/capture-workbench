@@ -287,34 +287,6 @@
           "url": "https://huggingface.co/JacobLinCool/TEA-ASR-1.1-mini/raw/98c58048572b44839dfcfa60de3ad7e365a5b232/README.md"
         },
         {
-          "bytes": 16538,
-          "derivation": null,
-          "kind": "notice",
-          "licensePath": null,
-          "noticePath": null,
-          "owner": "Qwen/Qwen3-ASR-1.7B-hf",
-          "path": "licenses/NOTICE-primary-architecture.md",
-          "redirectHosts": [],
-          "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-          "sha256": "427b9a6a4a32477e9df8790ef92f5cbcde790ee148ee5dd8c36f77d9556998a2",
-          "spdx": "Apache-2.0",
-          "url": "https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/raw/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/README.md"
-        },
-        {
-          "bytes": 8987,
-          "derivation": null,
-          "kind": "notice",
-          "licensePath": null,
-          "noticePath": null,
-          "owner": "JacobLinCool/TEA-ASR-1.1",
-          "path": "licenses/NOTICE-primary.md",
-          "redirectHosts": [],
-          "revision": "bda08df76d4fd6b487b4a1dd7f0bddf8541696f8",
-          "sha256": "0359f26b8b914caeea76de8f2e9770d0fbf48c74066efe29bcf6e0d14a1060ba",
-          "spdx": "MIT AND Apache-2.0",
-          "url": "https://huggingface.co/JacobLinCool/TEA-ASR-1.1/raw/bda08df76d4fd6b487b4a1dd7f0bddf8541696f8/README.md"
-        },
-        {
           "bytes": 551,
           "derivation": null,
           "kind": "source",
@@ -559,6 +531,55 @@
           "sha256": "7f335cbd3b6f1036808e23613c1c1919f8d5570c11cb55420e5094e036f45669",
           "spdx": "MIT AND Apache-2.0",
           "url": "https://huggingface.co/JacobLinCool/TEA-ASR-1.1-mini/raw/98c58048572b44839dfcfa60de3ad7e365a5b232/tokenizer_config.json"
+        }
+      ],
+      "requirementId": "speech-recognition"
+    },
+    {
+      "artifactVersion": "0.14.1",
+      "entryPoint": "model",
+      "files": [
+        {
+          "bytes": 11343,
+          "derivation": null,
+          "kind": "license",
+          "licensePath": null,
+          "noticePath": null,
+          "owner": "QwenLM/Qwen3-ASR",
+          "path": "licenses/LICENSE-Qwen3-ASR.txt",
+          "redirectHosts": [],
+          "revision": "7c6daf77a2421100f5fb066495372c00129d39ff",
+          "sha256": "a44a6081c73ad75f0255bb2bb5cab74ef1829565a895a24e53a4f11290ab7655",
+          "spdx": "Apache-2.0",
+          "url": "https://raw.githubusercontent.com/QwenLM/Qwen3-ASR/7c6daf77a2421100f5fb066495372c00129d39ff/LICENSE"
+        },
+        {
+          "bytes": 16538,
+          "derivation": null,
+          "kind": "notice",
+          "licensePath": null,
+          "noticePath": null,
+          "owner": "Qwen/Qwen3-ASR-1.7B-hf",
+          "path": "licenses/NOTICE-primary-architecture.md",
+          "redirectHosts": [],
+          "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+          "sha256": "427b9a6a4a32477e9df8790ef92f5cbcde790ee148ee5dd8c36f77d9556998a2",
+          "spdx": "Apache-2.0",
+          "url": "https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/raw/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/README.md"
+        },
+        {
+          "bytes": 8987,
+          "derivation": null,
+          "kind": "notice",
+          "licensePath": null,
+          "noticePath": null,
+          "owner": "JacobLinCool/TEA-ASR-1.1",
+          "path": "licenses/NOTICE-primary.md",
+          "redirectHosts": [],
+          "revision": "bda08df76d4fd6b487b4a1dd7f0bddf8541696f8",
+          "sha256": "0359f26b8b914caeea76de8f2e9770d0fbf48c74066efe29bcf6e0d14a1060ba",
+          "spdx": "MIT AND Apache-2.0",
+          "url": "https://huggingface.co/JacobLinCool/TEA-ASR-1.1/raw/bda08df76d4fd6b487b4a1dd7f0bddf8541696f8/README.md"
         },
         {
           "bytes": 1434,
@@ -719,7 +740,7 @@
           "url": "https://huggingface.co/JacobLinCool/TEA-ASR-1.1/raw/bda08df76d4fd6b487b4a1dd7f0bddf8541696f8/tokenizer_config.json"
         }
       ],
-      "requirementId": "speech-recognition"
+      "requirementId": "speech-recognition-high-accuracy"
     },
     {
       "artifactVersion": "0.14.1",

@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import {
   captureEvents,
+  highAccuracySpeechRequested,
   readLiveCheckpoint,
   recordingIngestionMetadata,
   speechWorkerFileNames,
@@ -248,4 +249,14 @@ test('oracle enforces its deadline even when the stream stays open', { timeout: 
     signal: deadline.signal,
   }), /live checkpoint deadline expired/u);
   assert.equal(cancelled, true);
+});
+
+test('the oracle installs the high-accuracy speech unit only when asked, and only on the cuda pack', () => {
+  assert.equal(highAccuracySpeechRequested('cuda', {}), false);
+  assert.equal(highAccuracySpeechRequested('cpu', {}), false);
+  assert.equal(highAccuracySpeechRequested('cuda', { CAPTURE_REAL_ENGINES_HIGH_ACCURACY_SPEECH: '1' }), true);
+  assert.throws(
+    () => highAccuracySpeechRequested('cpu', { CAPTURE_REAL_ENGINES_HIGH_ACCURACY_SPEECH: '1' }),
+    /needs the cuda speech pack/u,
+  );
 });

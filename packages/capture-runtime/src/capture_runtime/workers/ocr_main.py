@@ -248,12 +248,6 @@ def _import_ocr_runtime() -> None:
         _report_stage(ocr_import_stage(module, "complete"))
 
 
-def _payload(request: WorkerRequest, expected: set[str]) -> dict[str, Any]:
-    if set(request.payload) != expected:
-        raise ValueError("OCR worker payload fields are invalid")
-    return request.payload
-
-
 def _runtime_version(payload: dict[str, Any]) -> str:
     """The calling runtime's version: this worker's archive does not carry one (#579)."""
 

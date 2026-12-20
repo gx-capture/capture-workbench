@@ -28,14 +28,15 @@ if TYPE_CHECKING:
 # A model-enabled release offers speech recognition as two packs: `cuda` for a
 # machine with the NVIDIA driver and `cpu` for one without (issue #154, product
 # owner 2026-11-11). A release that ships one of them would give some machines
-# no pack, or the 10.5 GB CUDA pack where 3.7 GB would do.
+# no pack, or the CUDA pack (about 6.4 GB with mini; TEA-ASR-1.1 is the optional
+# unit speech-recognition-high-accuracy) where 3.7 GB would do.
 RELEASE_SPEECH_CONTENT_IDS = frozenset({"cuda", "cpu"})
 
 CAPTURE_DOCUMENT_SCHEMA_ID = (
     "https://github.com/gx-capture/capture-workbench/schema/capture-document-v2.schema.json"
 )
 CAPTURE_DOCUMENT_SCHEMA_RELEASE_SHA256 = (
-    "2af7b836b8f55415188e58618454492919ffb9c54bef4c263210b05dde49cb55"
+    "8018a3f168269b233116fd3d754245e1f616ae77fe3e982d61404e84e32204e3"
 )
 
 
@@ -97,7 +98,11 @@ def _validated_engine_release_files(
     if not requirement_ids:
         return ()
     required_ids = {"text-recognition", "speech-recognition"}
-    optional_ids = {"speaker-diarization", "vertical-japanese-reader"}
+    optional_ids = {
+        "speech-recognition-high-accuracy",
+        "speaker-diarization",
+        "vertical-japanese-reader",
+    }
     if not required_ids <= requirement_ids <= required_ids | optional_ids:
         raise ValueError("release engine catalog requirement set is invalid")
     incomplete = [

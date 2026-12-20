@@ -29,8 +29,10 @@ class WorkerClient(OcrWorkerMethods, SpeechWorkerMethods, SpeakerWorkerMethods, 
         timeout_seconds: float = DEFAULT_RUN_TIMEOUT_SECONDS,
         ocr_progress: Callable[[int, int], None] | None = None,
         on_permille: Callable[[int], None] | None = None,
-        vertical_reader_dir: Path | None = None,
+        model_unit_dir: Path | None = None,
     ) -> WorkerRunResult:
+        """``model_unit_dir``: an installed optional unit the worker loads beside its models,
+        the vertical reader for OCR or the high-accuracy model for speech recognition."""
         if engine.requirement_id == "text-recognition":
             return await self.run_ocr(
                 engine,
@@ -41,7 +43,7 @@ class WorkerClient(OcrWorkerMethods, SpeechWorkerMethods, SpeakerWorkerMethods, 
                 timeout_seconds=timeout_seconds,
                 ocr_progress=ocr_progress,
                 on_permille=on_permille,
-                vertical_reader_dir=vertical_reader_dir,
+                vertical_reader_dir=model_unit_dir,
             )
         return await SpeechWorkerMethods.run(
             self,
@@ -53,5 +55,5 @@ class WorkerClient(OcrWorkerMethods, SpeechWorkerMethods, SpeakerWorkerMethods, 
             timeout_seconds=timeout_seconds,
             ocr_progress=ocr_progress,
             on_permille=on_permille,
-            vertical_reader_dir=vertical_reader_dir,
+            model_unit_dir=model_unit_dir,
         )

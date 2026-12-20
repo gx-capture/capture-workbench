@@ -133,6 +133,12 @@ def _read_state(root: Path) -> dict[str, str] | None:
         return None
 
 
+def has_model_unit_record(root: Path) -> bool:
+    """Whether the unit has a state this runtime reads, whatever release wrote it."""
+
+    return _read_state(root) is not None
+
+
 def _directory(state: dict[str, str]) -> str:
     """The directory under ``versions``; version 1 named it after the artifact version."""
 
@@ -154,14 +160,14 @@ def _model_root(root: Path, directory: str) -> Path:
     return root / "versions" / directory / "model"
 
 
-def _verification_record_path(root: Path, directory: str) -> Path:
+def model_unit_verification_record_path(root: Path, directory: str) -> Path:
     # Beside the version's model directory, outside the files it describes, and
     # removed with the version, so a verification that finishes after an
     # uninstall cannot write it back.
     return root / "versions" / directory / VERIFICATION_RECORD_NAME
 
 
-def _model_unit_state(
+def model_unit_record(
     requirement: EngineRequirementDescriptor, *, install_directory: str
 ) -> dict[str, str]:
     delivery = _delivery(requirement)
@@ -213,12 +219,12 @@ def model_unit_install_kind(
 def model_unit_snapshot(root: Path, requirement: EngineRequirementDescriptor) -> ModelUnitSnapshot:
     """Paths, sizes, modification times and Windows creation times; cheap to compare."""
 
-    return _model_files_snapshot(
+    return model_files_snapshot(
         _model_root(root, _installed_directory(root, _delivery(requirement)))
     )
 
 
-def _model_files_snapshot(model_root: Path) -> ModelUnitSnapshot:
+def model_files_snapshot(model_root: Path) -> ModelUnitSnapshot:
     files: list[tuple[str, int, int, int]] = []
     try:
         if not model_root.is_dir() or model_root.is_symlink():
@@ -263,7 +269,7 @@ def active_model_unit_dir(root: Path, requirement: EngineRequirementDescriptor) 
     if state is None or not _names_delivery(state, requirement):
         return None
     model_root = _model_root(root, _directory(state))
-    record_path = _verification_record_path(root, _directory(state))
+    record_path = model_unit_verification_record_path(root, _directory(state))
     files = model_unit_snapshot(root, requirement)
     record = verification_record({**state, "modelDelivery": delivery.to_dict()}, files or None)
     record_matches = matches_verification_record(record_path, record)
@@ -331,8 +337,8 @@ async def install_model_unit(
         await _cancellable_file_operation(
             stop, verify_direct_model_files, model_root, delivery, cancel_event=stop
         )
-        verified_files = await _file_operation(_model_files_snapshot, model_root)
-        state = _model_unit_state(requirement, install_directory=delivery.artifact_version)
+        verified_files = await _file_operation(model_files_snapshot, model_root)
+        state = model_unit_record(requirement, install_directory=delivery.artifact_version)
         if cancel_event.is_set():
             raise asyncio.CancelledError
         state_path = root / STATE_FILE_NAME
@@ -363,7 +369,7 @@ async def install_model_unit(
         if files and files == verified_files:
             await _commit_operation(
                 write_verification_record,
-                _verification_record_path(root, delivery.artifact_version),
+                model_unit_verification_record_path(root, delivery.artifact_version),
                 verification_record(
                     {**state, "modelDelivery": delivery.to_dict()},
                     files,
@@ -405,7 +411,7 @@ def verify_model_unit_for_reuse(
         raise EngineInstallationError("the installed model unit record changed")
     directory = _directory(state)
     model_root = _model_root(root, directory)
-    before = _model_files_snapshot(model_root)
+    before = model_files_snapshot(model_root)
     done = 0
 
     def verified(size: int) -> None:
@@ -414,9 +420,9 @@ def verify_model_unit_for_reuse(
         report_progress(0.95 * min(done / delivery.extracted_bytes, 1.0))
 
     verify_direct_model_files(model_root, delivery, cancel_event=cancel_event, verified=verified)
-    if not before or _model_files_snapshot(model_root) != before:
+    if not before or model_files_snapshot(model_root) != before:
         raise EngineInstallationError("installed model files changed while they were checked")
-    reused = _model_unit_state(requirement, install_directory=directory)
+    reused = model_unit_record(requirement, install_directory=directory)
     return ModelUnitReuse(
         previous=state,
         state=reused,
@@ -433,12 +439,17 @@ def commit_model_unit_reuse(root: Path, reuse: ModelUnitReuse, stop: asyncio.Eve
         raise EngineInstallationError("the installed model unit record changed")
     atomic_write_json(root / STATE_FILE_NAME, reuse.state)
     write_verification_record(
-        _verification_record_path(root, reuse.state["installDirectory"]), reuse.record
+        model_unit_verification_record_path(root, reuse.state["installDirectory"]), reuse.record
     )
 
 
 __all__ = [
+    "STATE_FILE_NAME",
     "ModelUnitSnapshot",
+    "has_model_unit_record",
+    "model_files_snapshot",
+    "model_unit_record",
+    "model_unit_verification_record_path",
     "active_model_unit_dir",
     "install_model_unit",
     "model_unit_snapshot",

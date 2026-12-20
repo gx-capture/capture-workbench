@@ -40,7 +40,11 @@ function modelEnabledCatalog(runtimeVersion = RELEASE_VERSION) {
     runtimeVersion,
     requirements: dependencyOrder.map((requirementId) => ({
       requirementId,
-      artifacts: [{ fileName: `${requirementId}.zip` }],
+      // The high-accuracy speech unit is models only.
+      artifacts:
+        requirementId === 'speech-recognition-high-accuracy'
+          ? []
+          : [{ fileName: `${requirementId}.zip` }],
       modelFiles: { entryPoint: 'model' },
       unavailableReason: null,
     })),
@@ -131,9 +135,33 @@ function speechContentsCatalog(cpuUnavailable = false) {
           },
         ],
       },
+      {
+        requirementId: 'speech-recognition-high-accuracy',
+        artifacts: [],
+        modelFiles: { entryPoint: 'model' },
+        unavailableReason: null,
+      },
     ],
   };
 }
+
+test('real-media preflight needs the models-only high-accuracy speech unit, without a worker', () => {
+  type Entry = Record<string, unknown>;
+  const catalog = speechContentsCatalog() as unknown as { requirements: Entry[] };
+  const withWorker = structuredClone(catalog);
+  const unit = withWorker.requirements[2];
+  assert.ok(unit);
+  unit['artifacts'] = [{ fileName: 'speech-recognition-high-accuracy.zip' }];
+  const without = { ...catalog, requirements: catalog.requirements.slice(0, 2) };
+  assert.throws(
+    () => assertRealMediaRequirementsAvailable(approvedModelLock, withWorker),
+    /speech-recognition-high-accuracy \(embedded engine catalog does not contain a complete worker\/model delivery\)/u,
+  );
+  assert.throws(
+    () => assertRealMediaRequirementsAvailable(approvedModelLock, without),
+    /speech-recognition-high-accuracy \(embedded engine catalog does not expose it\)/u,
+  );
+});
 
 test('real-media preflight accepts a speech requirement whose contents are both complete', () => {
   assert.doesNotThrow(() =>

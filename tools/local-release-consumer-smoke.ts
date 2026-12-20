@@ -52,11 +52,13 @@ const WORKER_PROTOCOL_VERSION = '1';
 const MODEL_REQUIREMENT_IDS = ['text-recognition', 'speech-recognition'] as const;
 // Units a release may or may not carry; when present they are checked like the others.
 const OPTIONAL_MODEL_REQUIREMENT_IDS: readonly unknown[] = [
+  'speech-recognition-high-accuracy',
   'speaker-diarization',
   'vertical-japanese-reader',
 ];
 // Units that are models only: the catalog lists no worker archive for them.
 const MODEL_ONLY_REQUIREMENT_IDS: readonly unknown[] = [
+  'speech-recognition-high-accuracy',
   'vertical-japanese-reader',
 ];
 // A model-enabled release offers speech recognition as the `cuda` pack and the

@@ -83,6 +83,11 @@ const ALL_RECOGNITION_UNITS = [
   'speech-recognition',
   'speaker-diarization',
 ] as const;
+// The optional TEA-ASR-1.1 unit (issue #274). The default journey leaves it out
+// and checks mini; CAPTURE_REAL_ENGINES_HIGH_ACCURACY_SPEECH=1 installs it
+// through the host and checks TEA-ASR-1.1. It has no engine row yet.
+const HIGH_ACCURACY_SPEECH = 'speech-recognition-high-accuracy';
+const HIGH_ACCURACY_SPEECH_ENV = 'CAPTURE_REAL_ENGINES_HIGH_ACCURACY_SPEECH';
 
 type ExpectedOcrDevice = 'directml' | 'cpu';
 
@@ -99,16 +104,51 @@ function assertOllamaCudaUuidPin(log: string): void {
   );
 }
 
-function expectedSpeechProvenance(): { readonly model: string; readonly device: 'cuda' | 'cpu' } {
+interface ExpectedSpeech {
+  readonly model: string;
+  readonly device: 'cuda' | 'cpu';
+  readonly highAccuracy: boolean;
+}
+
+function expectedSpeechProvenance(): ExpectedSpeech {
   const variant = readEnvFirst(['CAPTURE_SPEECH_RECOGNITION_VARIANT']) ?? 'auto';
   assert.ok(variant === 'auto' || variant === 'cuda' || variant === 'cpu',
     'CAPTURE_SPEECH_RECOGNITION_VARIANT must be auto, cuda or cpu.');
   const systemRoot = process.env['SystemRoot'] ?? process.env['WINDIR'] ?? 'C:\\Windows';
   const useCuda = variant === 'cuda'
     || (variant === 'auto' && existsSync(join(systemRoot, 'System32', 'nvcuda.dll')));
-  return useCuda
-    ? { model: 'tea-asr-1.1', device: 'cuda' }
-    : { model: 'tea-asr-1.1-mini', device: 'cpu' };
+  const highAccuracy = readEnvFirst([HIGH_ACCURACY_SPEECH_ENV]) === '1';
+  assert.ok(!highAccuracy || useCuda, `${HIGH_ACCURACY_SPEECH_ENV}=1 needs the cuda speech pack.`);
+  if (!useCuda) return { model: 'tea-asr-1.1-mini', device: 'cpu', highAccuracy };
+  return { model: highAccuracy ? 'tea-asr-1.1' : 'tea-asr-1.1-mini', device: 'cuda', highAccuracy };
+}
+
+function recognitionUnits(expectedSpeech: ExpectedSpeech): readonly string[] {
+  return expectedSpeech.highAccuracy
+    ? [...ALL_RECOGNITION_UNITS, HIGH_ACCURACY_SPEECH]
+    : ALL_RECOGNITION_UNITS;
+}
+
+interface HostInstallation {
+  readonly installationId: string;
+  readonly status: string;
+  readonly error?: { readonly code?: string } | null;
+}
+
+/** Install the optional unit through the host command the engine row would use. */
+async function installHighAccuracySpeech(page: Page): Promise<void> {
+  const started = await invokeHost<HostInstallation>(page, 'runtime_start_installation', {
+    input: { clientRequestId: `real-engines-${randomBytes(8).toString('hex')}`, requirementId: HIGH_ACCURACY_SPEECH },
+  });
+  await expect.poll(async () => {
+    const current = await invokeHost<HostInstallation>(page, 'runtime_get_installation', {
+      input: { id: started.installationId },
+    });
+    if (['failed', 'cancelled', 'manual_action_required'].includes(current.status)) {
+      throw new Error(`${HIGH_ACCURACY_SPEECH}: ${current.status} (${current.error?.code ?? 'no code'}).`);
+    }
+    return current.status;
+  }, { timeout: INSTALL_UNIT_TIMEOUT_MS, intervals: [1_000] }).toBe('completed');
 }
 
 interface RealTextExpectation {
@@ -1140,11 +1180,18 @@ interface RuntimeInstallationsResponse {
 /** Readiness validates active worker/model digests against the running runtime's catalog.
  * Installation history alone cannot prove this: it has no artifact digests.
  */
-async function assertInstalledRequirements(page: Page): Promise<void> {
+async function assertInstalledRequirements(page: Page, expectedSpeech: ExpectedSpeech): Promise<void> {
   const requirements = await invokeHost<RuntimeRequirementsResponse>(page, 'runtime_requirements');
-  for (const requirementId of [...ALL_RECOGNITION_UNITS, 'structuring-runtime', 'structuring-model']) {
-    const status = requirements.items.find((item) => item.requirementId === requirementId)?.status ?? 'missing';
+  const statusOf = (requirementId: string): string =>
+    requirements.items.find((item) => item.requirementId === requirementId)?.status ?? 'missing';
+  for (const requirementId of [...recognitionUnits(expectedSpeech), 'structuring-runtime', 'structuring-model']) {
+    const status = statusOf(requirementId);
     assert.equal(status, 'ready', `${requirementId}: ${status}. ${REINSTALL_MESSAGE}`);
+  }
+  if (!expectedSpeech.highAccuracy) {
+    // Otherwise auto would run TEA-ASR-1.1, not the mini this journey expects.
+    assert.notEqual(statusOf(HIGH_ACCURACY_SPEECH), 'ready',
+      `${HIGH_ACCURACY_SPEECH} is installed; set ${HIGH_ACCURACY_SPEECH_ENV}=1 or use app data without it.`);
   }
   const installations = await invokeHost<RuntimeInstallationsResponse>(page, 'runtime_list_installations');
   const blocking = installations.items.find((item) => item.status === 'queued' || item.status === 'running');
@@ -1425,6 +1472,7 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
             page.locator(`[data-testid="engine-row"][data-requirement-id="${requirementId}"]`),
           ).toHaveAttribute('data-status', 'ready');
         }
+        if (expectedSpeech.highAccuracy) await installHighAccuracySpeech(page);
         assertInstalledSpeechPack(config.appDataDir, expectedSpeech.device);
         proven.installation = true;
       });
@@ -1433,9 +1481,9 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
         await prepareModel(page, launcher.baseUrl, config.modelOptionId, true, proven);
       });
       await runStage(stages, '03-installed-first-start-and-restart', 2 * RESTART_STAGE_TIMEOUT_MS, async () => {
-        await assertInstalledRequirements(page);
+        await assertInstalledRequirements(page, expectedSpeech);
         const records = verificationRecords(config.appDataDir);
-        for (const requirementId of ALL_RECOGNITION_UNITS) {
+        for (const requirementId of recognitionUnits(expectedSpeech)) {
           assert.ok([...records.keys()].some((path) => {
             const record = JSON.parse(readFileSync(path, 'utf8')) as {
               readonly binding?: { readonly requirementId?: string };
@@ -1453,7 +1501,7 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
           launcher = await startHostWithConfig();
           await page.goto(`${launcher.baseUrl}/settings/engines`);
           await waitForRuntimeReady(page);
-          await assertInstalledRequirements(page);
+          await assertInstalledRequirements(page, expectedSpeech);
           await prepareModel(page, launcher.baseUrl, config.modelOptionId, false, proven);
           const afterStart = verificationRecords(config.appDataDir);
           assert.ok(afterStart.size === records.size
@@ -1482,7 +1530,7 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
     await runStage(stages, '01-check-installed-catalog', 2 * RESTART_STAGE_TIMEOUT_MS, async () => {
       await page.goto(`${launcher.baseUrl}/settings/engines`);
       await waitForRuntimeReady(page);
-      await assertInstalledRequirements(page);
+      await assertInstalledRequirements(page, expectedSpeech);
       assertInstalledSpeechPack(config.appDataDir, expectedSpeech.device);
       await prepareModel(page, launcher.baseUrl, config.modelOptionId, false, proven);
     });

@@ -474,6 +474,7 @@ export const GENERATED_CAPTURE_DOCUMENT_JSON_SCHEMA = {
         "enum": [
           "text-recognition",
           "speech-recognition",
+          "speech-recognition-high-accuracy",
           "speaker-diarization",
           "vertical-japanese-reader",
           "structuring-runtime",

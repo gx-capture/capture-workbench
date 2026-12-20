@@ -19,18 +19,18 @@ function completedRecording(overrides: Record<string, unknown> = {}): Record<str
     captureId: null,
     raw: {
       segments: [{ segmentId: 's1', text: 'synthetic line' }],
-      extractionEngine: { engine: 'speech-recognition', model: 'tea-asr-1.1', device: 'cuda', digest },
+      extractionEngine: { engine: 'speech-recognition', model: 'tea-asr-1.1-mini', device: 'cuda', digest },
     },
     result: {
-      extractionEngine: { engine: 'speech-recognition', model: 'tea-asr-1.1', device: 'cuda', digest },
+      extractionEngine: { engine: 'speech-recognition', model: 'tea-asr-1.1-mini', device: 'cuda', digest },
       structuringEngine: { engine: 'ollama', model: 'synthetic-structuring-model', device: 'cuda', digest },
     },
     ...overrides,
   };
 }
 
-test('the packaged app runs the installed pack\'s default: TEA-ASR 1.1 on CUDA with the NVIDIA driver, mini on CPU without', () => {
-  assert.deepEqual(expectedSpeechProvenance(true), { pack: 'cuda', model: 'tea-asr-1.1', device: 'cuda' });
+test('the packaged app runs the speech pack default: mini, on CUDA with the NVIDIA driver and on CPU without', () => {
+  assert.deepEqual(expectedSpeechProvenance(true), { pack: 'cuda', model: 'tea-asr-1.1-mini', device: 'cuda' });
   assert.deepEqual(expectedSpeechProvenance(false), { pack: 'cpu', model: 'tea-asr-1.1-mini', device: 'cpu' });
 });
 
@@ -62,7 +62,7 @@ test('a done recording is stored completed with the installed pack\'s provenance
   const expected = expectedSpeechProvenance(true);
   const outcome = readRecordingOutcome(completedRecording(), expected, { structuringDevice: 'cuda' });
   assert.deepEqual(outcome, {
-    extraction: { engine: 'speech-recognition', model: 'tea-asr-1.1', device: 'cuda', digest },
+    extraction: { engine: 'speech-recognition', model: 'tea-asr-1.1-mini', device: 'cuda', digest },
     structuring: { engine: 'ollama', model: 'synthetic-structuring-model', device: 'cuda' },
     segmentCount: 1,
   });
@@ -70,7 +70,7 @@ test('a done recording is stored completed with the installed pack\'s provenance
 
 test('a recording transcribed elsewhere, kept linked or structured on another device is refused', () => {
   const expected = expectedSpeechProvenance(true);
-  const onCpu = { engine: 'speech-recognition', model: 'tea-asr-1.1', device: 'cpu', digest };
+  const onCpu = { engine: 'speech-recognition', model: 'tea-asr-1.1-mini', device: 'cpu', digest };
   assert.throws(
     () => readRecordingOutcome(completedRecording({ result: { ...completedRecording().result as object, extractionEngine: onCpu } }), expected),
     /installed pack's device/u,
@@ -92,7 +92,7 @@ test('the structured result must carry the same speech provenance as the raw cap
   );
   const mismatchedRaw = {
     segments: [{ text: 'synthetic line' }],
-    extractionEngine: { engine: 'speech-recognition', model: 'tea-asr-1.1', device: 'cuda', digest: `sha256:${'e'.repeat(64)}` },
+    extractionEngine: { engine: 'speech-recognition', model: 'tea-asr-1.1-mini', device: 'cuda', digest: `sha256:${'e'.repeat(64)}` },
   };
   assert.throws(
     () => readRecordingOutcome(completedRecording({ raw: mismatchedRaw }), expected),

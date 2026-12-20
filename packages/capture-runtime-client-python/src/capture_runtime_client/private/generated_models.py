@@ -207,6 +207,7 @@ class OcrComputeNoticeCode(StrEnum):
 CaptureRequirementId = Literal[
     "text-recognition",
     "speech-recognition",
+    "speech-recognition-high-accuracy",
     "speaker-diarization",
     "vertical-japanese-reader",
     "structuring-runtime",
@@ -631,6 +632,7 @@ _RETIRED_REQUIREMENT_IDS: Final = {
 InstallableRequirementId = Literal[
     "text-recognition",
     "speech-recognition",
+    "speech-recognition-high-accuracy",
     "speaker-diarization",
     "vertical-japanese-reader",
     "structuring-runtime",

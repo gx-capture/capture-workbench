@@ -530,7 +530,9 @@ class EngineModelDeliveryDescriptor:
 
 # Units that are models only: they run inside another unit's worker, so the
 # catalog gives them direct model files and no worker archive.
-MODEL_ONLY_REQUIREMENT_IDS = frozenset({"vertical-japanese-reader"})
+MODEL_ONLY_REQUIREMENT_IDS = frozenset(
+    {"speech-recognition-high-accuracy", "vertical-japanese-reader"}
+)
 _REQUIREMENT_KEYS = {"requirementId", "artifacts", "modelFiles", "unavailableReason"}
 _CONTENT_REQUIREMENT_KEYS = {"requirementId", "contents"}
 _CONTENT_KEYS = {"id", "artifacts", "modelFiles", "unavailableReason"}

@@ -23,6 +23,12 @@ runtime, package lock, Python host, desktop host, and browser host versions.
 
 ### Added
 
+- Optional `speech-recognition-high-accuracy` unit (TEA-ASR 1.1, about 4.09 GB,
+  GPU / `cuda` content only; `unavailable` on `cpu` content). Computers with an
+  earlier `cuda` `speech-recognition` installation that already holds TEA-ASR 1.1
+  adopt the model files into `speech-recognition-high-accuracy` at startup (or
+  before a `speech-recognition` update) via a `reuse` installation without
+  re-downloading.
 - `RuntimeInstallKind` (`"install" | "update" | "reuse"`) on
   `RuntimeRequirement.installKind` and `RuntimeInstallation.installKind`, and
   automatic reuse of identical installed engines after an application update
@@ -72,6 +78,18 @@ runtime, package lock, Python host, desktop host, and browser host versions.
 
 ### Changed
 
+- **Contract:** breaking change — new requirement id
+  `speech-recognition-high-accuracy` in `CaptureRequirementId` and
+  `InstallableRequirementId` (contract set
+  `f4ce668ec67c594fd1bf8575d06344f1fbca34ca95e6f60b9fec8d1eafe0b536`,
+  CaptureDocument schema
+  `8018a3f168269b233116fd3d754245e1f616ae77fe3e982d61404e84e32204e3`).
+- The `cuda` `speech-recognition` pack now ships the worker,
+  `tea-asr-1.1-mini`, and the aligner (about 6.4 GB download instead of
+  10.5 GB; with `speech-recognition-high-accuracy` the total is unchanged).
+  `CAPTURE_SPEECH_RECOGNITION_MODEL=auto` now runs `tea-asr-1.1-mini` unless
+  `speech-recognition-high-accuracy` is installed; explicit `tea-asr-1.1`
+  without the unit fails the capture with `requirement_unavailable`.
 - **Contract:** a capture whose speech recognition worker ran out of memory
   now fails with the new failure code `speech_recognition_memory_exhausted`
   (`retryable: true`), with or without speaker identification, instead of

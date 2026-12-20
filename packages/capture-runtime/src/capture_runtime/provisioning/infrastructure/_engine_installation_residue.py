@@ -25,14 +25,18 @@ def resolved_child(root: Path, relative: str) -> Path:
     return candidate
 
 
-def remove_inactive_versions(root: Path, active_version: str) -> None:
+def remove_inactive_versions(
+    root: Path, active_version: str, *, keep: frozenset[str] = frozenset()
+) -> None:
+    """Remove every version directory but the active one and those in ``keep``."""
+
     versions = root / "versions"
     try:
         metadata = versions.lstat()
         if is_reparse_point(versions, metadata) or not stat.S_ISDIR(metadata.st_mode):
             return
         for item in versions.iterdir():
-            if item.name == active_version or item.name.startswith("."):
+            if item.name == active_version or item.name in keep or item.name.startswith("."):
                 continue
             try:
                 metadata = item.lstat()

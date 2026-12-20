@@ -410,7 +410,7 @@
     "rule": "max-lines",
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "<file>",
-    "value": 900
+    "value": 892
   },
   {
     "tool": "eslint",
@@ -1236,7 +1236,7 @@
     "rule": "PLR0913",
     "file": "packages/capture-runtime/src/capture_runtime/speech/infrastructure/speech_recognition.py",
     "symbol": "TeaAsrAdapter.__init__",
-    "value": 15
+    "value": 12
   },
   {
     "tool": "ruff",

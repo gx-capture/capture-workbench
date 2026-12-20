@@ -12,7 +12,7 @@ from types import ModuleType
 
 import pytest
 
-from tests.direct_model_fixtures import approved_source_lock
+from tests.direct_model_fixtures import approved_source_lock, with_high_accuracy_speech
 
 MODULE_PATH = Path(__file__).resolve().parents[2] / "scripts" / "model_source_lock.py"
 
@@ -44,6 +44,7 @@ def test_approved_production_lock_is_canonical_model_enabled() -> None:
     assert [item["requirementId"] for item in lock["requirements"]] == [
         "text-recognition",
         "speech-recognition",
+        "speech-recognition-high-accuracy",
         "speaker-diarization",
         "vertical-japanese-reader",
     ]
@@ -366,7 +367,7 @@ def test_source_lock_rejects_requirement_aggregate_above_eight_gib() -> None:
     model = next(
         item
         for item in candidate["requirements"][1]["files"]
-        if item["path"] == "model/primary/model.safetensors"
+        if item["path"] == "model/aligner/model.safetensors"
     )
     model["bytes"] = model_source_lock.MAX_SINGLE_FILE_BYTES
     fallback = next(
@@ -381,7 +382,7 @@ def test_source_lock_rejects_requirement_aggregate_above_eight_gib() -> None:
 
 def test_source_lock_rejects_release_aggregate_above_ten_gib() -> None:
     payload, _content = approved_source_lock()
-    candidate = deepcopy(payload)
+    candidate = with_high_accuracy_speech(payload)
     model = next(
         item
         for item in candidate["requirements"][0]["files"]
@@ -392,25 +393,80 @@ def test_source_lock_rejects_release_aggregate_above_ten_gib() -> None:
         model_source_lock.validate_source_lock(candidate)
 
 
-def test_cpu_speech_subset_matches_the_shared_sample() -> None:
-    sample = json.loads(
-        (Path(__file__).resolve().parents[1] / "fixtures" / "cpu-speech-subset-samples.json")
-        .read_bytes()
-        .decode("utf-8")
+def _copied(payload: dict, path: str, *, source: str, target: str, notice: str) -> dict:
+    """``payload`` with the locked file ``path`` also listed in another speech unit."""
+
+    candidate = deepcopy(payload)
+    units = {item["requirementId"]: item for item in candidate["requirements"]}
+    entry = deepcopy(next(item for item in units[source]["files"] if item["path"] == path))
+    entry["noticePath"] = notice
+    units[target]["files"] = sorted([*units[target]["files"], entry], key=lambda item: item["path"])
+    return candidate
+
+
+def test_the_production_speech_units_each_hold_their_own_models() -> None:
+    lock = model_source_lock.load_source_lock(
+        Path(__file__).resolve().parents[2] / "model-sources" / "release-model-source-lock.json",
+        require_approved=False,
     )
-    lock = {
-        "requirements": [
-            {
-                "requirementId": "speech-recognition",
-                "artifactVersion": "0.0.0",
-                "entryPoint": "model",
-                "files": sample["speechFiles"],
-            }
-        ]
-    }
 
-    delivery = model_source_lock.cpu_speech_model_delivery(lock)
+    def paths(requirement_id: str) -> set[str]:
+        delivery = model_source_lock.model_delivery(lock, requirement_id)
+        return {item["path"] for item in delivery["files"]}
 
-    assert [item["path"] for item in delivery["files"]] == sample["cpuPaths"]
-    by_path = {item["path"]: item for item in sample["speechFiles"]}
-    assert delivery["files"] == [by_path[path] for path in sample["cpuPaths"]]
+    speech = paths("speech-recognition")
+    high_accuracy = paths("speech-recognition-high-accuracy")
+    high_accuracy_roots = ("model/primary/", "model/primary-architecture/")
+
+    assert not any(path.startswith(high_accuracy_roots) for path in speech)
+    assert all(
+        path.startswith(high_accuracy_roots) for path in high_accuracy if path.startswith("model/")
+    )
+    # Each unit pins the licence its files cite.
+    assert "licenses/LICENSE-Qwen3-ASR.txt" in speech & high_accuracy
+
+
+@pytest.mark.parametrize(
+    ("path", "source", "target", "notice", "message"),
+    [
+        (
+            "model/primary/model.safetensors",
+            "speech-recognition-high-accuracy",
+            "speech-recognition",
+            "licenses/NOTICE-fallback.md",
+            "speech-recognition holds model files of another unit",
+        ),
+        (
+            "model/fallback/model.safetensors",
+            "speech-recognition",
+            "speech-recognition-high-accuracy",
+            "licenses/NOTICE-primary.md",
+            "speech-recognition-high-accuracy holds model files of another unit",
+        ),
+    ],
+    ids=["high-accuracy-in-the-pack", "mini-in-the-optional-unit"],
+)
+def test_source_lock_rejects_a_speech_model_in_the_wrong_unit(
+    path: str, source: str, target: str, notice: str, message: str
+) -> None:
+    payload, _content = approved_source_lock()
+    candidate = _copied(
+        with_high_accuracy_speech(payload), path, source=source, target=target, notice=notice
+    )
+
+    with pytest.raises(model_source_lock.ModelSourceLockError, match=message):
+        model_source_lock.validate_source_lock(candidate)
+
+
+def test_source_lock_rejects_a_high_accuracy_unit_missing_a_model_file() -> None:
+    payload, _content = approved_source_lock()
+    candidate = with_high_accuracy_speech(payload)
+    unit = candidate["requirements"][2]
+    unit["files"] = [
+        item for item in unit["files"] if item["path"] != "model/primary/tokenizer.json"
+    ]
+
+    with pytest.raises(
+        model_source_lock.ModelSourceLockError, match="model/primary/tokenizer.json"
+    ):
+        model_source_lock.validate_source_lock(candidate)

@@ -342,6 +342,7 @@ async function startWorkerMirror(port: number, pack: SpeechPack): Promise<Server
 async function installSpeechRecognition(
   baseUrl: string,
   child: ReturnType<typeof spawn>,
+  requirementId: 'speech-recognition' | 'speech-recognition-high-accuracy' = 'speech-recognition',
 ): Promise<void> {
   const started = await jsonRequest<JsonRecord>(baseUrl, '/v2/runtime/installations', {
     method: 'POST',
@@ -349,7 +350,7 @@ async function installSpeechRecognition(
       'content-type': 'application/json',
       'X-Idempotency-Key': randomUUID(),
     },
-    body: JSON.stringify({ requirementId: 'speech-recognition', consent: true }),
+    body: JSON.stringify({ requirementId, consent: true }),
   });
   const installationId = requiredString(started['installationId']);
   const deadline = Date.now() + 30 * 60_000;
@@ -405,6 +406,22 @@ function selectedSpeechPack(): SpeechPack {
   return existsSync(join(systemRoot, 'System32', 'nvcuda.dll')) ? 'cuda' : 'cpu';
 }
 
+/**
+ * The optional TEA-ASR-1.1 unit (issue #274), asked for by
+ * CAPTURE_REAL_ENGINES_HIGH_ACCURACY_SPEECH=1 like the real-engines journeys.
+ * The cpu pack does not offer it; without it the cuda pack runs mini.
+ */
+export function highAccuracySpeechRequested(
+  pack: SpeechPack,
+  environ: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const requested = environ.CAPTURE_REAL_ENGINES_HIGH_ACCURACY_SPEECH?.trim() === '1';
+  if (requested && pack !== 'cuda') {
+    throw new Error('The high-accuracy speech unit needs the cuda speech pack.');
+  }
+  return requested;
+}
+
 async function run(): Promise<void> {
   if (process.platform !== 'win32') throw new Error('Progressive audio oracle requires Windows x64.');
   if (!sourcePath || !outputPath) {
@@ -421,7 +438,8 @@ async function run(): Promise<void> {
   const workerMirrorPort = await firstValueFrom(reserveLoopbackPort());
   const baseUrl = `http://127.0.0.1:${port}`;
   const pack = selectedSpeechPack();
-  const model = pack === 'cuda' ? 'tea-asr-1.1' : 'tea-asr-1.1-mini';
+  const highAccuracy = highAccuracySpeechRequested(pack);
+  const model = highAccuracy ? 'tea-asr-1.1' : 'tea-asr-1.1-mini';
   const runRoot = keepAppData ? createKeptAppData() : deletedRunRoot;
   const appData = keepAppData ? runRoot : join(runRoot, 'app-data');
   if (!keepAppData) await rm(runRoot, { recursive: true, force: true });
@@ -466,6 +484,9 @@ async function run(): Promise<void> {
     await waitForReady(baseUrl, child, () => startupDiagnostics.trim().replaceAll(token, '[redacted]'));
     starting = false;
     await installSpeechRecognition(baseUrl, child);
+    if (highAccuracy) {
+      await installSpeechRecognition(baseUrl, child, 'speech-recognition-high-accuracy');
+    }
     const installed = asRecord(JSON.parse(await readFile(
       join(appData, 'runtime', 'engines', 'speech-recognition', 'active.json'), 'utf8',
     )));

@@ -17,7 +17,11 @@ from capture_runtime.provisioning.infrastructure.engine_catalog import (
     canonical_json_bytes,
 )
 from capture_runtime.release import build_release_artifacts, write_capture_document_schema
-from tests.direct_model_fixtures import approved_source_lock, pending_source_lock
+from tests.direct_model_fixtures import (
+    approved_source_lock,
+    pending_source_lock,
+    with_high_accuracy_speech,
+)
 
 SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "generate_engine_catalog.py"
 
@@ -423,32 +427,11 @@ def test_split_worker_archive_is_catalogued_as_parts_and_released(tmp_path: Path
     assert all((tmp_path / "release" / part.name).is_file() for part in parts)
 
 
-_CPU_MODEL_ROOTS = ("model/aligner", "model/fallback", "model/fallback-architecture")
-_PRIMARY_MODEL_ROOTS = ("model/primary", "model/primary-architecture")
+_HIGH_ACCURACY_MODEL_ROOTS = ("model/primary", "model/primary-architecture")
 
 
 def _under(path: str, root: str) -> bool:
     return path == root or path.startswith(f"{root}/")
-
-
-def _cpu_speech_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The CPU subset: three model directories plus the license and notice they name."""
-
-    model_paths = {
-        item["path"]
-        for item in files
-        if any(_under(item["path"], root) for root in _CPU_MODEL_ROOTS)
-    }
-    referenced: set[str] = set()
-    for item in files:
-        if item["path"] not in model_paths:
-            continue
-        for key in ("licensePath", "noticePath"):
-            referenced_path = item[key]
-            if isinstance(referenced_path, str):
-                referenced.add(referenced_path)
-    chosen = model_paths | referenced
-    return [item for item in files if item["path"] in chosen]
 
 
 def _prepare_speech_engines(engine_dir: Path) -> dict[str, Path]:
@@ -560,7 +543,10 @@ def test_omitting_the_cpu_archive_keeps_the_single_speech_delivery(tmp_path: Pat
     ]
     locked_files = _speech_requirement(source_lock)["files"]
     assert speech["modelFiles"]["files"] == locked_files
-    assert any(item["path"] == "model/primary/model.safetensors" for item in locked_files)
+    # TEA-ASR-1.1 is the optional unit (#274), not part of the speech pack.
+    assert not any(
+        _under(item["path"], root) for item in locked_files for root in _HIGH_ACCURACY_MODEL_ROOTS
+    )
 
 
 def test_cpu_archive_emits_cuda_and_cpu_speech_contents(tmp_path: Path) -> None:
@@ -608,10 +594,11 @@ def test_cpu_archive_emits_cuda_and_cpu_speech_contents(tmp_path: Path) -> None:
     assert [item["artifactVersion"] for item in cpu["artifacts"]] == [RUNTIME_VERSION]
     assert cuda["modelFiles"]["artifactVersion"] == RUNTIME_VERSION
     assert cpu["modelFiles"]["artifactVersion"] == RUNTIME_VERSION
-    expected = _cpu_speech_files(_speech_requirement(source_lock)["files"])
-    assert cpu["modelFiles"]["files"] == expected
+    # Both contents deliver the speech unit's files: mini and the aligner.
+    assert cpu["modelFiles"] == cuda["modelFiles"]
+    assert cpu["modelFiles"]["files"] == _speech_requirement(source_lock)["files"]
     published = {item["path"] for item in cpu["modelFiles"]["files"]}
-    assert not any(_under(path, root) for path in published for root in _PRIMARY_MODEL_ROOTS)
+    assert not any(_under(path, root) for path in published for root in _HIGH_ACCURACY_MODEL_ROOTS)
     assert "licenses/NOTICE-primary.md" not in published
     assert "licenses/NOTICE-primary-architecture.md" not in published
     assert "licenses/LICENSE-Qwen3-ASR.txt" in published
@@ -644,33 +631,18 @@ def test_cpu_catalog_fails_when_an_expected_speech_path_is_missing(tmp_path: Pat
     assert not catalog_path.exists()
 
 
-def test_cpu_catalog_fails_when_a_primary_path_would_be_included(tmp_path: Path) -> None:
+def test_catalog_fails_when_the_speech_unit_lists_a_high_accuracy_model_file(
+    tmp_path: Path,
+) -> None:
     engine_dir = tmp_path / "engines"
     engines = _prepare_speech_engines(engine_dir)
     source_lock, _content = approved_source_lock()
     speech = _speech_requirement(source_lock)
-    revision = "a" * 40
-    speech["files"].append(
-        {
-            "bytes": 10,
-            "derivation": None,
-            "kind": "license",
-            "licensePath": None,
-            "noticePath": None,
-            "owner": "example",
-            "path": "model/primary/LICENSE.txt",
-            "redirectHosts": [],
-            "revision": revision,
-            "sha256": "b" * 64,
-            "spdx": "Apache-2.0",
-            "url": f"https://example.test/license/{revision}",
-        }
-    )
-    speech["files"].sort(key=lambda item: item["path"])
     fallback = next(
         item for item in speech["files"] if item["path"] == "model/fallback/model.safetensors"
     )
-    fallback["licensePath"] = "model/primary/LICENSE.txt"
+    speech["files"].append({**fallback, "path": "model/primary/model.safetensors"})
+    speech["files"].sort(key=lambda item: item["path"])
     source_lock_path = tmp_path / "model-source-lock.json"
     source_lock_path.write_bytes(canonical_json_bytes(source_lock))
     catalog_path = tmp_path / "catalog" / "capture-engine-catalog.json"
@@ -678,7 +650,7 @@ def test_cpu_catalog_fails_when_a_primary_path_would_be_included(tmp_path: Path)
     result = _run_catalog(engines, source_lock_path, catalog_path, include_cpu=True)
 
     assert result.returncode != 0
-    assert "model/primary/LICENSE.txt" in result.stderr
+    assert "model/primary/model.safetensors" in result.stderr
     assert not catalog_path.exists()
 
 
@@ -733,6 +705,7 @@ def test_release_catalog_target_offers_the_cuda_and_cpu_speech_contents(tmp_path
             name = Path(value).name
             archive_pair(engine_dir, name, name.split(f"-{RUNTIME_VERSION}-")[0] + ".exe")
     source_lock, _content = approved_source_lock()
+    source_lock = with_high_accuracy_speech(source_lock)
     lock_path = tmp_path / options["--model-source-lock"]
     lock_path.parent.mkdir(parents=True)
     lock_path.write_bytes(canonical_json_bytes(source_lock))
@@ -755,6 +728,14 @@ def test_release_catalog_target_offers_the_cuda_and_cpu_speech_contents(tmp_path
         item for item in payload["requirements"] if item["requirementId"] == "speech-recognition"
     )
     assert [item["id"] for item in speech["contents"]] == ["cuda", "cpu"]
+    # The catalog lists the units in the lock's order; TEA-ASR-1.1 is models only.
+    assert [item["requirementId"] for item in payload["requirements"]] == [
+        item["requirementId"] for item in source_lock["requirements"]
+    ]
+    high_accuracy = payload["requirements"][2]
+    assert high_accuracy["requirementId"] == "speech-recognition-high-accuracy"
+    assert high_accuracy["artifacts"] == []
+    assert high_accuracy["modelFiles"]["files"] == source_lock["requirements"][2]["files"]
     # The test lock has no speaker unit, so that archive is not a release file here.
     for path in engine_dir.glob("capture-engine-diarization-*"):
         path.unlink()

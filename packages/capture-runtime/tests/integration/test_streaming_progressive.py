@@ -138,7 +138,7 @@ def _warm_processor(
 ) -> tuple[ProgressiveCaptureProcessor, list[_FakeSessionWorker]]:
     spawned: list[_FakeSessionWorker] = []
 
-    async def start(*, engine, config):
+    async def start(*, engine, config, high_accuracy_models=None):
         spawned.append(_FakeSessionWorker())
         return spawned[-1]
 
@@ -442,6 +442,68 @@ def test_a_warm_worker_is_not_reused_for_another_content(
         await processor.shutdown()
 
     asyncio.run(scenario())
+
+
+def test_a_warm_worker_is_not_reused_once_the_high_accuracy_unit_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Installing or removing the unit changes which model auto loads (#274).
+    async def scenario() -> None:
+        processor, spawned = _warm_processor(tmp_path, monkeypatch, idle=60)
+        engine = _engine(tmp_path, content_id="cuda")
+        unit = tmp_path / "high-accuracy"
+        first = await processor._acquire(engine)
+        await processor._park(_worker_key(engine, processor.config), first)  # type: ignore[arg-type]
+
+        installed = await processor._acquire(engine, processor.config, unit)
+        assert installed is spawned[1] and first.closed  # type: ignore[union-attr]
+        await processor._park(_worker_key(engine, processor.config, unit), installed)  # type: ignore[arg-type]
+        assert await processor._acquire(engine, processor.config, unit) is installed
+
+        await processor._park(_worker_key(engine, processor.config, unit), installed)  # type: ignore[arg-type]
+        assert await processor._acquire(engine) is spawned[2]
+        assert installed.closed  # type: ignore[union-attr]
+        await processor.shutdown()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_a_session_worker_is_given_the_high_accuracy_unit_when_it_is_installed(
+    tmp_path: Path, installed: bool
+) -> None:
+    script = tmp_path / "session_worker.py"
+    script.write_text(
+        "import json, os, sys\n"
+        "sys.stdout.write(json.dumps(os.environ.get('CAPTURE_SESSION_HIGH_ACCURACY_MODEL_PATH')))\n",
+        encoding="utf-8",
+    )
+    engine = replace(_engine(tmp_path, content_id="cuda"), executable=script, model_dir=tmp_path)
+    unit = tmp_path / "high-accuracy"
+    unit.mkdir()
+    config = ExtractionRuntimeConfig(
+        temp_dir=tmp_path / "temp",
+        max_pdf_pages=10,
+        max_image_pixels=100_000,
+        ocr_render_scale=2,
+        max_audio_duration_ms=60_000,
+        speech_prefer_gpu=True,
+    )
+
+    async def scenario() -> object:
+        worker = await _SessionWorker.start(
+            engine=engine, config=config, high_accuracy_models=unit if installed else None
+        )
+        try:
+            output = await worker.stdout.read()
+        finally:
+            await worker.close()
+        return json.loads(output)
+
+    sent = asyncio.run(scenario())
+    assert (sent is not None) == installed
+    if installed:
+        assert Path(str(sent)).resolve() == unit.resolve()
 
 
 def test_a_warm_worker_closes_when_idle_released_or_disabled(
@@ -1776,7 +1838,7 @@ def test_an_audio_capture_reports_its_duration_and_covered_time(
         processor, _spawned = _warm_processor(tmp_path, monkeypatch, idle=0)
         engine_identity = FakeProgressiveProcessor(clock).engine
 
-        async def start(*, engine, config):
+        async def start(*, engine, config, high_accuracy_models=None):
             return _ScriptedSessionWorker(engine_identity)
 
         async def resolve(_requirement_id):
@@ -1875,7 +1937,7 @@ def test_finalized_ingestion_decodes_without_spool_and_maps_duration_overflow(
                 assert not list(tmp_path.rglob("*.spool"))
                 return await super().input(window, cancellation, on_event)
 
-        async def start(*, engine, config):
+        async def start(*, engine, config, high_accuracy_models=None):
             return Worker(identity)
 
         async def resolve():
@@ -2077,7 +2139,7 @@ def test_progressive_gpu_policy_is_local_and_controls_reuse(
         processor.config = original
         starts: list[ExtractionRuntimeConfig] = []
 
-        async def start(*, engine, config):
+        async def start(*, engine, config, high_accuracy_models=None):
             starts.append(config)
             identity = FakeProgressiveProcessor(FixedClock()).engine
             return _ScriptedSessionWorker(identity.model_copy(update={"device": "cuda"}))
@@ -2196,7 +2258,12 @@ def test_required_speech_gpu_operation(
     asyncio.run(scenario())
 
 
-async def _unavailable_session(*, engine: InstalledEngine, config: ExtractionRuntimeConfig):
+async def _unavailable_session(
+    *,
+    engine: InstalledEngine,
+    config: ExtractionRuntimeConfig,
+    high_accuracy_models: Path | None = None,
+):
     assert config.require_speech_recognition_gpu and engine.content_id == "cuda"
 
     class Process:

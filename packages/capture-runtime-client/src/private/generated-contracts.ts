@@ -7,7 +7,7 @@ export const API_VERSION = "2.0" as const;
 export const CAPTURE_API_VERSION = API_VERSION;
 export const CAPTURE_DOCUMENT_SCHEMA_VERSION = "2" as const;
 export const CAPTURE_DOCUMENT_SCHEMA_ID = "https://github.com/gx-capture/capture-workbench/schema/capture-document-v2.schema.json" as const;
-export const CAPTURE_DOCUMENT_SCHEMA_SHA256 = "2af7b836b8f55415188e58618454492919ffb9c54bef4c263210b05dde49cb55" as const;
+export const CAPTURE_DOCUMENT_SCHEMA_SHA256 = "8018a3f168269b233116fd3d754245e1f616ae77fe3e982d61404e84e32204e3" as const;
 
 /** Wire enum. */
 export type CaptureEventType = "accepted" | "input_checkpoint" | "heartbeat" | "segment" | "checkpoint" | "resync_required" | "completed" | "failed" | "cancelled";
@@ -71,7 +71,7 @@ export type StructuringSessionStatus = "open" | "completed" | "failed" | "cancel
 
 export type CaptureLocator = PageLocator | TimeLocator;
 
-export type CaptureRequirementId = 'text-recognition' | 'speech-recognition' | 'speaker-diarization' | 'vertical-japanese-reader' | 'structuring-runtime' | 'structuring-model';
+export type CaptureRequirementId = 'text-recognition' | 'speech-recognition' | 'speech-recognition-high-accuracy' | 'speaker-diarization' | 'vertical-japanese-reader' | 'structuring-runtime' | 'structuring-model';
 
 export interface CaptureBlock {
   readonly blockId: string;
@@ -95,7 +95,7 @@ export interface CaptureDocument {
   readonly sourceText: string;
   readonly speakers?: readonly (CaptureSpeaker)[];
   readonly structuringEngine: CaptureEngine | null;
-  readonly suggestedRequirementIds?: readonly ("text-recognition" | "speech-recognition" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model")[];
+  readonly suggestedRequirementIds?: readonly ("text-recognition" | "speech-recognition" | "speech-recognition-high-accuracy" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model")[];
   readonly targetText: string;
   readonly warnings?: readonly (string)[];
 }
@@ -341,7 +341,7 @@ export interface RawCapture {
   readonly extractionEngine: CaptureEngine;
   readonly diarizationEngine?: CaptureEngine | null;
   readonly speakers?: readonly (CaptureSpeaker)[];
-  readonly suggestedRequirementIds?: readonly ("text-recognition" | "speech-recognition" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model")[];
+  readonly suggestedRequirementIds?: readonly ("text-recognition" | "speech-recognition" | "speech-recognition-high-accuracy" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model")[];
   readonly warnings?: readonly (string)[];
   readonly ocrPageScope?: OcrPageScope | null;
   readonly createdAt: string;
@@ -384,7 +384,7 @@ export interface RuntimeCapabilities {
 
 export interface RuntimeInstallation {
   readonly installationId: string;
-  readonly requirementId: "text-recognition" | "speech-recognition" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model";
+  readonly requirementId: "text-recognition" | "speech-recognition" | "speech-recognition-high-accuracy" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model";
   readonly status: RuntimeInstallationStatus;
   readonly progress: number;
   readonly error?: OperationFailure | null;
@@ -414,8 +414,8 @@ export interface RuntimeReady {
 }
 
 export interface RuntimeRequirement {
-  readonly requirementId: "text-recognition" | "speech-recognition" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model";
-  readonly kind: "text-recognition" | "speech-recognition" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model";
+  readonly requirementId: "text-recognition" | "speech-recognition" | "speech-recognition-high-accuracy" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model";
+  readonly kind: "text-recognition" | "speech-recognition" | "speech-recognition-high-accuracy" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime" | "structuring-model";
   readonly displayName: string;
   readonly status: RuntimeRequirementStatus;
   readonly requiredFor: readonly (string)[];
@@ -448,7 +448,7 @@ export interface StartCapture {
 }
 
 export interface StartRuntimeInstallation {
-  readonly requirementId: "text-recognition" | "speech-recognition" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime";
+  readonly requirementId: "text-recognition" | "speech-recognition" | "speech-recognition-high-accuracy" | "speaker-diarization" | "vertical-japanese-reader" | "structuring-runtime";
   readonly consent: true;
 }
 

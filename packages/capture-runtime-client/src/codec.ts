@@ -1,6 +1,7 @@
 import { validateCaptureDocument, validateCaptureExtraction } from './capture-document-validation.js';
 import { validateRuntimeInstallation, validateRuntimeRequirement } from './provisioning-validation.js';
 import { isSameRuntimeMinor } from './private/runtime-version.js';
+import { REQUIREMENT_IDS } from './requirement-ids.js';
 import {
   CaptureAuthenticationError,
   CaptureRemoteError,
@@ -9,20 +10,10 @@ import {
 } from './errors.js';
 import type {
   CaptureOcrProjection,
-  CaptureRequirementId,
   ErrorEnvelope,
   RuntimeTransport,
   SubmitStructuringBatch,
 } from './contracts.js';
-
-const REQUIREMENT_IDS: ReadonlySet<unknown> = new Set<CaptureRequirementId>([
-  'text-recognition',
-  'speech-recognition',
-  'speaker-diarization',
-  'vertical-japanese-reader',
-  'structuring-runtime',
-  'structuring-model',
-]);
 
 /** Generated wire models whose top-level fields are checked before casting. */
 export type RuntimeResponseModel =

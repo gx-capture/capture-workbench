@@ -29,7 +29,9 @@ def _request(
     model: object = None,
     content: object = None,
     word_timestamps: bool = False,
+    high_accuracy: bool | None = None,
 ) -> WorkerRequest:
+    """``high_accuracy`` None: the optional unit is installed, except on the cpu content."""
     options: dict[str, object] = {
         "maxDurationMs": 60_000,
         "preferGpu": prefer_gpu,
@@ -42,17 +44,19 @@ def _request(
         options["content"] = content
     if word_timestamps:
         options["wordTimestamps"] = True
+    payload: dict[str, object] = {
+        "requirementId": "speech-recognition",
+        "artifactVersion": RUNTIME_VERSION,
+        "modelPath": str(model_root),
+        "sourcePath": str(source),
+        "mediaType": "audio/wav",
+        "options": options,
+    }
+    if high_accuracy if high_accuracy is not None else content != "cpu":
+        # model_tree puts TEA-ASR-1.1 in the same folder, which stands for its unit.
+        payload["highAccuracyModelPath"] = str(model_root)
     return WorkerRequest(
-        request_id="speech-recognition-worker-test",
-        operation="run",
-        payload={
-            "requirementId": "speech-recognition",
-            "artifactVersion": RUNTIME_VERSION,
-            "modelPath": str(model_root),
-            "sourcePath": str(source),
-            "mediaType": "audio/wav",
-            "options": options,
-        },
+        request_id="speech-recognition-worker-test", operation="run", payload=payload
     )
 
 
@@ -154,10 +158,6 @@ def test_worker_reports_actual_gpu_model_name_for_primary_directory(
     )
 
     assert calls == [("primary", "cuda")]
-    assert constructors[0]["primary_model"] == "primary"
-    assert constructors[0]["fallback_model"] == "fallback"
-    assert constructors[0]["primary_provenance_model"] == "tea-asr-1.1"
-    assert constructors[0]["fallback_provenance_model"] == "tea-asr-1.1-mini"
     # The one-shot worker exits after this run, so it keeps one model at a time (#515).
     assert constructors[0]["one_model_resident"] is True
     assert result["provenance"] == {
@@ -454,18 +454,165 @@ def test_worker_probe_of_a_cpu_content_ignores_a_missing_primary(
     assert result["device"] == "cpu"
 
 
-def test_worker_probe_of_a_cuda_content_fails_without_the_primary(
+@pytest.mark.parametrize("content", ["cpu", "cuda"])
+def test_worker_probe_of_every_content_is_ready_without_the_high_accuracy_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    # TEA-ASR-1.1 is the optional unit (#274): the speech pack is mini and the aligner.
+    model_root = tmp_path / "models"
+    model_tree(model_root)
+    for folder in ("primary", "primary-architecture"):
+        for item in (model_root / folder).iterdir():
+            item.unlink()
+        (model_root / folder).rmdir()
+
+    result = _asset_probe(monkeypatch, model_root, content)
+
+    assert (result["assetsReady"], result["ready"]) == (True, True)
+
+
+def test_worker_probe_of_a_cuda_content_fails_without_mini(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     model_root = tmp_path / "models"
     model_tree(model_root)
-    (model_root / "primary" / "model.safetensors").unlink()
+    (model_root / "fallback" / "model.safetensors").unlink()
 
     result = _asset_probe(monkeypatch, model_root, "cuda")
 
     assert result["assetsReady"] is False
     assert result["ready"] is False
-    assert "primary/model.safetensors" in str(result["detail"])
+    assert "fallback/model.safetensors" in str(result["detail"])
+
+
+def _mini_tree(root: Path) -> None:
+    """The speech pack alone: mini, its architecture folder and the aligner."""
+
+    model_tree(root)
+    for folder in ("primary", "primary-architecture"):
+        for item in (root / folder).iterdir():
+            item.unlink()
+        (root / folder).rmdir()
+
+
+@pytest.mark.parametrize("content", [None, "cuda"])
+def test_auto_runs_mini_on_the_gpu_without_the_high_accuracy_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+) -> None:
+    model_root = tmp_path / "models"
+    _mini_tree(model_root)
+    source = tmp_path / "fixture.wav"
+    source.write_bytes(b"RIFF" + b"\x00" * 8 + b"WAVE")
+
+    result, calls, constructors = _run_with_factory(
+        monkeypatch,
+        _request(model_root, source, prefer_gpu=True, content=content, high_accuracy=False),
+        fail_cuda=False,
+    )
+
+    assert calls == [("fallback", "cuda")]
+    assert constructors[0]["high_accuracy_models_dir"] is None
+    provenance = result["provenance"]
+    assert (provenance["model"], provenance["device"]) == ("tea-asr-1.1-mini", "cuda")
+
+
+def test_auto_runs_the_high_accuracy_model_from_its_own_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack = tmp_path / "speech"
+    _mini_tree(pack)
+    unit = tmp_path / "high-accuracy"
+    model_tree(unit)
+    for folder in ("fallback", "fallback-architecture", "aligner"):
+        for item in (unit / folder).iterdir():
+            item.unlink()
+        (unit / folder).rmdir()
+    source = tmp_path / "fixture.wav"
+    source.write_bytes(b"RIFF" + b"\x00" * 8 + b"WAVE")
+    request = _request(pack, source, prefer_gpu=True, content="cuda", high_accuracy=False)
+    request.payload["highAccuracyModelPath"] = str(unit)
+
+    result, calls, _constructors = _run_with_factory(monkeypatch, request, fail_cuda=False)
+
+    assert calls == [("primary", "cuda")]
+    assert (result["provenance"]["model"], result["provenance"]["device"]) == (
+        "tea-asr-1.1",
+        "cuda",
+    )
+
+
+def test_the_high_accuracy_model_keeps_its_digest_in_its_own_unit(tmp_path: Path) -> None:
+    # Provenance names the same files whether TEA-ASR-1.1 sits beside mini or in its unit.
+    together = tmp_path / "together"
+    model_tree(together)
+    unit = tmp_path / "unit"
+    pack = tmp_path / "pack"
+    model_tree(unit)
+    _mini_tree(pack)
+
+    def digest(models: Path, high_accuracy: Path) -> str:
+        adapter = TeaAsrAdapter(
+            models, high_accuracy_models_dir=high_accuracy, prefer_gpu=False, max_duration_ms=1
+        )
+        return adapter._model_digest("primary")
+
+    assert digest(pack, unit) == digest(together, together)
+
+
+@pytest.mark.parametrize(
+    "value", ["relative/path", 7, "missing"], ids=["relative", "not-text", "missing"]
+)
+def test_worker_rejects_an_invalid_high_accuracy_model_path(tmp_path: Path, value: object) -> None:
+    model_root = tmp_path / "models"
+    model_tree(model_root)
+    source = tmp_path / "fixture.wav"
+    source.write_bytes(b"RIFF" + b"\x00" * 8 + b"WAVE")
+    request = _request(model_root, source, prefer_gpu=True, content="cuda", high_accuracy=False)
+    request.payload["highAccuracyModelPath"] = (
+        str(tmp_path / "missing") if value == "missing" else value
+    )
+
+    with pytest.raises(ValueError, match="high-accuracy model path is invalid"):
+        speech_main._run(request, Event())
+
+
+def test_worker_refuses_the_high_accuracy_model_with_the_cpu_content(tmp_path: Path) -> None:
+    model_root = tmp_path / "models"
+    model_tree(model_root)
+    source = tmp_path / "fixture.wav"
+    source.write_bytes(b"RIFF" + b"\x00" * 8 + b"WAVE")
+    request = _request(model_root, source, prefer_gpu=True, content="cpu", high_accuracy=True)
+
+    with pytest.raises(ValueError, match="high-accuracy model path is invalid"):
+        speech_main._run(request, Event())
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_session_worker_passes_the_high_accuracy_unit_it_was_started_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    constructors: list[dict[str, object]] = []
+
+    class RecordingAdapter:
+        def __init__(self, _model_path: Path, **kwargs: object) -> None:
+            constructors.append(kwargs)
+
+    monkeypatch.setattr(speech_main, "TeaAsrAdapter", RecordingAdapter)
+    monkeypatch.setattr(speech_main, "_import_speech_runtime", lambda: None)
+    monkeypatch.setattr(
+        "capture_runtime.workers.speech_session_server.serve_session", lambda *_a, **_k: None
+    )
+    monkeypatch.setenv("CAPTURE_SESSION_MODEL_PATH", str(tmp_path))
+    monkeypatch.setenv("CAPTURE_SESSION_TEMP_DIR", str(tmp_path))
+    monkeypatch.setenv("CAPTURE_SESSION_SPEECH_CONTENT", "cuda")
+    if installed:
+        monkeypatch.setenv("CAPTURE_SESSION_HIGH_ACCURACY_MODEL_PATH", str(tmp_path))
+    else:
+        monkeypatch.delenv("CAPTURE_SESSION_HIGH_ACCURACY_MODEL_PATH", raising=False)
+
+    speech_main._session()
+
+    assert constructors[0]["high_accuracy_models_dir"] == (tmp_path if installed else None)
 
 
 @pytest.mark.parametrize("raw", [None, "cpu", "cuda"])
@@ -516,6 +663,7 @@ def test_session_worker_rejects_an_unknown_content(
     assert constructors == []
 
 
+@pytest.mark.parametrize("installed", [False, True], ids=["pack-only", "with-high-accuracy"])
 @pytest.mark.parametrize("content", [None, "cuda", "cpu"])
 @pytest.mark.parametrize("model", ["auto", "tea-asr-1.1", "tea-asr-1.1-mini"])
 def test_a_content_allows_a_model_exactly_when_the_worker_loads_one(
@@ -523,6 +671,7 @@ def test_a_content_allows_a_model_exactly_when_the_worker_loads_one(
     monkeypatch: pytest.MonkeyPatch,
     content: str | None,
     model: str,
+    installed: bool,
 ) -> None:
     # The runtime rule and TeaAsrAdapter choose independently. This pins them:
     # allowed means the adapter loads a checkpoint; refused means it raises
@@ -537,9 +686,11 @@ def test_a_content_allows_a_model_exactly_when_the_worker_loads_one(
         prefer_gpu=False,
         model=None if model == "auto" else model,
         content=content,
+        # The runtime never sends the unit with the cpu content.
+        high_accuracy=installed and content != "cpu",
     )
 
-    if not speech_content_allows_model(content, model):
+    if not speech_content_allows_model(content, model, high_accuracy_installed=installed):
         with pytest.raises(EngineRuntimeUnavailableError, match="^model not installed$"):
             _run_with_factory(monkeypatch, request, fail_cuda=False)
         return

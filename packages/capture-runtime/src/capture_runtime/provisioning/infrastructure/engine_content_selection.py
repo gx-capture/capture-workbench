@@ -21,6 +21,8 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+from capture_runtime.constants import HIGH_ACCURACY_SPEECH_REQUIREMENT_ID
+
 
 def detect_nvidia_driver(
     environ: Mapping[str, str] | None = None,
@@ -64,43 +66,77 @@ def _system_root(environ: Mapping[str, str]) -> str | None:
     return None
 
 
-# ``auto`` on a cpu content loads mini. The full checkpoint is not in that pack.
+# ``auto`` on a cpu content loads mini. TEA-ASR-1.1 is not in that pack.
 _CPU_SPEECH_MODELS = frozenset({"auto", "tea-asr-1.1-mini"})
+# The optional unit that holds TEA-ASR-1.1 for the cuda content (issue #274).
+_HIGH_ACCURACY_MODEL = "tea-asr-1.1"
+_HIGH_ACCURACY_UNIT = HIGH_ACCURACY_SPEECH_REQUIREMENT_ID
 
 
-def speech_content_allows_model(content_id: str | None, model: str) -> bool:
+def speech_content_allows_model(
+    content_id: str | None, model: str, *, high_accuracy_installed: bool
+) -> bool:
     """Whether this installed content can run the model the worker would receive.
 
     ``cpu`` can run ``auto`` and ``tea-asr-1.1-mini``. ``cuda`` and a legacy
-    engine with no content id can run every model. An unknown content id is
-    not treated as ``cuda``; callers leave that failure to the worker.
+    engine with no content id run ``auto`` and mini, and ``tea-asr-1.1`` only
+    when the high-accuracy unit is installed. An unknown content id is not
+    treated as ``cuda``; callers leave that failure to the worker.
     """
 
     if content_id == "cpu":
         return model in _CPU_SPEECH_MODELS
     if content_id in {None, "cuda"}:
-        return True
+        return model != _HIGH_ACCURACY_MODEL or high_accuracy_installed
     return False
 
 
-def speech_model_not_installed_message(content_id: str | None, model: str) -> str | None:
-    """The host-facing sentence when an installed ``cpu`` content lacks ``model``.
+def speech_model_not_installed_message(
+    content_id: str | None, model: str, *, high_accuracy_installed: bool
+) -> str | None:
+    """The host-facing sentence when the installed speech units lack ``model``.
 
-    ``cuda``, a legacy engine, and a model the content can run return None.
+    A model the installed units can run, and an unknown content, return None.
     """
 
-    if content_id != "cpu" or speech_content_allows_model(content_id, model):
+    if content_id not in {None, "cuda", "cpu"} or speech_content_allows_model(
+        content_id, model, high_accuracy_installed=high_accuracy_installed
+    ):
         return None
+    if content_id == "cpu":
+        return (
+            f"Speech recognition model {model} is not in the installed cpu content. "
+            "Set CAPTURE_SPEECH_RECOGNITION_MODEL to auto or tea-asr-1.1-mini, "
+            "or uninstall speech-recognition and install it with "
+            "CAPTURE_SPEECH_RECOGNITION_VARIANT=cuda."
+        )
     return (
-        f"Speech recognition model {model} is not in the installed cpu content. "
-        "Set CAPTURE_SPEECH_RECOGNITION_MODEL to auto or tea-asr-1.1-mini, "
-        "or uninstall speech-recognition and install it with "
-        "CAPTURE_SPEECH_RECOGNITION_VARIANT=cuda."
+        f"Speech recognition model {model} is in the optional {_HIGH_ACCURACY_UNIT} unit, "
+        f"which is not installed. Install {_HIGH_ACCURACY_UNIT}, or set "
+        "CAPTURE_SPEECH_RECOGNITION_MODEL to auto or tea-asr-1.1-mini."
     )
+
+
+def installed_high_accuracy_models(engine_manager: object, content_id: str | None) -> Path | None:
+    """The installed high-accuracy unit's model folder for a speech engine of ``content_id``.
+
+    None on the cpu content, which never loads TEA-ASR-1.1, and when the unit is
+    not installed or its files do not verify. A cold check hashes the files:
+    call it off the event loop.
+    """
+
+    if content_id == "cpu":
+        return None
+    resolver = getattr(engine_manager, "active_model_unit", None)
+    if not callable(resolver):
+        return None
+    unit = resolver(_HIGH_ACCURACY_UNIT)
+    return None if unit is None else Path(unit)
 
 
 __all__ = [
     "content_id_for_variant",
+    "installed_high_accuracy_models",
     "detect_nvidia_driver",
     "speech_content_allows_model",
     "speech_model_not_installed_message",

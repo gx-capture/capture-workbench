@@ -27,6 +27,7 @@ pub(super) fn validate_requirement_id(value: &str) -> Result<(), String> {
         value,
         "text-recognition"
             | "speech-recognition"
+            | "speech-recognition-high-accuracy"
             | "speaker-diarization"
             | "vertical-japanese-reader"
             | "structuring-runtime"

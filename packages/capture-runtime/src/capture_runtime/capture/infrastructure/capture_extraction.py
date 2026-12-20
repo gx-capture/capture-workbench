@@ -106,6 +106,7 @@ from capture_runtime.processing_error import (
 )
 from capture_runtime.provisioning.infrastructure.engine_catalog import EngineCatalogError
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
+    installed_high_accuracy_models,
     speech_model_not_installed_message,
 )
 from capture_runtime.provisioning.infrastructure.engine_installation import (
@@ -151,7 +152,7 @@ class _EngineWorkerClient(Protocol):
         timeout_seconds: float = ...,
         ocr_progress: Callable[[int, int], None] | None = ...,
         on_permille: Callable[[int], None] | None = ...,
-        vertical_reader_dir: Path | None = ...,
+        model_unit_dir: Path | None = ...,
     ) -> WorkerRunResult: ...
 
     async def run_ocr(
@@ -961,10 +962,16 @@ class StandaloneRuntimeCaptureExtractor:
         # driver or infer a pack from which model folders are on disk.
         if requirement_id == SPEECH_RECOGNITION_REQUIREMENT_ID and engine.content_id is not None:
             worker_options["content"] = engine.content_id
+        high_accuracy_models: Path | None = None
         try:
             if requirement_id == SPEECH_RECOGNITION_REQUIREMENT_ID:
+                high_accuracy_models = await asyncio.to_thread(
+                    installed_high_accuracy_models, self.engine_manager, engine.content_id
+                )
                 missing = speech_model_not_installed_message(
-                    engine.content_id, self.config.speech_recognition_model
+                    engine.content_id,
+                    self.config.speech_recognition_model,
+                    high_accuracy_installed=high_accuracy_models is not None,
                 )
                 if missing is not None:
                     raise SpeechModelNotInstalledError(missing)
@@ -986,7 +993,7 @@ class StandaloneRuntimeCaptureExtractor:
                         timeout_seconds=timeout_seconds,
                         ocr_progress=ocr_progress,
                         on_permille=progress,
-                        vertical_reader_dir=vertical_reader_dir,
+                        model_unit_dir=vertical_reader_dir or high_accuracy_models,
                     )
                 ),
                 cancel_event,

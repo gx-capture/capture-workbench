@@ -821,6 +821,92 @@ describe('CaptureRuntimeClient', () => {
     ).toBe(1000);
   });
 
+  it('decodes speech-recognition-high-accuracy requirements and installations and starts installation', async () => {
+    const reuseRequirement = {
+      requirementId: 'speech-recognition-high-accuracy',
+      kind: 'speech-recognition-high-accuracy',
+      displayName: 'High-accuracy speech recognition',
+      status: 'installable',
+      optional: true,
+      requiredFor: ['recording'],
+      installStrategy: 'runtime-catalog',
+      installKind: 'reuse',
+      artifact: null,
+      detail: 'The installed files are checked again for this release.',
+    };
+    const unavailableRequirement = {
+      requirementId: 'speech-recognition-high-accuracy',
+      kind: 'speech-recognition-high-accuracy',
+      displayName: 'High-accuracy speech recognition',
+      status: 'unavailable',
+      optional: true,
+      requiredFor: ['recording'],
+      installStrategy: 'runtime-catalog',
+      artifact: null,
+      detail: 'The high-accuracy speech model runs only with the cuda speech recognition content; this computer uses the cpu content.',
+    };
+    const reuseInstallation = {
+      installationId: 'install-ha-1',
+      requirementId: 'speech-recognition-high-accuracy',
+      status: 'running',
+      progress: 0.5,
+      installKind: 'reuse',
+      createdAt: '2026-12-20T00:00:00Z',
+      updatedAt: '2026-12-20T00:00:00Z',
+    };
+
+    const decodedReuse = await decodeJson<RuntimeRequirement>(
+      new Response(JSON.stringify(reuseRequirement)),
+      undefined,
+      'RuntimeRequirement',
+    );
+    expect(decodedReuse.requirementId).toBe('speech-recognition-high-accuracy');
+    expect(decodedReuse.installKind).toBe('reuse');
+    expect(decodedReuse.downloadBytes).toBeUndefined();
+
+    const decodedUnavailable = await decodeJson<RuntimeRequirement>(
+      new Response(JSON.stringify(unavailableRequirement)),
+      undefined,
+      'RuntimeRequirement',
+    );
+    expect(decodedUnavailable.status).toBe('unavailable');
+    expect(decodedUnavailable.installKind).toBeUndefined();
+
+    const decodedInstallation = await decodeJson<RuntimeInstallation>(
+      new Response(JSON.stringify(reuseInstallation)),
+      undefined,
+      'RuntimeInstallation',
+    );
+    expect(decodedInstallation.requirementId).toBe('speech-recognition-high-accuracy');
+    expect(decodedInstallation.installKind).toBe('reuse');
+
+    let receivedBody: string | undefined;
+    const client = new CaptureRuntimeClient({
+      baseUrl: 43123,
+      transport: new InMemoryRuntimeTransport(
+        withDiscovery([
+          {
+            method: 'POST',
+            path: '/v2/runtime/installations',
+            handle: (request) => {
+              receivedBody = typeof request.body === 'string' ? request.body : undefined;
+              return Response.json(reuseInstallation);
+            },
+          },
+        ]),
+      ),
+    });
+    const started = await client.startInstallation(
+      'speech-recognition-high-accuracy',
+      'idempotency-ha-1',
+    );
+    expect(started.requirementId).toBe('speech-recognition-high-accuracy');
+    expect(JSON.parse(receivedBody ?? '{}')).toEqual({
+      requirementId: 'speech-recognition-high-accuracy',
+      consent: true,
+    });
+  });
+
   it('reads page and media progress on an operation and rejects what does not fit its kind', async () => {
     const operation = {
       protocolVersion: '2',
