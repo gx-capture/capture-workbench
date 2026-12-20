@@ -1,4 +1,4 @@
-import type { StructuringModelInstallation } from '@gx-capture/capture-workbench-ui';
+import type { RuntimeInstallation, StructuringModelInstallation } from '@gx-capture/capture-workbench-ui';
 import { desktopMessages, type DesktopMessages } from '../i18n/desktop-messages';
 
 /** What an installation is doing, as the user sees it. */
@@ -19,6 +19,7 @@ export interface InstallationProgressSource {
   readonly progress: number;
   readonly downloadedBytes?: number | null;
   readonly downloadBytes?: number | null;
+  readonly installKind?: RuntimeInstallation['installKind'];
 }
 
 /**

@@ -1,6 +1,12 @@
 // Selects recognition requirements and model options for the desktop app.
-import type { CaptureRequirementId, StructuringModelOption, RuntimeRequirement } from '@gx-capture/capture-workbench-ui';
+import type {
+  CaptureRequirementId,
+  RuntimeInstallation,
+  RuntimeRequirement,
+  StructuringModelOption,
+} from '@gx-capture/capture-workbench-ui';
 import type { DesktopLibrarySummary } from '../contracts';
+import type { DesktopMessages } from '../i18n/desktop-messages';
 import { isRecordingMediaType } from './capture-media-types';
 
 export type RecognitionFeature = 'ocr' | 'asr' | 'asr.speakers';
@@ -114,6 +120,128 @@ export function selectInstallableRequirements(
         (INSTALLATION_ORDER.get(left.requirementId) ?? Number.MAX_SAFE_INTEGER)
         - (INSTALLATION_ORDER.get(right.requirementId) ?? Number.MAX_SAFE_INTEGER),
     );
+}
+
+/** True when a requirement is installable for the first time (`install` or absent `installKind`). */
+export function isFirstRunInstallable(requirement: RuntimeRequirement): boolean {
+  return (
+    requirement.status === 'installable' &&
+    (requirement.installKind == null || requirement.installKind === 'install')
+  );
+}
+
+/** Selects and orders first-run installable requirements (never `update` or `reuse`). */
+export function selectFirstRunInstallableRequirements(
+  requirements: readonly RuntimeRequirement[],
+  requestedRequirements: Iterable<CaptureRequirementId>,
+): readonly RuntimeRequirement[] {
+  return selectInstallableRequirements(requirements, requestedRequirements).filter(
+    isFirstRunInstallable,
+  );
+}
+
+/** True when an installable requirement is an update to an already-installed engine. */
+export function isUpdateRequirement(
+  requirement: RuntimeRequirement | null | undefined,
+): boolean {
+  return requirement?.status === 'installable' && requirement.installKind === 'update';
+}
+
+/** True when a requirement or its running/queued installation is performing a `reuse` check. */
+export function isReuseCheckActive(
+  requirement: RuntimeRequirement | null | undefined,
+  installation: RuntimeInstallation | null | undefined,
+): boolean {
+  if (installation?.status === 'queued' || installation?.status === 'running') {
+    return installation.installKind === 'reuse' || requirement?.installKind === 'reuse';
+  }
+  if (installation?.status === 'failed' || installation?.status === 'cancelled') {
+    return false;
+  }
+  return requirement?.status === 'installable' && requirement.installKind === 'reuse';
+}
+
+/**
+ * True when an installation ended in a failure or cancellation the user sees and can retry.
+ * A failed `reuse` check is not one: the runtime turns the requirement into an `update`
+ * offer with its download size, so the screens show that offer instead of an error.
+ */
+export function isVisibleInstallFailure(
+  requirement: RuntimeRequirement,
+  installation: RuntimeInstallation | null | undefined,
+): boolean {
+  const status = installation?.status;
+  return (
+    (status === 'failed' || status === 'cancelled') &&
+    requirement.status !== 'ready' &&
+    installation?.installKind !== 'reuse'
+  );
+}
+
+/** Formats the size/status line for a requirement based on its `status` and `installKind`. */
+export function installableSizeText(
+  requirement: RuntimeRequirement,
+  sizeLabel: string | null,
+  messages: Pick<DesktopMessages, 'updateAvailableWithSize' | 'alreadyOnThisComputer'>,
+): string | null {
+  if (requirement.status !== 'installable') return sizeLabel;
+  if (requirement.installKind === 'reuse') return null;
+  if (requirement.installKind === 'update') {
+    if (sizeLabel) return messages.updateAvailableWithSize(sizeLabel);
+    return requirement.installStrategy === 'runtime-catalog'
+      ? messages.alreadyOnThisComputer
+      : null;
+  }
+  if (sizeLabel) return sizeLabel;
+  return requirement.installStrategy === 'runtime-catalog'
+    ? messages.alreadyOnThisComputer
+    : null;
+}
+
+export interface RowRequirementState {
+  readonly showInstallButton: boolean;
+  readonly showProgressTestId: boolean;
+  readonly hintText: string;
+  readonly buttonLabel: string;
+}
+
+/** Computes the row-level install/update/reuse hint and button state for a queue row. */
+export function describeRowRequirement(options: {
+  readonly needsInstall: boolean;
+  readonly installPercent: number | null;
+  readonly isReuseChecking: boolean;
+  readonly isUpdate: boolean;
+  readonly updateHint: string | null;
+  readonly installProgressLabel: string;
+  readonly fallbackHint: string;
+  readonly installButtonLabel: string;
+  readonly messages: Pick<DesktopMessages, 'installProgressChecking' | 'offerUpdate'>;
+}): RowRequirementState {
+  const {
+    needsInstall,
+    installPercent,
+    isReuseChecking,
+    isUpdate,
+    updateHint,
+    installProgressLabel,
+    fallbackHint,
+    installButtonLabel,
+    messages,
+  } = options;
+  let hintText = fallbackHint;
+  if (isReuseChecking) {
+    hintText = messages.installProgressChecking;
+  } else if (installPercent !== null) {
+    hintText = installProgressLabel;
+  } else if (isUpdate && updateHint) {
+    hintText = updateHint;
+  }
+  return {
+    showInstallButton: needsInstall && installPercent === null && !isReuseChecking,
+    showProgressTestId: installPercent !== null || isReuseChecking,
+    hintText,
+    buttonLabel: isUpdate ? messages.offerUpdate : installButtonLabel,
+  };
 }
 
 /** Indicates whether an active model option must be selected by the user. */

@@ -1,11 +1,13 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   inject,
 } from '@angular/core';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmTableImports } from '@spartan-ng/helm/table';
 import { EngineCard } from '../engine-card/engine-card';
+import { InstallProgress } from '../engine-card/install-progress';
 import { desktopMessages } from '../i18n/desktop-messages';
 import {
   ASR_SPOKEN_LANGUAGES,
@@ -13,12 +15,20 @@ import {
   type AsrSpokenLanguage,
 } from '../services/asr-queue';
 import { AsrQueueStore } from '../services/asr-queue.store';
+import { formatApproximateBytes } from '../services/desktop-formatting.service';
 import { RecognitionFeaturesStore } from '../services/recognition-features.store';
+import {
+  describeRowRequirement,
+  installableSizeText,
+  isReuseCheckActive,
+  isUpdateRequirement,
+  type RowRequirementState,
+} from '../services/recognition-requirements';
 
 @Component({
   selector: 'app-asr-page',
   templateUrl: './asr-page.html',
-  imports: [EngineCard, HlmButtonImports, HlmTableImports],
+  imports: [EngineCard, InstallProgress, HlmButtonImports, HlmTableImports],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AsrPage {
@@ -29,6 +39,118 @@ export class AsrPage {
 
   constructor() {
     this.queue.attach();
+  }
+
+  private readonly speechRequirement = computed(
+    () =>
+      this.features
+        .requirements()
+        .find((item) => item.requirementId === 'speech-recognition') ?? null,
+  );
+
+  protected readonly speechIsUpdate = computed(() =>
+    isUpdateRequirement(this.speechRequirement()),
+  );
+
+  protected readonly speechIsReuseChecking = computed(() =>
+    isReuseCheckActive(
+      this.speechRequirement(),
+      this.features.installationFor('speech-recognition'),
+    ),
+  );
+
+  private readonly speechUpdateHint = computed(() => {
+    const requirement = this.speechRequirement();
+    if (!requirement) return null;
+    return installableSizeText(
+      requirement,
+      formatApproximateBytes(requirement.downloadBytes),
+      this.m(),
+    );
+  });
+
+  protected readonly installPanelTitle = computed(() => {
+    if (this.speechIsReuseChecking()) return this.m().installProgressChecking;
+    if (this.speechIsUpdate()) return this.m().asrUpdateTitle;
+    return this.m().asrInstallTitle;
+  });
+
+  protected readonly installPanelHint = computed(() => {
+    if (this.speechIsReuseChecking()) return this.m().asrCheckingHint;
+    if (this.speechIsUpdate()) return this.m().asrUpdateHint;
+    return this.m().asrInstallHint;
+  });
+
+  protected readonly emptyQueueHint = computed(() => {
+    if (this.queue.speechReady()) return this.m().asrEmptyHintReady;
+    if (this.speechIsReuseChecking()) return this.m().asrEmptyHintChecking;
+    if (this.speechIsUpdate()) return this.m().asrEmptyHintUpdate;
+    return this.m().asrEmptyHintInstall;
+  });
+
+  protected speakerInstallation() {
+    return this.features.installationFor('speaker-diarization');
+  }
+
+  protected readonly speakerInstall = computed(() => {
+    const base = this.queue.optionalSpeakerInstall();
+    if (!base) return null;
+    const requirement =
+      this.features
+        .requirements()
+        .find((candidate) => candidate.requirementId === 'speaker-diarization') ??
+      null;
+    const installation = this.speakerInstallation();
+    if (isReuseCheckActive(requirement, installation)) {
+      return {
+        installing: true,
+        checking: true,
+        label: this.m().installProgressChecking,
+        sizeText: null as string | null,
+        ariaLabel: null as string | null,
+      };
+    }
+    if (!base.installing && requirement && isUpdateRequirement(requirement)) {
+      return {
+        installing: false,
+        checking: false,
+        label: this.m().offerUpdate,
+        sizeText: installableSizeText(
+          requirement,
+          formatApproximateBytes(requirement.downloadBytes),
+          this.m(),
+        ),
+        ariaLabel: this.m().asrUpdateSpeakers as string | null,
+      };
+    }
+    return {
+      ...base,
+      checking: false,
+      sizeText: null as string | null,
+      ariaLabel: null as string | null,
+    };
+  });
+
+  protected rowRequirement(
+    row: Pick<AsrQueueView, 'needsInstall' | 'installPercent'>,
+  ): RowRequirementState {
+    return describeRowRequirement({
+      needsInstall: row.needsInstall,
+      installPercent: row.installPercent,
+      isReuseChecking: this.speechIsReuseChecking(),
+      isUpdate: this.speechIsUpdate(),
+      updateHint: this.speechUpdateHint(),
+      installProgressLabel: `${row.installPercent ?? 0}%`,
+      fallbackHint: this.m().asrInstallTitle,
+      installButtonLabel: this.m().offerInstall,
+      messages: this.m(),
+    });
+  }
+
+  protected rowInstallAriaLabel(fileName: string): string {
+    return this.speechIsUpdate()
+      ? this.m().asrUpdateNamed(fileName)
+      : this.m().asrInstallNamed(fileName);
   }
 
   protected onLanguageChange(event: Event): void {

@@ -21,6 +21,13 @@ import {
   type CaptureUserStatus,
 } from '../services/capture-user-status';
 import { formatApproximateBytes } from '../services/desktop-formatting.service';
+import {
+  describeRowRequirement,
+  installableSizeText,
+  isReuseCheckActive,
+  isUpdateRequirement,
+  type RowRequirementState,
+} from '../services/recognition-requirements';
 import { OcrQueueStore } from '../services/ocr-queue.store';
 import { RecognitionFeaturesStore } from '../services/recognition-features.store';
 
@@ -109,6 +116,78 @@ export class OcrPage {
   protected readonly ocrReady = computed(() =>
     this.features.isFeatureReady('ocr'),
   );
+
+  private readonly textRecognitionRequirement = computed(
+    () =>
+      this.features
+        .requirements()
+        .find((item) => item.requirementId === 'text-recognition') ?? null,
+  );
+
+  protected readonly ocrIsUpdate = computed(() =>
+    isUpdateRequirement(this.textRecognitionRequirement()),
+  );
+
+  protected readonly ocrIsReuseChecking = computed(() =>
+    isReuseCheckActive(
+      this.textRecognitionRequirement(),
+      this.features.installationFor?.('text-recognition') ?? null,
+    ),
+  );
+
+  protected readonly ocrUpdateHint = computed(() => {
+    const requirement = this.textRecognitionRequirement();
+    if (!requirement) return null;
+    return installableSizeText(
+      requirement,
+      formatApproximateBytes(requirement.downloadBytes),
+      this.m(),
+    );
+  });
+
+  protected readonly dropzoneHint = computed(() => {
+    if (this.ocrReady()) return this.m().ocrDropSupported;
+    if (this.ocrIsReuseChecking()) return this.m().installProgressChecking;
+    if (this.ocrIsUpdate()) {
+      return this.ocrUpdateHint() ?? this.m().ocrDropNotInstalledHint;
+    }
+    return this.m().ocrDropNotInstalledHint;
+  });
+
+  protected readonly canCancelActiveInstall = computed(() => {
+    const running = this.activeRunningInstallation();
+    if (!running) return false;
+    const requirement = this.features
+      .requirements()
+      .find((item) => item.requirementId === running.requirementId);
+    return !isReuseCheckActive(requirement, running);
+  });
+
+  protected rowRequirement(row: {
+    readonly needsInstall: boolean;
+    readonly installPercent: number | null;
+  }): RowRequirementState {
+    const size = this.queue.ocrSizeLabel();
+    return describeRowRequirement({
+      needsInstall: row.needsInstall,
+      installPercent: row.installPercent,
+      isReuseChecking: this.ocrIsReuseChecking(),
+      isUpdate: this.ocrIsUpdate(),
+      updateHint: this.ocrUpdateHint(),
+      installProgressLabel: this.queue.ocrInstallLabel(),
+      fallbackHint: this.m().ocrNeedsRequirement(size),
+      installButtonLabel: size
+        ? this.m().installWithSize(size)
+        : this.m().offerInstall,
+      messages: this.m(),
+    });
+  }
+
+  protected rowInstallAriaLabel(fileName: string): string {
+    return this.ocrIsUpdate()
+      ? this.m().ocrUpdateNamed(fileName)
+      : this.m().ocrInstallNamed(fileName);
+  }
 
   protected chipClass(status: CaptureUserStatus): string {
     return captureStatusChipClasses(captureStatusChipVariant(status));

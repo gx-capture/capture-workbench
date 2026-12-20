@@ -33,6 +33,14 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   `update` with its download size, so a `reuse` never carries `downloadBytes`.
   Reusing installed engines requires 0.15.0 clients (hosts must be on the same
   minor).
+- The Workbench shows these kinds on the Engines settings page, the engine cards
+  and the text and speech recognition pages (#579). An `update` reads 有新版本 /
+  Update available, with 有新版本，需下載約 {size} / A new version is available;
+  about {size} to download, and the button 更新 / Update. A `reuse` check reads
+  正在確認引擎 / Checking the engine with its progress, offers no install or
+  cancel, and is not shown as an error; if it fails, the engine is offered as an
+  `update`. The first-use install card lists only engines that were never
+  installed. An `install` keeps the earlier wording.
 
 ### Fixed
 
