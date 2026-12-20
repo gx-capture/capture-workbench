@@ -155,9 +155,22 @@ def as_a_whole(adapter: TeaAsrAdapter, source: Path) -> dict[str, Any]:
     return {"published": rows, "results": [result]}
 
 
+def adapter_options(args: argparse.Namespace) -> dict[str, Any]:
+    """TEA-ASR-1.1's folder, from 0.15.0 the optional unit's (#274).
+
+    Passed only when given, so the same command still measures an earlier release,
+    whose speech recognition folder holds TEA-ASR-1.1 itself.
+    """
+
+    if args.high_accuracy_model_dir is None:
+        return {}
+    return {"high_accuracy_models_dir": args.high_accuracy_model_dir}
+
+
 def measure(args: argparse.Namespace) -> dict[str, Any]:
     adapter = TeaAsrAdapter(
         args.model_dir,
+        **adapter_options(args),
         model=args.model,
         prefer_gpu=True,
         allow_cpu_fallback=False,
@@ -244,6 +257,14 @@ def main() -> int:
         help="WAV with its .txt beside it.",
     )
     run.add_argument("--model-dir", type=Path, required=True)
+    run.add_argument(
+        "--high-accuracy-model-dir",
+        type=Path,
+        help=(
+            "The installed speech-recognition-high-accuracy model folder; needed for "
+            "tea-asr-1.1 from 0.15.0."
+        ),
+    )
     run.add_argument("--model", choices=("tea-asr-1.1", "tea-asr-1.1-mini"), default="tea-asr-1.1")
     run.add_argument("--path", choices=PATHS, action="append", help="Default: both.")
     run.add_argument("--output", type=Path, required=True, help="New JSON and sibling .md files.")

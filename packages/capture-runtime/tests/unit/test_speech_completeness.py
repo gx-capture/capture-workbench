@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import importlib
 import sys
 from pathlib import Path
@@ -102,3 +103,13 @@ def test_dialogue_texts_leave_out_the_speaker(tmp_path: Path) -> None:
     dialogue = tmp_path / "dialogue.txt"
     dialogue.write_bytes("A|第一句。\r\nB|第二句。\r\n".encode("utf-8-sig"))
     assert script.dialogue_texts(dialogue) == ["第一句。", "第二句。"]
+
+
+def test_tea_asr_1_1_comes_from_the_optional_unit_only_when_its_folder_is_given() -> None:
+    unit = Path("high-accuracy")
+    given = argparse.Namespace(high_accuracy_model_dir=unit)
+    absent = argparse.Namespace(high_accuracy_model_dir=None)
+
+    assert script.adapter_options(given) == {"high_accuracy_models_dir": unit}
+    # An earlier release's adapter has no such argument: none is passed.
+    assert script.adapter_options(absent) == {}
