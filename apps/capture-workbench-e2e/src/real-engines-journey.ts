@@ -85,7 +85,7 @@ const ALL_RECOGNITION_UNITS = [
 ] as const;
 // The optional TEA-ASR-1.1 unit (issue #274). The default journey leaves it out
 // and checks mini; CAPTURE_REAL_ENGINES_HIGH_ACCURACY_SPEECH=1 installs it
-// through the host and checks TEA-ASR-1.1. It has no engine row yet.
+// through the host and checks TEA-ASR-1.1.
 const HIGH_ACCURACY_SPEECH = 'speech-recognition-high-accuracy';
 const HIGH_ACCURACY_SPEECH_ENV = 'CAPTURE_REAL_ENGINES_HIGH_ACCURACY_SPEECH';
 

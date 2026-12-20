@@ -54,7 +54,7 @@ test('cached speech keeps progress through preparation and reports its installed
   assert.ok(Array.isArray(items));
   const speech = items.find(item => item.requirementId === 'speech-recognition');
   assert.equal(speech.status, 'ready');
-  assert.equal(speech.downloadBytes, 10_500_000_000);
+  assert.equal(speech.downloadBytes, 6_400_000_000);
 });
 
 test('stored GPU requirement fails permanently unless explicitly disabled', async (context) => {

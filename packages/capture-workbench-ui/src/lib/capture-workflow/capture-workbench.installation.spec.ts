@@ -179,17 +179,41 @@ describe('CaptureWorkbenchComponent', () => {
       '[data-testid="capture-runtime-requirement"][data-requirement-id="speech-recognition"]',
     ) as HTMLElement;
     expect(row.querySelector('strong')?.textContent).toContain(
-      '台灣語音轉文字（TEA-ASR 1.1）',
+      '台灣語音轉文字',
+    );
+    expect(row.querySelector('strong')?.textContent).not.toContain(
+      'TEA-ASR 1.1',
     );
     const guide = row.querySelector('[data-testid="capture-unit-guide"]')
       ?.textContent;
     expect(guide).toContain('台灣華語');
     expect(guide).toContain(
-      '兩種大小的辨識模型、對齊時間點的 Qwen3 模型與 GPU 執行環境',
+      'TEA-ASR 1.1 mini 模型、對齊時間點的 Qwen3 模型與 GPU 執行環境',
     );
     expect(guide).not.toMatch(/\d+(?:\.\d+)?\s*(?:GB|MB)/);
     expect(guide).toContain('錄音不會上傳');
     expect(row.querySelector('[data-testid="capture-download-size"]')).toBeNull();
+  });
+
+  it('provides high-accuracy speech recognition guides in zh-TW and en', async () => {
+    const { CAPTURE_UNIT_GUIDES } = await import('../i18n/unit-guides');
+    const zh = CAPTURE_UNIT_GUIDES['zh-TW']['speech-recognition-high-accuracy'];
+    const en = CAPTURE_UNIT_GUIDES.en['speech-recognition-high-accuracy'];
+    expect(zh).toBeDefined();
+    expect(zh?.name).toContain('高準確度語音辨識');
+    expect(zh?.hardware).toContain('GPU');
+    expect(zh?.download).toContain('TEA-ASR 1.1');
+    expect(zh?.license).toContain('MIT');
+    expect(zh?.license).toContain('Apache-2.0');
+    expect(zh?.license).toContain('錄音不會上傳');
+
+    expect(en).toBeDefined();
+    expect(en?.name).toContain('High-accuracy speech recognition');
+    expect(en?.hardware).toContain('GPU');
+    expect(en?.download).toContain('TEA-ASR 1.1');
+    expect(en?.license).toContain('MIT');
+    expect(en?.license).toContain('Apache-2.0');
+    expect(en?.license).toContain('never uploaded');
   });
 
   it('shows each listed unit size from downloadBytes and none when it is missing or zero', async () => {

@@ -18,6 +18,14 @@ import { AsrQueueStore } from '../services/asr-queue.store';
 import { formatApproximateBytes } from '../services/desktop-formatting.service';
 import { RecognitionFeaturesStore } from '../services/recognition-features.store';
 import {
+  highAccuracyUnitLabels,
+  optionalUnitOffer,
+  speakerUnitLabels,
+  type OptionalUnitInstall,
+  type OptionalUnitLabels,
+  type OptionalUnitOffer,
+} from '../services/optional-unit-offer';
+import {
   describeRowRequirement,
   installableSizeText,
   isReuseCheckActive,
@@ -92,44 +100,43 @@ export class AsrPage {
     return this.features.installationFor('speaker-diarization');
   }
 
-  protected readonly speakerInstall = computed(() => {
-    const base = this.queue.optionalSpeakerInstall();
+  protected readonly speakerInstall = computed(() =>
+    this.unitOffer(
+      this.queue.optionalSpeakerInstall(),
+      'speaker-diarization',
+      speakerUnitLabels(this.m()),
+    ),
+  );
+
+  protected highAccuracyInstallation() {
+    return this.features.installationFor('speech-recognition-high-accuracy');
+  }
+
+  protected readonly highAccuracyInstall = computed(() =>
+    this.unitOffer(
+      this.queue.optionalHighAccuracyInstall(),
+      'speech-recognition-high-accuracy',
+      highAccuracyUnitLabels(this.m()),
+    ),
+  );
+
+  private unitOffer(
+    base: OptionalUnitInstall | null,
+    requirementId: 'speaker-diarization' | 'speech-recognition-high-accuracy',
+    labels: OptionalUnitLabels,
+  ): OptionalUnitOffer | null {
     if (!base) return null;
     const requirement =
       this.features
         .requirements()
-        .find((candidate) => candidate.requirementId === 'speaker-diarization') ??
-      null;
-    const installation = this.speakerInstallation();
-    if (isReuseCheckActive(requirement, installation)) {
-      return {
-        installing: true,
-        checking: true,
-        label: this.m().installProgressChecking,
-        sizeText: null as string | null,
-        ariaLabel: null as string | null,
-      };
-    }
-    if (!base.installing && requirement && isUpdateRequirement(requirement)) {
-      return {
-        installing: false,
-        checking: false,
-        label: this.m().asrUpdateSpeakers,
-        sizeText: installableSizeText(
-          requirement,
-          formatApproximateBytes(requirement.downloadBytes),
-          this.m(),
-        ),
-        ariaLabel: this.m().asrUpdateSpeakers as string | null,
-      };
-    }
-    return {
-      ...base,
-      checking: false,
-      sizeText: null as string | null,
-      ariaLabel: null as string | null,
-    };
-  });
+        .find((candidate) => candidate.requirementId === requirementId) ?? null;
+    return optionalUnitOffer(
+      base,
+      { requirement, installation: this.features.installationFor(requirementId) },
+      labels,
+      this.m(),
+    );
+  }
 
   protected rowRequirement(
     row: Pick<AsrQueueView, 'needsInstall' | 'installPercent'>,

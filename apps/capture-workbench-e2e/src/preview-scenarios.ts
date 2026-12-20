@@ -25,9 +25,24 @@ const DEFAULT_INSTALL_TIMELINE = {
 function scenarioRequirements(status: string): readonly Record<string, unknown>[] {
   return [
     fakeRequirement('text-recognition', 'Text recognition', status, 296_000_000),
-    fakeRequirement('speech-recognition', '本機語音轉文字', status, 10_500_000_000),
+    fakeRequirement('speech-recognition', '本機語音轉文字', status, 6_400_000_000),
     fakeRequirement('speaker-diarization', '說話者辨識', status, 714_000_000),
   ];
+}
+
+// The optional TEA-ASR-1.1 unit as the runtime lists it: no detail unless it says why
+// the unit is not used or not offered.
+function highAccuracySpeechRequirement(
+  status: string,
+  fields: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  return {
+    ...fakeRequirement('speech-recognition-high-accuracy', 'High-accuracy speech recognition', status),
+    requiredFor: ['recording'],
+    optional: true,
+    detail: null,
+    ...fields,
+  };
 }
 
 export const PREVIEW_SCENARIOS: Readonly<Record<string, PreviewScenario>> = {
@@ -68,6 +83,55 @@ export const PREVIEW_SCENARIOS: Readonly<Record<string, PreviewScenario>> = {
       ocrJourney: true,
       installTimeline: DEFAULT_INSTALL_TIMELINE,
     },
+  },
+  'high-accuracy-speech-installable': {
+    label: '高準確度語音辨識（可安裝）',
+    description: '具備 CUDA GPU，語音辨識（GPU 版，預設 mini 模型）已安裝。錄音轉逐字稿頁提供選用的高準確度語音辨識（約 4.1 GB），按下後顯示準備、下載與安裝進度；錄音不需要等它。',
+    path: '/asr',
+    requirements: [
+      ...scenarioRequirements('ready'),
+      highAccuracySpeechRequirement('installable', { installKind: 'install', downloadBytes: 4_090_000_000 }),
+    ],
+    options: { cudaAvailable: true, installTimeline: DEFAULT_INSTALL_TIMELINE },
+  },
+  'high-accuracy-speech-reuse': {
+    label: '高準確度語音辨識（沿用確認）',
+    description: '應用程式更新後，執行環境正在確認已安裝的高準確度語音辨識可否沿用：顯示「正在確認引擎」與進度，不提供安裝、取消或重試，完成後轉為已安裝。',
+    path: '/asr',
+    requirements: [
+      ...scenarioRequirements('ready'),
+      highAccuracySpeechRequirement('installable', { installKind: 'reuse', downloadBytes: null }),
+    ],
+    options: {
+      cudaAvailable: true,
+      installTimeline: DEFAULT_INSTALL_TIMELINE,
+      initialRunningInstallations: [
+        {
+          installationId: 'inst-reuse-high-accuracy',
+          requirementId: 'speech-recognition-high-accuracy',
+          status: 'running',
+          installKind: 'reuse',
+          progress: 0.25,
+          downloadBytes: null,
+          downloadedBytes: null,
+          createdAt: '2026-12-20T00:00:00Z',
+          updatedAt: '2026-12-20T00:00:00Z',
+        },
+      ],
+    },
+  },
+  'high-accuracy-speech-unavailable': {
+    label: '高準確度語音辨識（CPU 版不提供）',
+    description: '沒有 NVIDIA 驅動程式，語音辨識是 CPU 版。錄音轉逐字稿頁不提供高準確度語音辨識；設定的引擎頁列出它「無法安裝」並說明原因，沒有操作按鈕。',
+    path: '/asr',
+    requirements: [
+      ...scenarioRequirements('ready'),
+      highAccuracySpeechRequirement('unavailable', {
+        downloadBytes: null,
+        detail: 'The high-accuracy speech model runs only with the cuda speech recognition content; this computer uses the cpu content.',
+      }),
+    ],
+    options: { cudaAvailable: false, installTimeline: DEFAULT_INSTALL_TIMELINE },
   },
   'cached-speech': {
     label: '從快取安裝語音辨識',

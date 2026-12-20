@@ -150,6 +150,59 @@
         }
       </div>
 
+      @if (highAccuracyInstall(); as highAccuracy) {
+        <div
+          class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-3.5"
+          data-testid="asr-optional-high-accuracy"
+        >
+          <p
+            id="asr-high-accuracy-purpose"
+            class="min-w-60 flex-1 text-xs text-muted-foreground"
+            data-testid="asr-high-accuracy-purpose"
+          >
+            {{ m().requirementPurpose['speech-recognition-high-accuracy'] }}
+          </p>
+          @if (highAccuracy.checking) {
+            <app-install-progress
+              [installation]="highAccuracyInstallation()"
+              [checking]="true"
+              [retrying]="features.isProgressUnavailable('speech-recognition-high-accuracy')"
+            />
+          } @else if (highAccuracy.installing) {
+            <span
+              class="text-xs text-muted-foreground"
+              aria-live="polite"
+              data-testid="asr-high-accuracy-progress"
+            >
+              {{ highAccuracy.label }}
+            </span>
+            @if (features.isProgressUnavailable('speech-recognition-high-accuracy')) {
+              <span class="text-xs text-muted-foreground" data-testid="asr-high-accuracy-progress-retrying">
+                {{ m().installProgressRetrying }}
+              </span>
+            }
+          } @else {
+            @if (highAccuracy.sizeText) {
+              <span class="text-xs text-muted-foreground" data-testid="asr-high-accuracy-update-hint">
+                {{ highAccuracy.sizeText }}
+              </span>
+            }
+            <button
+              hlmBtn
+              variant="outline"
+              size="sm"
+              type="button"
+              data-testid="asr-install-high-accuracy"
+              aria-describedby="asr-high-accuracy-purpose"
+              [attr.aria-label]="highAccuracy.ariaLabel"
+              (click)="queue.installHighAccuracy()"
+            >
+              {{ highAccuracy.label }}
+            </button>
+          }
+        </div>
+      }
+
       @if (queue.spokenLanguage() === 'zh') {
         <div class="flex min-w-0 flex-col gap-2">
           <label for="asr-terms" class="text-sm text-secondary-foreground">{{ m().asrTerms }}</label>

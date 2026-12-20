@@ -303,6 +303,7 @@ export function checkpointScreenshotMasks(page: Page) {
     page.locator('[data-testid^="first-run-size-"]'),
     page.getByTestId('first-run-install'),
     page.getByTestId('asr-install-speakers'),
+    page.getByTestId('asr-install-high-accuracy'),
     page.getByTestId('engine-card-size'),
     page.getByTestId('engine-card-install'),
     page.getByTestId('engine-row-size'),

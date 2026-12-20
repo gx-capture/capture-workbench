@@ -11,6 +11,10 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { catchError, concatMap, EMPTY, finalize, from, tap, toArray } from 'rxjs';
 import type {
+  CaptureRequirementId,
+  RuntimeRequirement,
+} from '@gx-capture/capture-workbench-ui';
+import type {
   DesktopCaptureOptions,
   DesktopLibraryDetail,
   DesktopLibrarySummary,
@@ -41,7 +45,12 @@ import { isFeatureReady } from './recognition-requirements';
 import { SpeechGpuSettingsStore } from './speech-gpu-settings.store';
 import { RuntimeStatusStore } from './runtime-status.store';
 import { LibraryStore } from './library.store';
-import { installationProgress, installationPercent } from './installation-progress';
+import { installationPercent } from './installation-progress';
+import {
+  highAccuracyUnitLabels,
+  optionalUnitInstall,
+  speakerUnitLabels,
+} from './optional-unit-offer';
 import { RecognitionFeaturesStore } from './recognition-features.store';
 import { selectionRejectionMessages } from './source-selection-messages';
 
@@ -106,32 +115,39 @@ export class AsrQueueStore {
   readonly speechPack = this.features.speechPack;
 
   readonly optionalSpeakerInstall = computed(() => {
-    const requirement = this.features.requirements().find(
-      (candidate) => candidate.requirementId === 'speaker-diarization',
-    );
+    const requirement = this.requirement('speaker-diarization');
     if (!requirement || requirement.status === 'ready') return null;
-    const installation = this.features.installationFor('speaker-diarization');
-    const installing = installation?.status === 'queued' || installation?.status === 'running';
-    const messages = desktopMessages();
-    const progress = installationProgress(installation);
-    return {
-      installing,
-      label: !installing
-        ? messages.asrInstallSpeakers(formatApproximateBytes(requirement.downloadBytes))
-        : progress.phase === 'preparing'
-          ? messages.asrPreparingSpeakers
-          : progress.phase === 'installing'
-            ? messages.asrFinishingSpeakers
-            : messages.asrInstallingSpeakers(progress.percent),
-    };
+    return optionalUnitInstall(
+      requirement,
+      this.features.installationFor('speaker-diarization'),
+      speakerUnitLabels(desktopMessages()),
+    );
   });
 
-  readonly speechSizeLabel = computed(() => {
-    const requirement = this.features
-      .requirements()
-      .find((candidate) => candidate.requirementId === 'speech-recognition');
-    return formatApproximateBytes(requirement?.downloadBytes);
+  /**
+   * The larger speech model, offered only while the runtime lists it as installable:
+   * it is `unavailable` on the cpu content and needs no offer once `ready`.
+   * Recordings never wait for it.
+   */
+  readonly optionalHighAccuracyInstall = computed(() => {
+    const requirement = this.requirement('speech-recognition-high-accuracy');
+    if (requirement?.status !== 'installable') return null;
+    return optionalUnitInstall(
+      requirement,
+      this.features.installationFor('speech-recognition-high-accuracy'),
+      highAccuracyUnitLabels(desktopMessages()),
+    );
   });
+
+  readonly speechSizeLabel = computed(() =>
+    formatApproximateBytes(this.requirement('speech-recognition')?.downloadBytes),
+  );
+
+  private requirement(requirementId: CaptureRequirementId): RuntimeRequirement | undefined {
+    return this.features
+      .requirements()
+      .find((candidate) => candidate.requirementId === requirementId);
+  }
 
   readonly speechInstallPercent = computed(() => {
     const installation = this.features.installationFor('speech-recognition');
@@ -300,6 +316,10 @@ export class AsrQueueStore {
 
   installSpeakers(): void {
     this.features.installRequirement('speaker-diarization');
+  }
+
+  installHighAccuracy(): void {
+    this.features.installRequirement('speech-recognition-high-accuracy');
   }
 
   /**

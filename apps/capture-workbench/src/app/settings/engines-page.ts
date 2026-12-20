@@ -20,6 +20,7 @@ import { InstallProgress } from '../engine-card/install-progress';
 import { desktopLocale, desktopMessages } from '../i18n/desktop-messages';
 import {
   captureNeedsRequirement,
+  highAccuracyNote,
   installableSizeText,
   isReuseCheckActive,
   isUpdateRequirement,
@@ -173,6 +174,11 @@ export class EnginesPage {
     return isUpdateRequirement(requirement)
       ? this.m().offerUpdate
       : this.m().installWithSize(this.sizeLabel(requirement));
+  }
+
+  /** Why an installed engine is not used, or why one is not offered. */
+  protected rowNote(requirement: RuntimeRequirement): string | null {
+    return highAccuracyNote(requirement, this.m());
   }
 
   protected requirementName(requirement: RuntimeRequirement): string {

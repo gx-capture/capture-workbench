@@ -24,6 +24,7 @@ export const FEATURE_REQUIREMENTS: Readonly<
 export const RECOGNITION_REQUIREMENTS: readonly CaptureRequirementId[] = [
   'text-recognition',
   'speech-recognition',
+  'speech-recognition-high-accuracy',
   'speaker-diarization',
   'vertical-japanese-reader',
 ];
@@ -31,10 +32,11 @@ export const RECOGNITION_REQUIREMENTS: readonly CaptureRequirementId[] = [
 export const INSTALLATION_ORDER = new Map<CaptureRequirementId, number>([
   ['text-recognition', 0],
   ['speech-recognition', 1],
-  ['speaker-diarization', 2],
-  ['vertical-japanese-reader', 3],
-  ['structuring-runtime', 4],
-  ['structuring-model', 5],
+  ['speech-recognition-high-accuracy', 2],
+  ['speaker-diarization', 3],
+  ['vertical-japanese-reader', 4],
+  ['structuring-runtime', 5],
+  ['structuring-model', 6],
 ]);
 
 /**
@@ -244,6 +246,23 @@ export function describeRowRequirement(options: {
   };
 }
 
+/**
+ * Why the high-accuracy speech unit is not used or not offered. The runtime lists it
+ * `unavailable` on the cpu speech content and, when an earlier copy is still there,
+ * `ready` with a detail: installed, removable, never used. Other rows have no note.
+ */
+export function highAccuracyNote(
+  requirement: RuntimeRequirement,
+  messages: Pick<DesktopMessages, 'highAccuracyNotUsed' | 'highAccuracyGpuOnly'>,
+): string | null {
+  if (requirement.requirementId !== 'speech-recognition-high-accuracy') return null;
+  if (requirement.status === 'unavailable') return messages.highAccuracyGpuOnly;
+  if (requirement.status === 'ready' && requirement.detail) {
+    return messages.highAccuracyNotUsed;
+  }
+  return null;
+}
+
 /** Indicates whether an active model option must be selected by the user. */
 export function modelSelectionRequired(
   options: readonly StructuringModelOption[],
@@ -260,6 +279,7 @@ export function activeModelOption(
 
 const SPEECH_CAPTURE_REQUIREMENTS = new Set<CaptureRequirementId>([
   'speech-recognition',
+  'speech-recognition-high-accuracy',
   'speaker-diarization',
 ]);
 
