@@ -1,6 +1,6 @@
 {
   "name": "@gx-capture/capture-runtime-client",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "Framework-neutral Capture Runtime client SDK and private wire codecs.",
   "contractSetSha256": "f4ce668ec67c594fd1bf8575d06344f1fbca34ca95e6f60b9fec8d1eafe0b536",
   "license": "MIT",

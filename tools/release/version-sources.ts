@@ -332,17 +332,15 @@ export function collectReleaseVersionEntries(
   fieldValues(sourceLock, 'artifactVersion').forEach((value, index) =>
     add(entries, 'Model artifact version #' + index, value),
   );
-  for (const [path, field] of [
-    [
-      'packages/capture-runtime/src/capture_runtime/assets/engine-catalog.json',
-      'runtimeVersion',
-    ],
-    [
-      'packages/capture-runtime/src/capture_runtime/assets/ocr-profile.json',
-      'releaseVersion',
-    ],
-  ] as const)
-    add(entries, path + ':' + field, json(root, path)[field]);
+  // The OCR profile records no release version since the 0.15.0 model-source
+  // snapshot (#579, D6), so a version bump leaves it unchanged.
+  const catalogPath =
+    'packages/capture-runtime/src/capture_runtime/assets/engine-catalog.json';
+  add(
+    entries,
+    catalogPath + ':runtimeVersion',
+    json(root, catalogPath).runtimeVersion,
+  );
   for (const [path, expression] of [
     [
       'packages/capture-runtime-client/src/private/generated-contracts.ts',
@@ -736,15 +734,6 @@ function addReleaseSourceEntries(
     'packages/capture-runtime/src/capture_runtime/assets/ocr-profile.json';
   addExpectedJson(
     entries,
-    'release.ocr-profile',
-    'release',
-    root,
-    profilePath,
-    'releaseVersion',
-    loadReleaseIntent(root).releaseVersion,
-  );
-  addExpectedJson(
-    entries,
     'ocr-profile.version',
     'tooling',
     root,
@@ -861,8 +850,7 @@ function addProjectionEntries(entries: InventoryEntry[], root: string): void {
     'packages/capture-runtime-client-python/src/capture_runtime_client/private/generated_models.py';
   const generatedPythonContent = text(root, generatedPythonPath);
   if (
-    matchCount(generatedPythonContent, /^class CaptureOcrProjection\b/gmu) !==
-    1
+    matchCount(generatedPythonContent, /^class CaptureOcrProjection\b/gmu) !== 1
   )
     throw new Error(
       `duplicate projection declaration in ${generatedPythonPath}.`,
@@ -1148,7 +1136,6 @@ function addChannelIdentityEntries(
     /fetch\(\s*`([^`]+)`/u,
     EXPECTED_PYPI_METADATA_URL,
   );
-
 
   addExpectedMatch(
     entries,

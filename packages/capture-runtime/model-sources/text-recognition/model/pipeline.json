@@ -96,7 +96,6 @@
       "pdf": "pdfium"
     }
   },
-  "releaseVersion": "0.14.1",
   "schemaVersion": "3",
   "verticalReader": {
     "artifacts": [

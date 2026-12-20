@@ -90,7 +90,9 @@ $env:PYTHONPATH = 'src'
 $python = '.venv-speech-recognition/Scripts/python.exe'
 & $python scripts/speech_completeness.py mix --audio-dir ../../tmp/parts --recording ../../tmp/long.wav --seed 11
 & $python scripts/speech_completeness.py measure --recording ../../tmp/long.wav `
-  --model-dir "<installed speech-recognition model directory>" --output ../../tmp/long-today.json
+  --model-dir "<installed speech-recognition model directory>" `
+  --high-accuracy-model-dir "<installed speech-recognition-high-accuracy model directory>" `
+  --output ../../tmp/long-today.json
 ```
 
-To measure an earlier release, put its `src` (for example from `git archive v0.14.0 packages/capture-runtime/src`) in `PYTHONPATH` and run the same command. Both the JSON output path and its Markdown sibling must be new. The JSON holds each window’s recognized sentences and the session’s rows before publication, so a missing passage can be traced through the join. It therefore holds the transcript: keep the output of a private recording on the machine. A recording of 14 minutes takes about four minutes on an RTX 4060 Laptop GPU.
+From 0.15.0 TEA-ASR-1.1 is the optional unit `speech-recognition-high-accuracy` (#274), so `tea-asr-1.1` needs `--high-accuracy-model-dir`. To measure an earlier release, put its `src` (for example from `git archive v0.14.1 packages/capture-runtime/src`) in `PYTHONPATH` and run the same command without that option, with a `--model-dir` that holds TEA-ASR-1.1 beside mini and the aligner, as the speech recognition folder did before 0.15.0. Both the JSON output path and its Markdown sibling must be new. The JSON holds each window’s recognized sentences and the session’s rows before publication, so a missing passage can be traced through the join. It therefore holds the transcript: keep the output of a private recording on the machine. A recording of 14 minutes takes about four minutes on an RTX 4060 Laptop GPU.
