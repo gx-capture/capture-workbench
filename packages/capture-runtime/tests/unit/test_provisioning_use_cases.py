@@ -21,10 +21,10 @@ from capture_runtime.provisioning.application.use_cases import (
 async def test_install_requirement_use_case() -> None:
     mock_service = MagicMock()
     mock_job = MagicMock(spec=RuntimeInstallation)
-    mock_service.create.return_value = mock_job
+    mock_service.create = AsyncMock(return_value=mock_job)
 
     use_case = InstallRequirement(mock_service)
-    result = use_case.execute(
+    result = await use_case.execute(
         idempotency_key="key-1",
         request_fingerprint="fp-1",
         requirement_id="req-1",

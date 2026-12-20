@@ -121,7 +121,6 @@ from ._engine_model_units import (
     commit_model_unit_reuse,
     install_model_unit,
     model_unit_install_kind,
-    model_unit_names_delivery,
     model_unit_snapshot,
     model_unit_state,
     requirement_model_dir,
@@ -544,25 +543,6 @@ class EngineInstallationManager:
             )
         return chosen
 
-    def install_kind(self, requirement_id: str) -> RuntimeInstallKind | None:
-        """What installing does now, or None when nothing installable is published."""
-
-        try:
-            requirement = self.requirement(requirement_id)
-            delivery = self.install_delivery(requirement)
-        except (EngineCatalogError, EngineInstallationError):
-            return None
-        root = self._requirement_root(requirement_id)
-        if delivery.model_only:
-            if model_unit_names_delivery(root, requirement):
-                return None
-        else:
-            state = self._read_active_state(requirement_id)
-            if state is not None and state_names_delivery(state, delivery):
-                # Installed; or damaged, which installing repairs in place.
-                return None
-        return self.install_kind_for(delivery)
-
     def install_kind_for(self, delivery: EngineDelivery) -> RuntimeInstallKind:
         """Install, update or reuse of a complete delivery; reads records, hashes nothing."""
 
@@ -852,9 +832,15 @@ class EngineInstallationManager:
                 if await _file_operation(self.is_installed, requirement_id):
                     report_progress(1)
                     return
+                delivery = self.install_delivery(requirement)
+                # Decided again under the lock: an uninstall that ran while this
+                # reuse waited leaves nothing to reuse, which is no failure.
+                if self.install_kind_for(delivery) == RuntimeInstallKind.INSTALL:
+                    report_progress(1)
+                    return
                 if not await self._reuse_locked(
                     requirement,
-                    self.install_delivery(requirement),
+                    delivery,
                     cancel_event=cancel_event,
                     report_progress=report_progress,
                 ):

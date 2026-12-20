@@ -251,7 +251,7 @@ async def _test_engine_installation_failure_preserves_safe_runtime_message(tmp_p
     )
     repository.initialize()
     service = InstallationService(repository, installer=FailingInstaller(), clock=SystemClock())
-    job = service.create(
+    job = await service.create(
         idempotency_key="failure-key",
         request_fingerprint="failure-fingerprint",
         requirement_id="text-recognition",
@@ -304,12 +304,12 @@ async def _test_dependency_installations_are_serialized(tmp_path: Path) -> None:
     installer = RecordingInstaller()
     service = InstallationService(repository, installer=installer, clock=SystemClock())
 
-    ocr = service.create(
+    ocr = await service.create(
         idempotency_key="ocr-key",
         request_fingerprint="ocr-fingerprint",
         requirement_id="text-recognition",
     )
-    speech = service.create(
+    speech = await service.create(
         idempotency_key="speech-key",
         request_fingerprint="speech-fingerprint",
         requirement_id="speech-recognition",
@@ -339,7 +339,7 @@ async def _test_installation_reports_downloaded_bytes(tmp_path: Path) -> None:
     repository.initialize()
     installer = DownloadingInstaller()
     service = InstallationService(repository, installer=installer, clock=SystemClock())
-    job = service.create(
+    job = await service.create(
         idempotency_key="speech-key",
         request_fingerprint="speech-fingerprint",
         requirement_id="speech-recognition",
@@ -475,7 +475,7 @@ async def _test_uninstall_waits_for_another_installation(tmp_path: Path) -> None
         installer=installer,
         clock=SystemClock(),
     )
-    job = service.create(
+    job = await service.create(
         idempotency_key="other-install",
         request_fingerprint="other-install",
         requirement_id="speech-recognition",

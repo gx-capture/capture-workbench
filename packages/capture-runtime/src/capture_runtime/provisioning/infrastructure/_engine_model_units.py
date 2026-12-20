@@ -437,13 +437,6 @@ def commit_model_unit_reuse(root: Path, reuse: ModelUnitReuse, stop: asyncio.Eve
     )
 
 
-def model_unit_names_delivery(root: Path, requirement: EngineRequirementDescriptor) -> bool:
-    """Whether the state is the one installing this delivery writes; reads no model file."""
-
-    state = _read_state(root)
-    return state is not None and _names_delivery(state, requirement)
-
-
 __all__ = [
     "ModelUnitSnapshot",
     "active_model_unit_dir",
@@ -452,7 +445,6 @@ __all__ = [
     "ModelUnitReuse",
     "commit_model_unit_reuse",
     "model_unit_install_kind",
-    "model_unit_names_delivery",
     "model_unit_state",
     "requirement_model_dir",
     "remove_inactive_model_unit_versions",

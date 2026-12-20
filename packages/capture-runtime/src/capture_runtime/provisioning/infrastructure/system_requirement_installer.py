@@ -77,6 +77,15 @@ _ENGINE_UNIT_IDS = frozenset(
 )
 
 
+# Each runtime-catalog engine: display name, the capture kinds that need it, optional.
+_ENGINE_ROWS: dict[str, tuple[str, list[str], bool]] = {
+    TEXT_RECOGNITION_REQUIREMENT_ID: ("Text recognition", ["pdf", "image"], False),
+    SPEECH_RECOGNITION_REQUIREMENT_ID: ("Speech recognition", ["recording"], True),
+    DIARIZATION_REQUIREMENT_ID: ("Speaker identification", ["recording"], True),
+    VERTICAL_READER_REQUIREMENT_ID: ("Vertical Japanese reader", ["pdf", "image"], True),
+}
+
+
 def _validate_enabled_requirements(requirement_ids: Collection[str] | None) -> None:
     if requirement_ids is not None and "windowsml-ocr" in requirement_ids:
         raise ValueError("windowsml-ocr is retired; use text-recognition")
@@ -121,95 +130,84 @@ class SystemRequirementInstaller:
         def is_enabled(requirement_id: str) -> bool:
             return effective_requirement_ids is None or requirement_id in effective_requirement_ids
 
-        requirements: list[RuntimeRequirement] = []
-        for requirement_id, display_name, required_for, optional in (
-            (TEXT_RECOGNITION_REQUIREMENT_ID, "Text recognition", ["pdf", "image"], False),
-            (
-                SPEECH_RECOGNITION_REQUIREMENT_ID,
-                "Speech recognition",
-                ["recording"],
-                True,
-            ),
-            (
-                DIARIZATION_REQUIREMENT_ID,
-                "Speaker identification",
-                ["recording"],
-                True,
-            ),
-            (
-                VERTICAL_READER_REQUIREMENT_ID,
-                "Vertical Japanese reader",
-                ["pdf", "image"],
-                True,
-            ),
-        ):
-            if not is_enabled(requirement_id):
-                continue
-            install_kind: RuntimeInstallKind | None = None
-            delivery: EngineRequirementDescriptor | EngineContentDescriptor | None
-            try:
-                if self._engine_manager is None:
-                    raise EngineCatalogError("engine manager is unavailable")
-                descriptor = self._engine_manager.requirement(requirement_id)
-                if descriptor.contents:
-                    status, artifact, download_bytes, detail, delivery = (
-                        self._listed_content_requirement(
-                            self._engine_manager, requirement_id, descriptor
-                        )
-                    )
-                else:
-                    active = self._engine_manager.is_installed(requirement_id) or None
-                    worker = (
-                        descriptor.worker_artifact()
-                        if descriptor.complete and not descriptor.model_only
-                        else None
-                    )
-                    artifact = _artifact_descriptor(worker) if worker is not None else None
-                    download_bytes = self._listed_download_bytes(
-                        self._engine_manager, descriptor, installed=active is not None
-                    )
-                    status = (
-                        RuntimeRequirementStatus.READY
-                        if active is not None
-                        else RuntimeRequirementStatus.INSTALLABLE
-                        if descriptor.complete
-                        else RuntimeRequirementStatus.UNAVAILABLE
-                    )
-                    detail = (
-                        None
-                        if active is not None
-                        else descriptor.unavailable_reason
-                        if not descriptor.complete
-                        else "Pinned worker and direct model files are available for installation."
-                    )
-                    delivery = descriptor
-                if status == RuntimeRequirementStatus.INSTALLABLE and delivery is not None:
-                    install_kind, download_bytes, detail = _offer(
-                        self._engine_manager.install_kind_for(delivery), download_bytes, detail
-                    )
-            except EngineCatalogError:
-                status = RuntimeRequirementStatus.UNAVAILABLE
-                artifact = None
-                download_bytes = None
-                detail = "No downloadable model is published for this runtime release."
-            requirements.append(
-                RuntimeRequirement(
-                    requirement_id=requirement_id,
-                    kind=requirement_id,
-                    display_name=display_name,
-                    status=status,
-                    required_for=required_for,
-                    install_strategy="runtime-catalog",
-                    optional=optional,
-                    detail=detail,
-                    artifact=artifact,
-                    download_bytes=download_bytes,
-                    install_kind=install_kind,
-                )
-            )
-
+        requirements = [
+            self._engine_requirement(requirement_id)
+            for requirement_id in _ENGINE_ROWS
+            if is_enabled(requirement_id)
+        ]
         requirements.extend(self._structuring.requirements(effective_requirement_ids))
         return requirements
+
+    def _engine_requirement(self, requirement_id: str) -> RuntimeRequirement:
+        """One engine's row. It alone decides status, size and install kind."""
+
+        display_name, required_for, optional = _ENGINE_ROWS[requirement_id]
+        install_kind: RuntimeInstallKind | None = None
+        delivery: EngineRequirementDescriptor | EngineContentDescriptor | None
+        try:
+            if self._engine_manager is None:
+                raise EngineCatalogError("engine manager is unavailable")
+            descriptor = self._engine_manager.requirement(requirement_id)
+            if descriptor.contents:
+                status, artifact, download_bytes, detail, delivery = (
+                    self._listed_content_requirement(
+                        self._engine_manager, requirement_id, descriptor
+                    )
+                )
+            else:
+                status, artifact, download_bytes, detail = self._listed_plain_requirement(
+                    self._engine_manager, descriptor
+                )
+                delivery = descriptor
+            if status == RuntimeRequirementStatus.INSTALLABLE and delivery is not None:
+                install_kind, download_bytes, detail = _offer(
+                    self._engine_manager.install_kind_for(delivery), download_bytes, detail
+                )
+        except EngineCatalogError:
+            status = RuntimeRequirementStatus.UNAVAILABLE
+            artifact = None
+            download_bytes = None
+            detail = "No downloadable model is published for this runtime release."
+        return RuntimeRequirement(
+            requirement_id=requirement_id,
+            kind=requirement_id,
+            display_name=display_name,
+            status=status,
+            required_for=list(required_for),
+            install_strategy="runtime-catalog",
+            optional=optional,
+            detail=detail,
+            artifact=artifact,
+            download_bytes=download_bytes,
+            install_kind=install_kind,
+        )
+
+    def _listed_plain_requirement(
+        self,
+        manager: EngineInstallationManager,
+        descriptor: EngineRequirementDescriptor,
+    ) -> tuple[RuntimeRequirementStatus, RuntimeArtifactDescriptor | None, int | None, str | None]:
+        """Status, artifact, size and detail of a requirement without contents."""
+
+        installed = manager.is_installed(descriptor.requirement_id)
+        worker = (
+            descriptor.worker_artifact()
+            if descriptor.complete and not descriptor.model_only
+            else None
+        )
+        if installed:
+            status, detail = RuntimeRequirementStatus.READY, None
+        elif descriptor.complete:
+            status = RuntimeRequirementStatus.INSTALLABLE
+            detail = "Pinned worker and direct model files are available for installation."
+        else:
+            status, detail = RuntimeRequirementStatus.UNAVAILABLE, descriptor.unavailable_reason
+        return (
+            status,
+            _artifact_descriptor(worker) if worker is not None else None,
+            self._listed_download_bytes(manager, descriptor, installed=installed),
+            detail,
+        )
 
     def _listed_download_bytes(
         self,
@@ -346,11 +344,15 @@ class SystemRequirementInstaller:
         )
 
     def install_kind(self, requirement_id: str) -> RuntimeInstallKind | None:
-        """What installing does now; None for requirements this runtime does not install itself."""
+        """The install kind the requirement lists now; None unless it is an installable engine.
 
-        if self._engine_manager is None or requirement_id not in _ENGINE_UNIT_IDS:
+        Reads what listing reads, so it can verify an installed engine: call it
+        off the event loop.
+        """
+
+        if requirement_id not in _ENGINE_ROWS:
             return None
-        return self._engine_manager.install_kind(requirement_id)
+        return self._engine_requirement(requirement_id).install_kind
 
     def is_uninstallable(self, requirement_id: str) -> bool:
         return self._engine_manager is not None and requirement_id in _ENGINE_UNIT_IDS

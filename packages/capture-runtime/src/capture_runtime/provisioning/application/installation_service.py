@@ -162,19 +162,30 @@ class InstallationService:
         self._install_lock = asyncio.Lock()
         self._reuse_scan: asyncio.Task[None] | None = None
 
-    def create(
+    async def create(
         self, *, idempotency_key: str, request_fingerprint: str, requirement_id: str
     ) -> RuntimeInstallation:
         """Start an installation, or answer with the reuse already checking the same engine.
 
         A reuse never downloads: when the files do not match it fails, and the
         requirement is then an update whose size the host shows before it asks.
+        The key is checked first and bound to the job that answers, so a retry
+        gets the same job and a key used for another request is a conflict.
         """
 
+        key = {
+            "idempotency_key": idempotency_key,
+            "request_fingerprint": request_fingerprint,
+            "requirement_id": requirement_id,
+        }
+        known = self.repository.find(**key)
+        if known is not None:
+            return known.job
+        # Listing can verify an installed engine, so the kind is read off the loop.
+        install_kind = await asyncio.to_thread(self.installer.install_kind, requirement_id)
         checking = self._active_reuse(requirement_id)
         if checking is not None:
-            return checking
-        install_kind = self.installer.install_kind(requirement_id)
+            return self.repository.bind(**key, installation_id=checking.installation_id).job
         record, created = self.repository.create_or_get(
             idempotency_key=idempotency_key,
             request_fingerprint=request_fingerprint,
@@ -227,13 +238,14 @@ class InstallationService:
             _LOGGER.warning("Installed engines could not be listed for reuse", exc_info=True)
             return
         for item in items:
-            # Asked again: the list is older than an uninstall or an install the
-            # host started while it was read.
             if (
                 item.install_kind != RuntimeInstallKind.REUSE
                 or item.requirement_id in disabled
                 or self._has_active_installation(item.requirement_id)
-                or self.installer.install_kind(item.requirement_id) != RuntimeInstallKind.REUSE
+                # Asked again: the list may be older than an uninstall or an install.
+                # A reuse that still finds nothing to reuse ends without effect.
+                or await asyncio.to_thread(self.installer.install_kind, item.requirement_id)
+                != RuntimeInstallKind.REUSE
             ):
                 continue
             record, created = self.repository.create_or_get(

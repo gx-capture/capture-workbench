@@ -125,7 +125,7 @@ sequenceDiagram
 
 `RuntimeInstallation.installKind` 在安裝作業開始時固定為當下需求的 `installKind`（結構化安裝不帶這個欄位）。整個機制不新增任何失敗代碼、需求狀態或安裝狀態。
 
-runtime 啟動時會主動為每個 `installKind` 為 `reuse` 的需求建立一筆 `installKind: "reuse"` 的安裝作業，透過一般安裝佇列每次執行一筆，並在 `GET /v2/runtime/installations` 回報 `progress`（已雜湊位元組的比例），不帶 `downloadBytes`。背景重驗進行期間，需求仍維持 `installable` 與 `installKind: "reuse"`，不算就緒；驗證完成後才轉為 `ready`。若有任一檔案雜湊不符，安裝以既有的 `installation_failed`（可重試）失敗，需求轉為 `installable`、`installKind: "update"` 並帶上應下載大小。主機自行對 `reuse` 需求送出安裝請求時，作業同樣是 `reuse`：只做相同的重驗，絕不下載，失敗時同樣讓需求轉為 `update`，由主機先顯示下載大小再請使用者決定。背景重驗進行中時，同一需求的安裝請求直接回應那筆進行中的 `reuse` 作業，不另建作業。因此 `installKind` 為 `reuse` 的需求與安裝作業都不帶 `downloadBytes`，合約與兩個客戶端都拒絕兩者同時出現。已就緒的引擎再送安裝請求時，作業不帶 `installKind`。
+runtime 啟動時會主動為每個 `installKind` 為 `reuse` 的需求建立一筆 `installKind: "reuse"` 的安裝作業，透過一般安裝佇列每次執行一筆，並在 `GET /v2/runtime/installations` 回報 `progress`（已雜湊位元組的比例），不帶 `downloadBytes`。背景重驗進行期間，需求仍維持 `installable` 與 `installKind: "reuse"`，不算就緒；驗證完成後才轉為 `ready`。若有任一檔案雜湊不符，安裝以既有的 `installation_failed`（可重試）失敗，需求轉為 `installable`、`installKind: "update"` 並帶上應下載大小。主機自行對 `reuse` 需求送出安裝請求時，作業同樣是 `reuse`：只做相同的重驗，絕不下載，失敗時同樣讓需求轉為 `update`，由主機先顯示下載大小再請使用者決定。背景重驗進行中時，同一需求的安裝請求直接回應那筆進行中的 `reuse` 作業，不另建作業；請求的冪等金鑰綁定到那筆作業，重送同一請求仍得到它，金鑰用於其他請求則是 409 `idempotency_conflict`。`reuse` 作業取得安裝鎖後再判斷一次：若等待期間需求已被移除，作業結束且不做任何事，不算失敗。安裝作業與需求清單的 `installKind` 由同一個函式決定。因此 `installKind` 為 `reuse` 的需求與安裝作業都不帶 `downloadBytes`，合約與兩個客戶端都拒絕兩者同時出現。已就緒的引擎再送安裝請求時，作業不帶 `installKind`。
 
 離線時，`reuse` 不需要網路連線即可完成；內容已改變的引擎則維持 `installable` / `update` 與其下載大小，在沒有連線時執行安裝會以 `installation_io_failed` 失敗。不論是哪一種更換，舊目錄都在新版本啟用後才移除。
 

@@ -954,7 +954,7 @@ def test_installation_status_is_answered_while_the_install_extracts_or_verifies(
 
         monkeypatch.setattr(module, step, hold_first_call)
         settings = settings_factory()
-        app = create_app(settings, installer=manager)  # type: ignore[arg-type]
+        app = create_app(settings, installer=_requirements_installer(manager, requirement_id))  # type: ignore[arg-type]
         async with (
             app.router.lifespan_context(app),
             httpx.AsyncClient(
@@ -1089,8 +1089,12 @@ def test_a_shutdown_stops_the_install_and_leaves_it_recoverable_a_cancel_records
             tmp_path / "jobs", clock=SystemClock(), retention_hours=24
         )
         repository.initialize()
-        service = InstallationService(repository, installer=manager, clock=SystemClock())
-        job = service.create(
+        service = InstallationService(
+            repository,
+            installer=_requirements_installer(manager, "text-recognition"),
+            clock=SystemClock(),
+        )
+        job = await service.create(
             idempotency_key="stop-while-busy",
             request_fingerprint="stop-while-busy",
             requirement_id="text-recognition",
@@ -1571,7 +1575,7 @@ def test_structuring_requirement_installation_persists_progress_and_completion(
         repository = InstallationRepository(tmp_path / "jobs", clock=clock, retention_hours=24)
         repository.initialize()
         service = InstallationService(repository, installer=installer, clock=clock)
-        job = service.create(
+        job = await service.create(
             idempotency_key="install-structuring",
             request_fingerprint="install-structuring",
             requirement_id=requirements[1].requirement_id,
@@ -3742,8 +3746,12 @@ def test_cancel_during_activation_or_cleanup_matches_disk_state(
             tmp_path / "jobs", clock=SystemClock(), retention_hours=24
         )
         repository.initialize()
-        service = InstallationService(repository, installer=manager, clock=SystemClock())
-        job = service.create(
+        service = InstallationService(
+            repository,
+            installer=_requirements_installer(manager, "text-recognition"),
+            clock=SystemClock(),
+        )
+        job = await service.create(
             idempotency_key="late-cancel",
             request_fingerprint="late-cancel",
             requirement_id="text-recognition",
@@ -3838,8 +3846,12 @@ def test_late_cancel_or_shutdown_finishes_active_unit(tmp_path, monkeypatch, uni
             tmp_path / "jobs", clock=SystemClock(), retention_hours=24
         )
         repository.initialize()
-        service = InstallationService(repository, installer=manager, clock=SystemClock())
-        job = service.create(
+        service = InstallationService(
+            repository,
+            installer=_requirements_installer(manager, requirement_id),
+            clock=SystemClock(),
+        )
+        job = await service.create(
             idempotency_key="late", request_fingerprint="late", requirement_id=requirement_id
         )
         try:

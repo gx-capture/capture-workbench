@@ -50,6 +50,7 @@ from capture_runtime.provisioning.infrastructure.installation_repository import 
 from capture_runtime.provisioning.infrastructure.system_requirement_installer import (
     SystemRequirementInstaller,
 )
+from capture_runtime.storage.common import IdempotencyConflictError
 from tests.integration.test_engine_installation import (
     CopyDownloader,
     CopyModelDownloader,
@@ -658,7 +659,7 @@ def test_an_installation_records_what_it_does_when_it_starts(
 
     async def scenario() -> InstallationService:
         service = _service(tmp_path, manager)
-        job = service.create(
+        job = await service.create(
             idempotency_key="install-text", request_fingerprint="fingerprint", requirement_id=TEXT
         )
         assert job.install_kind == expected
@@ -686,7 +687,7 @@ def test_a_hosts_reuse_whose_files_differ_fails_without_downloading(tmp_path: Pa
 
     async def scenario() -> InstallationService:
         service = _service(tmp_path, manager)
-        job = service.create(
+        job = await service.create(
             idempotency_key="install-text", request_fingerprint="fingerprint", requirement_id=TEXT
         )
         assert job.install_kind == RuntimeInstallKind.REUSE
@@ -699,17 +700,25 @@ def test_a_hosts_reuse_whose_files_differ_fails_without_downloading(tmp_path: Pa
 
     [job] = asyncio.run(scenario()).list()
     assert job.status == RuntimeInstallationStatus.FAILED
+    assert job.error is not None
+    assert job.error.code == "installation_failed"
+    assert job.error.retryable is True
     assert job.download_bytes is None and job.downloaded_bytes is None
     assert worker.calls == 0 and model.calls == 0
     assert _listed(manager, TEXT).install_kind == RuntimeInstallKind.UPDATE
 
 
+@pytest.mark.parametrize("files", ["unchanged", "changed"])
 def test_a_hosts_install_during_the_background_reuse_answers_with_that_reuse(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: str
 ) -> None:
     first, sources = _catalog(tmp_path)
     _run(_manager(tmp_path, first, sources)[0], TEXT, reuse=False)
-    manager, _worker, _model = _manager(tmp_path, _release(first, "engine-2"), sources)
+    if files == "changed":
+        _rewrite_in_place(
+            tmp_path / "engines" / TEXT / "versions" / "engine-1" / "model" / "model" / "model.bin"
+        )
+    manager, worker, model = _manager(tmp_path, _release(first, "engine-2"), sources)
     real_reuse = manager.reuse
     release = asyncio.Event()
 
@@ -718,29 +727,111 @@ def test_a_hosts_install_during_the_background_reuse_answers_with_that_reuse(
         await real_reuse(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(manager, "reuse", held_reuse)
+    request = {"idempotency_key": "install-text", "request_fingerprint": "fingerprint"}
 
-    async def scenario() -> list[str]:
+    async def scenario() -> tuple[str, list[str], InstallationService]:
         service = _service(tmp_path, manager)
         service.start({TEXT}, set())
         scan = service._reuse_scan
         assert scan is not None
         await scan
         [background] = service.list()
-        answered = service.create(
-            idempotency_key="install-text", request_fingerprint="fingerprint", requirement_id=TEXT
-        )
+        answered = [(await service.create(**request, requirement_id=TEXT)).installation_id]
         release.set()
         for _ in range(400):
             if all(job.status in TERMINAL_INSTALLATION_STATUSES for job in service.list()):
                 break
             await asyncio.sleep(0.01)
+        # A retry of the same request gets the same job, even after it ended.
+        answered.append((await service.create(**request, requirement_id=TEXT)).installation_id)
+        with pytest.raises(IdempotencyConflictError):
+            await service.create(**request, requirement_id=SPEECH)
         await service.shutdown()
-        return [background.installation_id, answered.installation_id, len(service.list())]
+        return background.installation_id, answered, service
 
-    background, answered, count = asyncio.run(scenario())
-    assert answered == background
-    assert count == 1
+    background, answered, service = asyncio.run(scenario())
+    assert answered == [background, background]
+    [job] = service.list()
+    assert worker.calls == 0 and model.calls == 0
+    if files == "unchanged":
+        assert job.status == RuntimeInstallationStatus.COMPLETED
+        assert manager.active_engine(TEXT) is not None
+    else:
+        assert job.status == RuntimeInstallationStatus.FAILED
+        assert _listed(manager, TEXT).install_kind == RuntimeInstallKind.UPDATE
+
+
+def test_a_reuse_that_finds_the_engine_uninstalled_ends_without_effect(tmp_path: Path) -> None:
+    first, sources = _catalog(tmp_path)
+    _run(_manager(tmp_path, first, sources)[0], TEXT, reuse=False)
+    manager, worker, model = _manager(tmp_path, _release(first, "engine-2"), sources)
+    assert _listed(manager, TEXT).install_kind == RuntimeInstallKind.REUSE
+    # The uninstall ran while the reuse waited for the installation lock.
+    asyncio.run(manager.uninstall(TEXT))
+
+    progress = _run(manager, TEXT, reuse=True)
+
+    assert progress == [1]
+    assert not (tmp_path / "engines" / TEXT / "active.json").exists()
+    assert _listed(manager, TEXT).install_kind == RuntimeInstallKind.INSTALL
+    assert worker.calls == 0 and model.calls == 0
+
+
+def test_an_install_of_a_ready_engine_whose_preferred_content_changed_has_no_kind(
+    tmp_path: Path,
+) -> None:
+    catalog, sources = _speech_contents_catalog(tmp_path)
+    _run(_manager(tmp_path, catalog, sources, speech_variant="cpu")[0], SPEECH, reuse=False)
+    manager, worker, model = _manager(tmp_path, catalog, sources, speech_variant="cuda")
+    listed = _listed(manager, SPEECH)
+    assert listed.status == RuntimeRequirementStatus.READY
+    assert listed.install_kind is None
+
+    job = _created(tmp_path, manager, SPEECH)
+
+    assert job.install_kind is None
+    assert job.status == RuntimeInstallationStatus.COMPLETED
+    assert _state(tmp_path, SPEECH)["contentId"] == "cpu"
+    assert worker.calls == 0 and model.calls == 0
+
+
+def test_an_install_of_a_damaged_engine_is_the_update_the_requirement_lists(
+    tmp_path: Path,
+) -> None:
+    catalog, sources = _catalog(tmp_path)
+    _run(_manager(tmp_path, catalog, sources)[0], TEXT, reuse=False)
+    damaged = (
+        tmp_path / "engines" / TEXT / "versions" / "engine-1" / "model" / "model" / "model.bin"
+    )
+    damaged.write_bytes(damaged.read_bytes() + b"!")
+    manager, _worker, _model = _manager(tmp_path, catalog, sources)
+    listed = _listed(manager, TEXT)
+    assert listed.status == RuntimeRequirementStatus.INSTALLABLE
+    assert listed.install_kind == RuntimeInstallKind.UPDATE
+
+    job = _created(tmp_path, manager, TEXT)
+
+    assert job.install_kind == RuntimeInstallKind.UPDATE
+    assert job.status == RuntimeInstallationStatus.COMPLETED
     assert manager.active_engine(TEXT) is not None
+
+
+def _created(tmp_path: Path, manager: EngineInstallationManager, requirement_id: str):
+    async def scenario():
+        service = _service(tmp_path, manager)
+        job = await service.create(
+            idempotency_key=f"install-{requirement_id}",
+            request_fingerprint="fingerprint",
+            requirement_id=requirement_id,
+        )
+        for _ in range(400):
+            if service.get(job.installation_id).status in TERMINAL_INSTALLATION_STATUSES:
+                break
+            await asyncio.sleep(0.01)
+        await service.shutdown()
+        return service.get(job.installation_id)
+
+    return asyncio.run(scenario())
 
 
 class _StaleListing:
@@ -777,3 +868,25 @@ def test_the_start_scan_asks_again_before_it_queues_a_reuse(tmp_path: Path) -> N
         return list(service.list())
 
     assert asyncio.run(scenario()) == []
+
+
+def test_a_request_bound_to_a_running_reuse_keeps_its_key_after_a_restart(tmp_path: Path) -> None:
+    root = tmp_path / "installations"
+    repository = InstallationRepository(root, clock=SystemClock(), retention_hours=24)
+    repository.initialize()
+    reuse, _created = repository.create_or_get(
+        idempotency_key="runtime-reuse",
+        request_fingerprint="runtime-reuse:text-recognition",
+        requirement_id=TEXT,
+        install_kind=RuntimeInstallKind.REUSE,
+    )
+    request = {"idempotency_key": "host", "request_fingerprint": "host", "requirement_id": TEXT}
+    assert repository.bind(**request, installation_id=reuse.job.installation_id) is reuse
+
+    reloaded = InstallationRepository(root, clock=SystemClock(), retention_hours=24)
+    reloaded.initialize()
+
+    found = reloaded.find(**request)
+    assert found is not None and found.job.installation_id == reuse.job.installation_id
+    with pytest.raises(IdempotencyConflictError):
+        reloaded.find(**{**request, "request_fingerprint": "another"})
