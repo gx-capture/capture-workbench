@@ -6,17 +6,23 @@ source of truth for inputs.
 
 ## Current state
 
-- **0.15.0** (minor, changes the contract) is in preparation (release
-  tracking issue #634): installed engines whose content did not change are
-  reused after an update (#579, `installKind`), TEA-ASR 1.1 is the optional
-  unit `speech-recognition-high-accuracy` (#274), and a speech recognition
-  worker out of memory fails with `speech_recognition_memory_exhausted`
-  (#515). The contract set moves to `f4ce668e…` and the capture document
-  schema to `8018a3f1…`. The model-source snapshot
-  `capture-runtime-model-sources-v0.15.0` (on `61eb792a`, OCR profile
-  `ocr-b9d0d036f63a6582`) is the first without the release version (D6 of
-  `.agents/PLANS/installed-engine-reuse.md`). Nothing is published yet; the
-  owner approves Route A and every public publication.
+- **0.15.0** (minor, changes the contract) is published through the full
+  route on 2026-12-20/21 (release tracking issue #634): Route A (package
+  promotion 50618016183, runtime promotion 50618214246: npm on GitHub
+  Packages, PyPI, crates.io and the `v0.15.0` runtime release), the release
+  candidate (run 50611951844, `breaking` against 0.14.1), both consumers'
+  migrations (`WodenWang820118/cert-prep#195`, `WodenWang820118/gx.law-prep#607`),
+  the consumer gates (run 50651839840: Cert Prep and LAW) and the release
+  promotion (run 50654118285). `v0.15.0` carries the 19 assets and the stable
+  pointer names it (release manifest SHA-256 `ed48e22d…`). Installed engines
+  whose content did not change are reused after an update (#579,
+  `installKind`), TEA-ASR 1.1 is the optional unit
+  `speech-recognition-high-accuracy` (#274), and a speech recognition worker
+  out of memory fails with `speech_recognition_memory_exhausted` (#515). The
+  contract set is `f4ce668e…` and the capture document schema `8018a3f1…`. The
+  model-source snapshot `capture-runtime-model-sources-v0.15.0` (on
+  `61eb792a`, OCR profile `ocr-b9d0d036f63a6582`) is the first without the
+  release version (D6 of `.agents/PLANS/installed-engine-reuse.md`).
 - **0.14.1** (patch, contract unchanged) is published through the full route
   on 2026-12-19 (release tracking issue #581): Route A (npm on GitHub
   Packages, PyPI, crates.io and the `v0.14.1` runtime release), the release
@@ -148,7 +154,7 @@ source of truth for inputs.
   Push CI on `main` builds and probes it too. Size budgets still cover only
   the runtime executable and the NSIS installer.
 
-## In preparation: 0.15.0 (minor, changes the contract)
+## Published: 0.15.0 (minor, changes the contract)
 
 - Release-preparation pull request #635 (tracking issue #634; the release
   blockers check passes), squash-merged as the source commit `4f8e5567`; push
@@ -169,7 +175,7 @@ source of truth for inputs.
   in 15 minutes (`verify-windows-install` and `verify-model-enabled-runtime`
   included). `contract-impact.json` classifies it `breaking` against 0.14.1:
   the contract-set hash, with the new requirement id and `installKind` as
-  `manual-review` schema changes. Nothing is published yet.
+  `manual-review` schema changes.
 - `cpu` speech pack evidence: manual transcription on 2026-12-20 (Windows 11)
   against runtime candidate 50609832641. With
   `CAPTURE_SPEECH_RECOGNITION_VARIANT=cpu` and the model left on `auto`, speech
@@ -208,6 +214,30 @@ source of truth for inputs.
   characters kept windowed, 99.5, 91.8 and 85.9 % whole, no repeated
   characters). `speech_completeness.py` needs `--high-accuracy-model-dir` for
   `tea-asr-1.1` from 0.15.0.
+
+- Route A on 2026-12-20: the package promotion 50618016183 (npm 17 s, PyPI
+  80 s) and the runtime promotion 50618214246 with `publication_scope=registries`
+  (crates.io 43 s, PyPI verification 3.7 minutes, runtime release upload 8.8
+  minutes; 15.5 minutes in all). `v0.15.0` carried the 14 runtime assets until
+  the release promotion. The promotions were dispatched from the main session:
+  a subagent's dispatch of `package-promote.yml` was refused by the local
+  permission check.
+- Consumers: Cert Prep migrated minimally (`WodenWang820118/cert-prep#195`:
+  `installKind`, the optional unit never blocks a flow, a `reuse` check is a
+  retryable "checking the engine", the memory failure has its own message);
+  LAW Prep migrated and offers the high-accuracy unit
+  (`WodenWang820118/gx.law-prep#607`, runtime responses re-recorded from the
+  published runtime). Both consumer gates were pre-run locally against the
+  release candidate and passed. Cert Prep's packaged acceptance passed image
+  and PDF OCR; its two other failures exist on `main` too
+  (`WodenWang820118/cert-prep#196`, `#197`).
+- Consumer gates 50651839840 (Cert Prep and LAW, 20 minutes) and the release
+  promotion 50654118285 (12 minutes): `v0.15.0` carries the 19 assets and
+  `release-index/stable.json` names it (manifest SHA-256 `ed48e22d…`).
+- Downloads were slow on 2026-12-20 (single connections 70–200 KB/s); the
+  candidate files were fetched with parallel range requests. Sharing
+  downloaded content between the release steps and the consumers on one
+  computer is #637.
 
 ## Published: 0.14.1 (patch)
 
