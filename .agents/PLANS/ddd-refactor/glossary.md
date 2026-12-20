@@ -34,7 +34,8 @@
 | 未完成片段 | `UnfinishedChunk` | 對半切分再試後仍達到生成上限或陷入重複迴圈的辨識片段；語音辨識內部以停止原因與錄音中的起訖位置計算警告的片段數 |
 | 分窗       | `window`、`AudioWindow`、`WindowSlicingPolicy`                                                     | 串流語音時每次送給模型的 120 秒音訊，前後重疊 30 秒                                                    |
 | 暖 worker  | warm worker              | 擷取結束後保留模型、供下一次擷取使用的 worker 行程                                                     |
-| 語音模型   | speech recognition model | 轉寫用的 TEA-ASR 模型（`CAPTURE_SPEECH_RECOGNITION_MODEL`）：`auto` 在 cuda 套件載入 TEA-ASR 1.1，在 cpu 套件載入 TEA-ASR 1.1 mini |
+| 語音模型   | speech recognition model | 轉寫用的 TEA-ASR 模型（`CAPTURE_SPEECH_RECOGNITION_MODEL`）：`auto` 在 `cuda` 套件且已安裝高準確度語音辨識單元時載入 TEA-ASR 1.1，否則載入 TEA-ASR 1.1 mini |
+| 高準確度語音辨識 | `speech-recognition-high-accuracy` | 僅供 `cuda` 語音辨識使用的選用模型單元（TEA-ASR 1.1）；未安裝時 `auto` 改載入 TEA-ASR 1.1 mini |
 | 預期詞彙   | expected terms、`expectedTerms` | 主機提供的中文錄音可能用詞，供語音辨識參考。擷取出處以 `expectedTermCount` 記錄使用的詞數。 |
 | 語音辨識 GPU 要求 | `requireSpeechRecognitionGpu` | 單次擷取要求語音辨識以 GPU 執行、不改用 CPU。省略或 `false` 沿用 runtime 的偏好與後援。只作用於該次擷取的語音辨識，不約束說話者分離 |
 | 可用認可記憶體 | free commit | 系統認可上限減去已認可總量（Windows）；常駐語音 worker 依此決定載入前是否釋放另一個模型 |

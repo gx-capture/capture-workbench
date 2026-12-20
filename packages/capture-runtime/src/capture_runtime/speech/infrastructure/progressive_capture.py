@@ -38,6 +38,7 @@ from capture_runtime.contracts import (
 from capture_runtime.problem_registry import reported_retryable
 from capture_runtime.processing_error import CaptureProcessingError, SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
+    installed_high_accuracy_models,
     speech_model_not_installed_message,
 )
 from capture_runtime.provisioning.infrastructure.engine_installation import (
@@ -227,7 +228,13 @@ def _with_progress(
     return replace(event, progress=round(0.05 + 0.85 * covered, 4), duration_ms=duration_ms)
 
 
-def _worker_key(engine: InstalledEngine, config: ExtractionRuntimeConfig) -> tuple[str, ...]:
+def _worker_key(
+    engine: InstalledEngine,
+    config: ExtractionRuntimeConfig,
+    high_accuracy_models: Path | None = None,
+) -> tuple[str, ...]:
+    # The high-accuracy unit is part of the key: installing or removing it
+    # changes which model ``auto`` loads, so a warm worker is not reused.
     return (
         str(engine.executable),
         str(engine.model_dir),
@@ -237,6 +244,7 @@ def _worker_key(engine: InstalledEngine, config: ExtractionRuntimeConfig) -> tup
         str(config.speech_recognition_allow_cpu_fallback),
         config.speech_recognition_model,
         engine.content_id or "",
+        "" if high_accuracy_models is None else str(high_accuracy_models),
     )
 
 
@@ -261,17 +269,22 @@ class ProgressiveCaptureProcessor:
         self._warm: _WarmWorker | None = None
 
     async def _acquire(
-        self, engine: InstalledEngine, config: ExtractionRuntimeConfig | None = None
+        self,
+        engine: InstalledEngine,
+        config: ExtractionRuntimeConfig | None = None,
+        high_accuracy_models: Path | None = None,
     ) -> _SessionWorker:
         config = config or self.config
-        key = _worker_key(engine, config)
+        key = _worker_key(engine, config, high_accuracy_models)
         warm, self._warm = self._warm, None
         if warm is not None:
             warm.expiry.cancel()
             if warm.key == key and warm.worker.alive:
                 return warm.worker
             await warm.worker.close()
-        return await _SessionWorker.start(engine=engine, config=config)
+        return await _SessionWorker.start(
+            engine=engine, config=config, high_accuracy_models=high_accuracy_models
+        )
 
     async def _park(self, key: tuple[str, ...], worker: _SessionWorker) -> None:
         idle = self.config.speech_worker_idle_seconds
@@ -308,7 +321,7 @@ class ProgressiveCaptureProcessor:
         sink: EventSink,
         **speech_options: Unpack[SpeechCaptureOptions],
     ) -> RawCapture:
-        engine, config = await self._prepare_speech(speech_options)
+        engine, config, high_accuracy_models = await self._prepare_speech(speech_options)
         try:
             decoder = PyAVFileDecoder(
                 source_path,
@@ -351,7 +364,7 @@ class ProgressiveCaptureProcessor:
                 ) from error
 
         try:
-            worker = await self._acquire(engine, config)
+            worker = await self._acquire(engine, config, high_accuracy_models)
         except CaptureProcessingError:
             raise
         except Exception as error:
@@ -448,13 +461,13 @@ class ProgressiveCaptureProcessor:
             raise ProgressiveWorkerFailure(failure, diagnostics) from cause
         finally:
             if reusable:
-                await self._park(_worker_key(engine, config), worker)
+                await self._park(_worker_key(engine, config, high_accuracy_models), worker)
             else:
                 await _complete_cleanup(asyncio.create_task(worker.close()))
 
     async def _prepare_speech(
         self, options: SpeechCaptureOptions
-    ) -> tuple[InstalledEngine, ExtractionRuntimeConfig]:
+    ) -> tuple[InstalledEngine, ExtractionRuntimeConfig, Path | None]:
         try:
             engine = await self._resolve_engine()
         except ExtractionRuntimeUnavailableError:
@@ -469,12 +482,17 @@ class ProgressiveCaptureProcessor:
         config = self.config.for_speech(options.get("require_speech_recognition_gpu", False))
         if config.require_speech_recognition_gpu and engine.content_id == "cpu":
             raise SpeechGpuUnavailable()
+        high_accuracy_models = await asyncio.to_thread(
+            installed_high_accuracy_models, self.engine_manager, engine.content_id
+        )
         missing = speech_model_not_installed_message(
-            engine.content_id, config.speech_recognition_model
+            engine.content_id,
+            config.speech_recognition_model,
+            high_accuracy_installed=high_accuracy_models is not None,
         )
         if missing is not None:
             raise SpeechModelNotInstalledError(missing)
-        return engine, config
+        return engine, config, high_accuracy_models
 
     async def _resolve_engine(self) -> InstalledEngine:
         engine = await self.engine_manager.resolve_active_engine(SPEECH_RECOGNITION_REQUIREMENT_ID)
@@ -559,6 +577,7 @@ class _SessionWorker:
         *,
         engine: InstalledEngine,
         config: ExtractionRuntimeConfig,
+        high_accuracy_models: Path | None = None,
     ) -> _SessionWorker:
         executable = engine.executable
         command, cwd = _session_worker_launch(executable)
@@ -585,6 +604,11 @@ class _SessionWorker:
         content_id = engine.content_id
         if content_id is not None:
             environment["CAPTURE_SESSION_SPEECH_CONTENT"] = content_id
+        # Only when the optional unit is installed: ``auto`` then loads TEA-ASR-1.1.
+        if high_accuracy_models is not None:
+            environment["CAPTURE_SESSION_HIGH_ACCURACY_MODEL_PATH"] = subprocess_path(
+                high_accuracy_models
+            )
         config.temp_dir.mkdir(parents=True, exist_ok=True)
         temp_dir = config.temp_dir.absolute() / f"{SPEECH_SESSION_TEMP_DIR_PREFIX}{uuid4().hex}"
         temp_dir.mkdir(exist_ok=False)

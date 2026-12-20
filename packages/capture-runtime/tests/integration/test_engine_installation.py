@@ -3233,6 +3233,12 @@ _MISSING_CPU_MODEL = (
     "or uninstall speech-recognition and install it with "
     "CAPTURE_SPEECH_RECOGNITION_VARIANT=cuda."
 )
+_MISSING_HIGH_ACCURACY_MODEL = (
+    "Speech recognition model tea-asr-1.1 is in the optional "
+    "speech-recognition-high-accuracy unit, which is not installed. Install "
+    "speech-recognition-high-accuracy, or set CAPTURE_SPEECH_RECOGNITION_MODEL to auto "
+    "or tea-asr-1.1-mini."
+)
 _INSTALLABLE_DETAIL = "Pinned worker and direct model files are available for installation."
 _WAV = b"RIFF\x00\x00\x00\x00WAVEpayload"
 
@@ -3299,7 +3305,9 @@ def _speaker_requirement(root: Path, sources: dict[str, Path]) -> dict[str, obje
     }
 
 
-def _speech_catalog_for(root: Path, *, legacy: bool) -> tuple[EngineCatalog, dict[str, Path]]:
+def _speech_catalog_for(
+    root: Path, *, legacy: bool, high_accuracy: bool = False
+) -> tuple[EngineCatalog, dict[str, Path]]:
     if legacy:
         catalog, sources = _catalog(root)
         speech = json.loads(json.dumps(catalog.to_dict()["requirements"][0]))
@@ -3310,6 +3318,23 @@ def _speech_catalog_for(root: Path, *, legacy: bool) -> tuple[EngineCatalog, dic
         catalog, sources = _speech_contents_catalog(root)
         requirements = catalog.to_dict()["requirements"]
     requirements.append(_speaker_requirement(root, sources))
+    if high_accuracy:
+        requirements.append(
+            {
+                "requirementId": "speech-recognition-high-accuracy",
+                "artifacts": [],
+                "modelFiles": _direct_delivery(
+                    root,
+                    sources,
+                    {
+                        "licenses/LICENSE.txt": b"license",
+                        "notices/NOTICE.txt": b"notice",
+                        "model/primary/model.bin": b"high-accuracy-weights",
+                    },
+                ),
+                "unavailableReason": None,
+            }
+        )
     return (
         EngineCatalog.from_dict(
             {
@@ -3342,6 +3367,7 @@ class _RecordingWorkerClient(FakeWorkerClient):
     def __init__(self) -> None:
         super().__init__()
         self.runs: list[tuple[str, dict[str, object]]] = []
+        self.high_accuracy_dirs: list[object] = []
         self.diarizations: list[str] = []
 
     async def run(self, engine: InstalledEngine, **kwargs: object) -> WorkerRunResult:
@@ -3349,6 +3375,7 @@ class _RecordingWorkerClient(FakeWorkerClient):
         if not isinstance(options, dict):
             raise AssertionError("speech worker options must be a mapping")
         self.runs.append((engine.requirement_id, dict(options)))
+        self.high_accuracy_dirs.append(kwargs.get("model_unit_dir"))
         _report_permille(kwargs)
         words = (
             WorkerWord(0, 400, " Good"),
@@ -3409,7 +3436,7 @@ def _report_permille(kwargs: dict[str, object]) -> None:
 
 
 def _patch_streaming_session(
-    monkeypatch: pytest.MonkeyPatch, starts: list[tuple[str | None, str]]
+    monkeypatch: pytest.MonkeyPatch, starts: list[tuple[str | None, str, bool]]
 ) -> None:
     """Finish an allowed streaming capture without starting a real worker process."""
 
@@ -3460,8 +3487,15 @@ def _patch_streaming_session(
         async def close(self) -> None:
             self._closed = True
 
-    async def start(*, engine: InstalledEngine, config: ExtractionRuntimeConfig) -> _Session:
-        starts.append((engine.content_id, config.speech_recognition_model))
+    async def start(
+        *,
+        engine: InstalledEngine,
+        config: ExtractionRuntimeConfig,
+        high_accuracy_models: Path | None = None,
+    ) -> _Session:
+        starts.append(
+            (engine.content_id, config.speech_recognition_model, high_accuracy_models is not None)
+        )
         return _Session()
 
     def decode_windows(self: object):
@@ -3511,26 +3545,44 @@ def _assert_speech_options(options: dict[str, object], *, content: str | None, m
 
 
 @pytest.mark.parametrize(
-    ("content", "model", "allowed"),
+    ("content", "model", "high_accuracy", "missing"),
     [
-        ("cpu", "tea-asr-1.1", False),
-        ("cpu", "auto", True),
-        ("cpu", "tea-asr-1.1-mini", True),
-        ("cuda", "tea-asr-1.1", True),
-        (None, "tea-asr-1.1", True),
+        ("cpu", "tea-asr-1.1", False, _MISSING_CPU_MODEL),
+        ("cpu", "auto", False, None),
+        ("cpu", "tea-asr-1.1-mini", False, None),
+        ("cuda", "tea-asr-1.1", False, _MISSING_HIGH_ACCURACY_MODEL),
+        ("cuda", "tea-asr-1.1", True, None),
+        ("cuda", "auto", False, None),
+        ("cuda", "auto", True, None),
+        (None, "tea-asr-1.1", False, _MISSING_HIGH_ACCURACY_MODEL),
+        (None, "tea-asr-1.1", True, None),
     ],
-    ids=["cpu-full", "cpu-auto", "cpu-mini", "cuda-full", "legacy-full"],
+    ids=[
+        "cpu-full",
+        "cpu-auto",
+        "cpu-mini",
+        "cuda-full-without-unit",
+        "cuda-full-with-unit",
+        "cuda-auto-without-unit",
+        "cuda-auto-with-unit",
+        "legacy-full-without-unit",
+        "legacy-full-with-unit",
+    ],
 )
 @pytest.mark.parametrize("identify_speakers", [False, True], ids=["streaming", "speakers"])
-def test_a_missing_cpu_model_fails_before_the_worker_starts(
+def test_a_speech_model_that_is_not_installed_fails_before_the_worker_starts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     content: str | None,
     model: str,
-    allowed: bool,
+    high_accuracy: bool,
+    missing: str | None,
     identify_speakers: bool,
 ) -> None:
-    catalog, sources = _speech_catalog_for(tmp_path, legacy=content is None)
+    allowed = missing is None
+    catalog, sources = _speech_catalog_for(
+        tmp_path, legacy=content is None, high_accuracy=high_accuracy
+    )
     client = _RecordingWorkerClient()
     manager = _content_manager(
         tmp_path,
@@ -3542,11 +3594,13 @@ def test_a_missing_cpu_model_fails_before_the_worker_starts(
     )
     _install(manager, "speech-recognition")
     _install(manager, "speaker-diarization")
+    if high_accuracy:
+        _install(manager, "speech-recognition-high-accuracy")
     installed = manager.active_engine("speech-recognition")
     assert installed is not None
     assert installed.content_id == content
     probes = len(client.probes)
-    starts: list[tuple[str | None, str]] = []
+    starts: list[tuple[str | None, str, bool]] = []
     _patch_streaming_session(monkeypatch, starts)
     # Disagree with the installed content so a variant cannot select the model.
     variant = "cuda" if content == "cpu" else "cpu"
@@ -3591,11 +3645,13 @@ def test_a_missing_cpu_model_fails_before_the_worker_starts(
                 assert starts == []
                 assert [item[0] for item in client.runs] == ["speech-recognition"]
                 _assert_speech_options(client.runs[0][1], content=content, model=model)
+                # The worker gets the unit's folder exactly when the unit is installed.
+                assert [item is not None for item in client.high_accuracy_dirs] == [high_accuracy]
                 assert client.diarizations == ["speaker-diarization"]
                 text = service.raw(operation.capture_id).source_text
                 assert text == "Good morning\nHello there"
             else:
-                assert starts == [(content, model)]
+                assert starts == [(content, model, high_accuracy)]
                 assert client.runs == []
                 assert client.diarizations == []
                 assert service.raw(operation.capture_id).source_text == "hello streaming"
@@ -3605,7 +3661,7 @@ def test_a_missing_cpu_model_fails_before_the_worker_starts(
             assert captured.error.code == "requirement_unavailable"
             assert captured.error.stage == "extraction"
             assert captured.error.retryable is False
-            assert captured.error.message == _MISSING_CPU_MODEL
+            assert captured.error.message == missing
             assert starts == []
             assert client.runs == []
             assert client.diarizations == []
@@ -3616,20 +3672,34 @@ def test_a_missing_cpu_model_fails_before_the_worker_starts(
 
 
 @pytest.mark.parametrize(
-    ("content", "model", "detail"),
+    ("content", "model", "high_accuracy", "detail"),
     [
-        ("cpu", "tea-asr-1.1", _MISSING_CPU_MODEL),
-        ("cpu", "auto", None),
-        ("cpu", "tea-asr-1.1-mini", None),
-        ("cuda", "tea-asr-1.1", None),
-        (None, "tea-asr-1.1", None),
+        ("cpu", "tea-asr-1.1", False, _MISSING_CPU_MODEL),
+        ("cpu", "auto", False, None),
+        ("cpu", "tea-asr-1.1-mini", False, None),
+        ("cuda", "tea-asr-1.1", False, _MISSING_HIGH_ACCURACY_MODEL),
+        ("cuda", "tea-asr-1.1", True, None),
+        ("cuda", "auto", False, None),
+        (None, "tea-asr-1.1", False, _MISSING_HIGH_ACCURACY_MODEL),
+        (None, "tea-asr-1.1", True, None),
     ],
-    ids=["cpu-full", "cpu-auto", "cpu-mini", "cuda-full", "legacy-full"],
+    ids=[
+        "cpu-full",
+        "cpu-auto",
+        "cpu-mini",
+        "cuda-full-without-unit",
+        "cuda-full-with-unit",
+        "cuda-auto",
+        "legacy-full-without-unit",
+        "legacy-full-with-unit",
+    ],
 )
-def test_a_ready_speech_requirement_names_only_a_missing_cpu_model(
-    tmp_path: Path, content: str | None, model: str, detail: str | None
+def test_a_ready_speech_requirement_names_a_model_that_is_not_installed(
+    tmp_path: Path, content: str | None, model: str, high_accuracy: bool, detail: str | None
 ) -> None:
-    catalog, sources = _speech_catalog_for(tmp_path, legacy=content is None)
+    catalog, sources = _speech_catalog_for(
+        tmp_path, legacy=content is None, high_accuracy=high_accuracy
+    )
     manager = _content_manager(
         tmp_path,
         catalog,
@@ -3639,6 +3709,8 @@ def test_a_ready_speech_requirement_names_only_a_missing_cpu_model(
         worker_client=FakeWorkerClient(),
     )
     _install(manager, "speech-recognition")
+    if high_accuracy:
+        _install(manager, "speech-recognition-high-accuracy")
     listed = _listed(
         _model_installer(
             tmp_path,

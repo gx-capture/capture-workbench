@@ -963,11 +963,11 @@ def test_models_are_hashed_once_per_worker_beside_the_model_load(tmp_path, monke
     fake = FakeModels(monkeypatch)
     hashed = []
 
-    def digest(root, paths):
-        hashed.append(list(paths))
+    def digest(files):
+        hashed.append([label for label, _path in files])
         return "sha256:" + "d" * 64
 
-    monkeypatch.setattr(speech, "directory_digest", digest)
+    monkeypatch.setattr(speech, "labelled_files_digest", digest)
     recognizer = adapter(tmp_path, fake)
     results = [
         recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)
@@ -987,13 +987,13 @@ def test_a_failed_model_hash_fails_the_capture_and_is_retried(tmp_path, monkeypa
     fake = FakeModels(monkeypatch)
     calls = []
 
-    def digest(root, paths):
-        calls.append(root)
+    def digest(files):
+        calls.append(list(files))
         if len(calls) == 1:
             raise FileNotFoundError("primary/model.safetensors")
         return "sha256:" + "e" * 64
 
-    monkeypatch.setattr(speech, "directory_digest", digest)
+    monkeypatch.setattr(speech, "labelled_files_digest", digest)
     recognizer = adapter(tmp_path, fake)
     with pytest.raises(FileNotFoundError):
         recognizer.transcribe(tmp_path / "source.wav", should_cancel=lambda: False)

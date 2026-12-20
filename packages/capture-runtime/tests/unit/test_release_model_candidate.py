@@ -28,7 +28,11 @@ from capture_runtime.provisioning.infrastructure.engine_installation import (
 from capture_runtime.worker_client import InstalledEngine
 from capture_runtime.worker_contracts import WORKER_PROTOCOL_VERSION
 from capture_runtime.workers.ocr_main import _page_manifest
-from tests.direct_model_fixtures import approved_source_lock, pending_source_lock
+from tests.direct_model_fixtures import (
+    approved_source_lock,
+    pending_source_lock,
+    with_high_accuracy_speech,
+)
 
 SCRIPT_DIR = Path(__file__).resolve().parents[2] / "scripts"
 MODULE_PATH = SCRIPT_DIR / "verify_release_model_candidate.py"
@@ -164,7 +168,7 @@ def _candidate_catalog(
         requirement_id = locked["requirementId"]
         delivery = candidate.model_delivery(lock, requirement_id)
         version = delivery["artifactVersion"]
-        if requirement_id == "vertical-japanese-reader":
+        if requirement_id in {"vertical-japanese-reader", "speech-recognition-high-accuracy"}:
             requirements.append(
                 {
                     "requirementId": requirement_id,
@@ -199,7 +203,7 @@ def _candidate_catalog(
                                     version,
                                 )
                             ],
-                            "modelFiles": cpu_files or candidate.cpu_speech_model_delivery(lock),
+                            "modelFiles": cpu_files or delivery,
                             "unavailableReason": None,
                         },
                     ],
@@ -233,15 +237,22 @@ def _locked_speech_file(lock: dict[str, Any], path: str) -> dict[str, Any]:
 
 
 def test_candidate_catalog_binding_accepts_the_generated_legacy_and_contents_catalogs() -> None:
-    lock, _content = approved_source_lock()
+    lock = _release_lock()
 
     candidate._assert_candidate_catalog_bound(_candidate_catalog(lock, speech_contents=False), lock)
     candidate._assert_candidate_catalog_bound(_candidate_catalog(lock, speech_contents=True), lock)
 
 
-def _cpu_delivery_variant(lock: dict[str, Any], variant: str) -> dict[str, Any]:
-    subset = candidate.cpu_speech_model_delivery(lock)
-    files = [dict(item) for item in subset["files"]]
+def _release_lock() -> dict[str, Any]:
+    """The test-approved lock with the optional high-accuracy speech unit."""
+
+    lock, _content = approved_source_lock()
+    return with_high_accuracy_speech(lock)
+
+
+def _speech_delivery_variant(lock: dict[str, Any], variant: str) -> dict[str, Any]:
+    delivery = candidate.model_delivery(lock, "speech-recognition")
+    files = [dict(item) for item in delivery["files"]]
 
     def changed(path: str, **fields: object) -> list[dict[str, Any]]:
         return [{**item, **fields} if item["path"] == path else item for item in files]
@@ -249,58 +260,49 @@ def _cpu_delivery_variant(lock: dict[str, Any], variant: str) -> dict[str, Any]:
     if variant == "a file outside the lock":
         outside = _locked_speech_file(lock, "model/fallback/tokenizer.json")
         outside["path"] = "model/fallback/unlocked.json"
-        return _with_files(subset, [*files, outside])
+        return _with_files(delivery, [*files, outside])
     if variant == "a wrong size":
         locked = _locked_speech_file(lock, "model/fallback/model.safetensors")
         return _with_files(
-            subset, changed("model/fallback/model.safetensors", bytes=locked["bytes"] + 1)
+            delivery, changed("model/fallback/model.safetensors", bytes=locked["bytes"] + 1)
         )
     if variant == "a wrong hash":
-        return _with_files(subset, changed("model/fallback/model.safetensors", sha256="0" * 64))
-    if variant == "a primary path":
-        return _with_files(
-            subset,
-            [
-                *files,
-                _locked_speech_file(lock, "model/primary/model.safetensors"),
-                _locked_speech_file(lock, "licenses/NOTICE-primary.md"),
-            ],
+        return _with_files(delivery, changed("model/fallback/model.safetensors", sha256="0" * 64))
+    if variant == "a high-accuracy model file":
+        unit = candidate.model_delivery(lock, "speech-recognition-high-accuracy")
+        primary = next(
+            item for item in unit["files"] if item["path"] == "model/primary/model.safetensors"
         )
-    if variant == "a missing expected path":
+        # Cites a notice the speech unit pins, so only the lock binding can refuse it.
         return _with_files(
-            subset, [item for item in files if item["path"] != "model/fallback/tokenizer.json"]
+            delivery, [*files, {**primary, "noticePath": "licenses/NOTICE-fallback.md"}]
         )
-    assert variant == "the full cuda delivery"
-    return candidate.model_delivery(lock, "speech-recognition")
-
-
-@pytest.mark.parametrize(
-    "variant",
-    [
-        "a file outside the lock",
-        "a wrong size",
-        "a wrong hash",
-        "a primary path",
-        "a missing expected path",
-        "the full cuda delivery",
-    ],
-)
-def test_candidate_catalog_binding_rejects_a_cpu_content_with(variant: str) -> None:
-    lock, _content = approved_source_lock()
-    catalog = _candidate_catalog(
-        lock, speech_contents=True, cpu_files=_cpu_delivery_variant(lock, variant)
+    assert variant == "a missing file"
+    return _with_files(
+        delivery, [item for item in files if item["path"] != "model/fallback/tokenizer.json"]
     )
 
-    with pytest.raises(candidate.EngineInstallationError, match="incomplete or not bound"):
-        candidate._assert_candidate_catalog_bound(catalog, lock)
+
+_DELIVERY_VARIANTS = [
+    "a file outside the lock",
+    "a wrong size",
+    "a wrong hash",
+    "a high-accuracy model file",
+    "a missing file",
+]
 
 
-def test_candidate_catalog_binding_rejects_a_cuda_content_that_is_not_the_full_lock() -> None:
-    lock, _content = approved_source_lock()
+@pytest.mark.parametrize("variant", _DELIVERY_VARIANTS)
+@pytest.mark.parametrize("content", ["cuda", "cpu"])
+def test_candidate_catalog_binding_rejects_a_speech_content_with(
+    content: str, variant: str
+) -> None:
+    lock = _release_lock()
+    replaced = _speech_delivery_variant(lock, variant)
     catalog = _candidate_catalog(
         lock,
         speech_contents=True,
-        cuda_files=candidate.cpu_speech_model_delivery(lock),
+        **({"cuda_files": replaced} if content == "cuda" else {"cpu_files": replaced}),
     )
 
     with pytest.raises(candidate.EngineInstallationError, match="incomplete or not bound"):
@@ -935,3 +937,124 @@ def test_runner_work_directory_is_temporary_and_deleted(tmp_path: Path, monkeypa
         assert work.parent == tmp_path
     assert not work.exists()
     assert not root.exists()
+
+
+def test_model_candidate_checks_mini_on_the_pack_then_the_frozen_fixture_on_the_unit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = _release_lock()
+    speech_fixture = next(item for item in lock["fixtures"] if item["kind"] == "speech-recognition")
+    frozen_text = "frozen transcript"
+    speech_fixture["expectedNormalizedOutputSha256"] = hashlib.sha256(
+        frozen_text.encode()
+    ).hexdigest()
+    ocr_fixture = next(item for item in lock["fixtures"] if item["kind"] == "ocr")
+    catalog = _candidate_catalog(lock, speech_contents=True)
+    lock_path, catalog_path = _write_candidate_inputs(tmp_path, lock, catalog.to_dict())
+    image_path = tmp_path / "fixture.png"
+    with Image.new("RGB", (64, 32)) as image:
+        image.save(image_path)
+    unit_dir = tmp_path / "high-accuracy"
+    installs: list[str] = []
+    speech_runs: list[Path | None] = []
+
+    async def download(*, destination: Path, **_kwargs: object) -> None:
+        if destination.name == "ocr":
+            destination.write_bytes(image_path.read_bytes())
+
+    async def copy_private_fixture(*_args: object) -> None:
+        pass
+
+    async def install(requirement_id: str, **_kwargs: object) -> None:
+        installs.append(requirement_id)
+
+    async def select_compute(**_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(execution_plan=SimpleNamespace(to_dict=dict))
+
+    async def shutdown() -> None:
+        pass
+
+    async def cpu_pass(**_kwargs: object) -> dict[str, object]:
+        return {"contentId": "cpu"}
+
+    def engine(requirement_id: str) -> InstalledEngine:
+        return InstalledEngine(
+            requirement_id=requirement_id,
+            artifact_version=RUNTIME_VERSION,
+            executable=tmp_path / "worker.exe",
+            model_dir=tmp_path,
+            content_id="cuda" if requirement_id == "speech-recognition" else None,
+        )
+
+    class FakeWorker:
+        async def run(
+            self,
+            installed: InstalledEngine,
+            *,
+            model_unit_dir: Path | None = None,
+            **_kwargs: object,
+        ) -> WorkerRunResult:
+            if installed.requirement_id == "text-recognition":
+                return WorkerRunResult(
+                    segments=(WorkerSegment(order=0, text=ocr_fixture["expectedText"]),),
+                    engine=ocr_fixture["expectedEngine"],
+                    model=ocr_fixture["expectedModel"],
+                    digest="ocr-digest",
+                    device=ocr_fixture["expectedDevice"],
+                    warnings=(),
+                )
+            speech_runs.append(model_unit_dir)
+            unit = model_unit_dir is not None
+            return WorkerRunResult(
+                segments=(WorkerSegment(order=0, text=frozen_text if unit else "mini text"),),
+                engine="speech-recognition",
+                model="tea-asr-1.1" if unit else "tea-asr-1.1-mini",
+                digest="speech-digest",
+                device="cuda",
+                warnings=(),
+            )
+
+    monkeypatch.setenv("CAPTURE_KEPT_RUN_TREES_ROOT", str(tmp_path))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(candidate, "_download_exact_url", download)
+    monkeypatch.setattr(candidate, "_copy_private_fixture", copy_private_fixture)
+    monkeypatch.setattr(candidate, "_verify_cpu_speech_content", cpu_pass)
+    monkeypatch.setattr(candidate, "WorkerClient", FakeWorker)
+    monkeypatch.setattr(
+        candidate,
+        "_candidate_installation_manager",
+        lambda *_args: SimpleNamespace(
+            install=install,
+            active_engine=engine,
+            active_model_unit=lambda _requirement_id: unit_dir,
+            requirement=catalog.requirement,
+            ocr_compute_selection=select_compute,
+            shutdown=shutdown,
+        ),
+    )
+    output = tmp_path / "evidence.json"
+
+    asyncio.run(
+        candidate.verify_candidate(
+            catalog_path=catalog_path,
+            engine_dir=tmp_path,
+            source_lock_path=lock_path,
+            output=output,
+            private_speech_fixture=tmp_path / "speech",
+        )
+    )
+
+    assert installs == [
+        "text-recognition",
+        "speech-recognition",
+        "speech-recognition-high-accuracy",
+    ]
+    # Mini runs before the unit is installed; the frozen fixture runs on the unit.
+    assert speech_runs == [None, unit_dir]
+    evidence = json.loads(output.read_text(encoding="utf-8"))["requirements"]
+    assert [(item.get("model"), item.get("contentId")) for item in evidence] == [
+        (ocr_fixture["expectedModel"], None),
+        ("tea-asr-1.1-mini", "cuda"),
+        ("tea-asr-1.1", None),
+        (None, "cpu"),
+    ]

@@ -35,7 +35,7 @@ CAPTURE_DOCUMENT_SCHEMA_ID = (
     "https://github.com/gx-capture/capture-workbench/schema/capture-document-v2.schema.json"
 )
 CAPTURE_DOCUMENT_SCHEMA_RELEASE_SHA256 = (
-    "2af7b836b8f55415188e58618454492919ffb9c54bef4c263210b05dde49cb55"
+    "8018a3f168269b233116fd3d754245e1f616ae77fe3e982d61404e84e32204e3"
 )
 
 
@@ -97,7 +97,11 @@ def _validated_engine_release_files(
     if not requirement_ids:
         return ()
     required_ids = {"text-recognition", "speech-recognition"}
-    optional_ids = {"speaker-diarization", "vertical-japanese-reader"}
+    optional_ids = {
+        "speech-recognition-high-accuracy",
+        "speaker-diarization",
+        "vertical-japanese-reader",
+    }
     if not required_ids <= requirement_ids <= required_ids | optional_ids:
         raise ValueError("release engine catalog requirement set is invalid")
     incomplete = [

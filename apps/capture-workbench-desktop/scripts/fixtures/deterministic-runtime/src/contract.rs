@@ -393,6 +393,7 @@ impl FixtureState {
         let items = [
             "text-recognition",
             "speech-recognition",
+            "speech-recognition-high-accuracy",
             "speaker-diarization",
             "vertical-japanese-reader",
             "structuring-runtime",
@@ -1439,6 +1440,12 @@ fn known_requirement(requirement_id: &str, status: &str) -> Option<Value> {
         "speech-recognition" => requirement(
             "speech-recognition",
             "Speech recognition",
+            &["recording"],
+            status,
+        ),
+        "speech-recognition-high-accuracy" => requirement(
+            "speech-recognition-high-accuracy",
+            "High-accuracy speech recognition",
             &["recording"],
             status,
         ),

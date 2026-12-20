@@ -42,7 +42,7 @@ CAPTURE_RUNTIME_VERSION = _generated.RUNTIME_VERSION
 CAPTURE_DOCUMENT_SCHEMA_ID = (
     "https://github.com/gx-capture/capture-workbench/schema/capture-document-v2.schema.json"
 )
-CAPTURE_DOCUMENT_SCHEMA_SHA256 = "2af7b836b8f55415188e58618454492919ffb9c54bef4c263210b05dde49cb55"
+CAPTURE_DOCUMENT_SCHEMA_SHA256 = "8018a3f168269b233116fd3d754245e1f616ae77fe3e982d61404e84e32204e3"
 _CONTRACT_SET_ASSETS = files("capture_runtime_client.private.assets")
 CAPTURE_CONTRACT_SET_SHA256 = (
     _CONTRACT_SET_ASSETS.joinpath("contract-set.sha256").read_text(encoding="ascii").strip()

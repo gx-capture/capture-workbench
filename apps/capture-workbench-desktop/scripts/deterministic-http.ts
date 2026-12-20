@@ -94,6 +94,7 @@ export function verifyRequirements(context) {
       assert.deepEqual(requirementIds, [
         'text-recognition',
         'speech-recognition',
+        'speech-recognition-high-accuracy',
         'speaker-diarization',
         'vertical-japanese-reader',
         'structuring-runtime',

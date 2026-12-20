@@ -105,11 +105,13 @@ Runtime 不提供語音辨識的信心值。量測中有許多讀起來通順的
 
 ## 已安裝的內容
 
-發行目錄把語音需求分成 `cuda` 與 `cpu` 兩種內容。有 NVIDIA 驅動的機器安裝 `cuda`，沒有的安裝 `cpu`；選擇規則見[引擎供應](provisioning.md#一個需求的多個內容)。0.9.0 以前的發行目錄只有單一交付，沒有 `contents`；那種舊安裝與 `cuda` 內容使用同一套模型與裝置規則。
+發行目錄把語音需求分成 `cuda` 與 `cpu` 兩種內容，兩者皆包含 worker、`tea-asr-1.1-mini`（`mini`）與時間對齊模型（`aligner`）。有 NVIDIA 驅動的機器安裝 `cuda`，沒有的安裝 `cpu`；選擇規則見[引擎供應](provisioning.md#一個需求的多個內容)。0.9.0 以前的發行目錄只有單一交付，沒有 `contents`；那種舊安裝與 `cuda` 內容使用同一套模型與裝置規則。
+
+高準確度語音模型（TEA-ASR-1.1）拆為獨立的選用單元 `speech-recognition-high-accuracy`（約 4.09 GB），僅供 `cuda` 內容在 GPU 上使用。使用 `cpu` 內容的電腦（已安裝 `cpu`，或無 NVIDIA 驅動、或設定 `CAPTURE_SPEECH_RECOGNITION_VARIANT=cpu`）不會提供此單元，狀態為 `unavailable`；若先前已安裝後才切換為 `cpu` 內容，單元維持 `ready`，但 `detail` 說明已安裝卻不會使用，也不會在 `cpu` 內容上載入 TEA-ASR-1.1。
 
 狀態 `"2"` 的安裝把 `contentId` 交給語音 worker：一次擷取的執行選項是 `content`，串流工作階段的環境變數是 `CAPTURE_SESSION_SPEECH_CONTENT`。沒有內容 id 的引擎不送這兩項，行為與今日相同。這個 id 是安裝當下記下的值，啟動時不重新偵測顯示卡，也不依磁碟上有哪些模型資料夾來猜測。未知的內容 id 直接失敗，不會當成 `cuda`。
 
-`cuda` 與舊安裝：`auto` 與 `tea-asr-1.1` 載入 `primary`，回報模型 `tea-asr-1.1`。偏好 GPU 且 CUDA 可用時使用 CUDA；被歸類的 CUDA 失敗以同一個檢查點在 CPU 重試。明確的 `tea-asr-1.1-mini` 維持 mini。`probe` 要求 primary、mini、兩邊的架構目錄與 aligner。
+`cuda` 與舊安裝：`CAPTURE_SPEECH_RECOGNITION_MODEL=auto` 在已安裝 `speech-recognition-high-accuracy` 時載入 TEA-ASR-1.1（出處回報 `tea-asr-1.1`），未安裝時改為載入 `tea-asr-1.1-mini`（出處回報 `tea-asr-1.1-mini`）。偏好 GPU 且 CUDA 可用時使用 CUDA；被歸類的 CUDA 失敗以同一個檢查點在 CPU 重試。明確的 `tea-asr-1.1-mini` 維持 mini。明確指定 `tea-asr-1.1` 但未安裝 `speech-recognition-high-accuracy` 時，擷取在啟動或沿用 worker 前以 `requirement_unavailable`（階段 `extraction`、`retryable` 為 false）失敗，訊息說明該模型屬於未安裝的選用單元 `speech-recognition-high-accuracy`，請安裝該單元或將 `CAPTURE_SPEECH_RECOGNITION_MODEL` 設為 `auto` 或 `tea-asr-1.1-mini`；`GET /v2/runtime/requirements` 中已就緒的 `speech-recognition` 也以同一句話作為 `detail`。暖工作階段 worker 的鍵包含高準確度單元的模型路徑，因此安裝或移除 `speech-recognition-high-accuracy` 後會啟動新的 worker。`probe` 要求 mini、其架構目錄與 aligner。
 
 `cpu` 內容沒有 GPU 路徑，一律在 CPU 上執行。`preferGpu` 與 `allowCpuFallback` 不改變裝置，也不會因為不允許 CPU 後援而回報 CUDA 裝置不存在。單次擷取若要求 GPU，則在內容 id 確定後、任何 worker 啟動前以 `speech_recognition_gpu_unavailable` 失敗；仍不重新偵測顯示卡，也不改載其他內容。`auto` 載入 TEA-ASR-1.1-mini，回報模型 `tea-asr-1.1-mini`、裝置 `cpu`。明確的 `tea-asr-1.1-mini` 同樣載入 mini。明確的 `tea-asr-1.1` 在任何 worker 啟動或沿用之前失敗，不會改載 mini。擷取以既有的 `requirement_unavailable` 失敗，階段是 `extraction`，`retryable` 為 false。訊息說明這個模型不在已安裝的 `cpu` 內容，並請把 `CAPTURE_SPEECH_RECOGNITION_MODEL` 設成 `auto` 或 `tea-asr-1.1-mini`，或是解除安裝 `speech-recognition` 後以 `CAPTURE_SPEECH_RECOGNITION_VARIANT=cuda` 重新安裝。`GET /v2/runtime/requirements` 仍是 `ready`（`auto` 與 mini 仍可執行），`detail` 是同一句話。worker 內部仍以 `model not installed` 拒絕，留作第二道檢查。`probe` 在 mini、它的架構目錄與 aligner 都存在時就緒，不要求 primary。
 

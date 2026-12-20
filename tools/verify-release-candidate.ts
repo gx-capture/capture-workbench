@@ -9,7 +9,7 @@ import {
 } from './release/candidate-verification-summary.ts';
 
 const EXPECTED_SCHEMA_SHA256 =
-  '2af7b836b8f55415188e58618454492919ffb9c54bef4c263210b05dde49cb55';
+  '8018a3f168269b233116fd3d754245e1f616ae77fe3e982d61404e84e32204e3';
 const EXPECTED_NPM_PACKAGES = new Set([
   '@gx-capture/capture-workbench-ui',
   '@gx-capture/capture-runtime-client',

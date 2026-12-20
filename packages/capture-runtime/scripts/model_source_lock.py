@@ -34,7 +34,11 @@ MAX_SOURCE_LOCK_TOTAL_BYTES = 10 * 1024**3
 REQUIREMENT_IDS = ("text-recognition", "speech-recognition")
 # Units a host may leave uninstalled. A lock lists them after the required
 # ones, in this order, or leaves them out.
-OPTIONAL_REQUIREMENT_IDS = ("speaker-diarization", "vertical-japanese-reader")
+OPTIONAL_REQUIREMENT_IDS = (
+    "speech-recognition-high-accuracy",
+    "speaker-diarization",
+    "vertical-japanese-reader",
+)
 CORE_ONLY_RELEASE_MODE = "core-only"
 MODEL_ENABLED_RELEASE_MODE = "model-enabled"
 PENDING_SPEECH_FREEZE_BLOCKER = (
@@ -350,6 +354,7 @@ def _validate_requirement(
             raise ModelSourceLockError(
                 f"{requirement_id} entries must reference license and NOTICE"
             )
+    _validate_speech_unit_layout(requirement)
     if requirement_id == "text-recognition":
         pipeline = next((item for item in validated if item["path"] == "model/pipeline.json"), None)
         if pipeline is None or pipeline["kind"] != "derived":
@@ -661,19 +666,21 @@ def model_delivery(lock: dict[str, Any], requirement_id: str) -> dict[str, Any]:
     }
 
 
-# CPU speech publishes the mini checkpoint, its architecture directory, and the
-# aligner. These names are the files that content cannot ship without. The
-# speech worker is not imported here: catalog generation must not load it.
-_CPU_SPEECH_MODEL_ROOTS = (
+# The speech recognition unit is the mini checkpoint, its architecture directory
+# and the aligner; both its ``cuda`` and ``cpu`` contents deliver these files.
+# TEA-ASR-1.1 and its architecture directory are the optional high-accuracy unit
+# (issue #274). The speech worker is not imported here: catalog generation must
+# not load it.
+_SPEECH_RECOGNITION_MODEL_ROOTS = (
     "model/aligner",
     "model/fallback",
     "model/fallback-architecture",
 )
-_CPU_SPEECH_FORBIDDEN_ROOTS = (
+_HIGH_ACCURACY_SPEECH_MODEL_ROOTS = (
     "model/primary",
     "model/primary-architecture",
 )
-_CPU_SPEECH_EXPECTED_PATHS = frozenset(
+_SPEECH_RECOGNITION_REQUIRED_PATHS = frozenset(
     {
         "model/aligner/chat_template.jinja",
         "model/aligner/config.json",
@@ -694,77 +701,63 @@ _CPU_SPEECH_EXPECTED_PATHS = frozenset(
         "model/fallback/tokenizer_config.json",
     }
 )
+_HIGH_ACCURACY_SPEECH_REQUIRED_PATHS = frozenset(
+    {
+        "model/primary-architecture/chat_template.jinja",
+        "model/primary-architecture/config.json",
+        "model/primary-architecture/processor_config.json",
+        "model/primary-architecture/tokenizer.json",
+        "model/primary-architecture/tokenizer_config.json",
+        "model/primary/added_tokens.json",
+        "model/primary/generation_config.json",
+        "model/primary/model.safetensors",
+        "model/primary/special_tokens_map.json",
+        "model/primary/tokenizer.json",
+        "model/primary/tokenizer_config.json",
+    }
+)
+_SPEECH_UNIT_LAYOUT = {
+    "speech-recognition": (_SPEECH_RECOGNITION_MODEL_ROOTS, _SPEECH_RECOGNITION_REQUIRED_PATHS),
+    "speech-recognition-high-accuracy": (
+        _HIGH_ACCURACY_SPEECH_MODEL_ROOTS,
+        _HIGH_ACCURACY_SPEECH_REQUIRED_PATHS,
+    ),
+}
 
 
 def _path_under(path: str, root: str) -> bool:
     return path == root or path.startswith(f"{root}/")
 
 
-def cpu_speech_model_delivery(lock: dict[str, Any]) -> dict[str, Any]:
-    """Speech model files for the ``cpu`` content.
+def _validate_speech_unit_layout(requirement: dict[str, Any]) -> None:
+    """Each speech unit holds its own model directories and the licences they cite.
 
-    The list is the locked ``speech-recognition`` paths under
-    ``model/fallback``, ``model/fallback-architecture`` and ``model/aligner``,
-    plus the license and notice files those entries reference. Each file keeps
-    the lock entry's byte count and sha256. No new locked file is created.
+    A model file outside the unit's directories is refused: TEA-ASR-1.1 in the
+    speech recognition unit would download it again to every GPU machine,
+    which issue #274 made optional.
     """
 
-    try:
-        full = model_delivery(lock, "speech-recognition")
-    except StopIteration as error:
-        raise ModelSourceLockError(
-            "speech-recognition cpu model delivery requires the speech-recognition unit"
-        ) from error
-    files = full["files"]
-    by_path = {item["path"]: item for item in files}
-    selected_paths = {
+    requirement_id = requirement["requirementId"]
+    layout = _SPEECH_UNIT_LAYOUT.get(requirement_id)
+    if layout is None:
+        return
+    roots, required = layout
+    paths = {item["path"] for item in requirement["files"]}
+    outside = sorted(
         item["path"]
-        for item in files
-        if any(_path_under(item["path"], root) for root in _CPU_SPEECH_MODEL_ROOTS)
-    }
-    for path in list(selected_paths):
-        item = by_path[path]
-        for field in ("licensePath", "noticePath"):
-            referenced = item[field]
-            if referenced is None:
-                continue
-            if not isinstance(referenced, str) or referenced not in by_path:
-                raise ModelSourceLockError(
-                    "speech-recognition cpu model delivery references a path that is "
-                    f"not locked: {referenced}"
-                )
-            selected_paths.add(referenced)
-    missing = sorted(_CPU_SPEECH_EXPECTED_PATHS - selected_paths)
+        for item in requirement["files"]
+        if item["kind"] not in {"license", "notice"}
+        and not any(_path_under(item["path"], root) for root in roots)
+    )
+    if outside:
+        raise ModelSourceLockError(
+            f"{requirement_id} holds model files of another unit: " + ", ".join(outside)
+        )
+    missing = sorted(required - paths)
     if missing:
         raise ModelSourceLockError(
-            "speech-recognition cpu model delivery is missing locked paths: " + ", ".join(missing)
+            f"{requirement_id} is missing locked paths: " + ", ".join(missing)
         )
-    forbidden = sorted(
-        path
-        for path in selected_paths
-        if any(_path_under(path, root) for root in _CPU_SPEECH_FORBIDDEN_ROOTS)
-    )
-    if forbidden:
-        raise ModelSourceLockError(
-            "speech-recognition cpu model delivery must not include primary paths: "
-            + ", ".join(forbidden)
-        )
-    selected = [item for item in files if item["path"] in selected_paths]
-    manifest = {
-        "artifactVersion": full["artifactVersion"],
-        "entryPoint": full["entryPoint"],
-        "files": selected,
-        "manifestVersion": "1",
-    }
-    return {
-        "artifactVersion": full["artifactVersion"],
-        "entryCount": len(selected),
-        "entryPoint": full["entryPoint"],
-        "extractedBytes": sum(item["bytes"] for item in selected),
-        "files": selected,
-        "manifestSha256": hashlib.sha256(canonical_json_bytes(manifest)).hexdigest(),
-        "sourceLockSha256": full["sourceLockSha256"],
-    }
 
 
 def repin_text_recognition(lock_path: Path) -> None:

@@ -31,7 +31,16 @@ const evidencePath = join(outputDirectory, 'real-media-smoke.json');
 const maxInstallationWaitMs = 90 * 60_000;
 const maxCaptureWaitMs = 20 * 60_000;
 export const ownedRuntimeObserverTimeoutMs = 45_000;
-export const dependencyOrder = ['text-recognition', 'speech-recognition'] as const;
+// The frozen speech fixture runs TEA-ASR-1.1, which is the optional unit
+// speech-recognition-high-accuracy (issue #274); it is models only.
+export const dependencyOrder = [
+  'text-recognition',
+  'speech-recognition',
+  'speech-recognition-high-accuracy',
+] as const;
+const MODEL_ONLY_REQUIREMENT_IDS: ReadonlySet<string> = new Set([
+  'speech-recognition-high-accuracy',
+]);
 
 const canonicalSourceLockPath = join(
   workspaceRoot,
@@ -134,7 +143,7 @@ interface MediaEvidence {
   readonly evidenceKind: 'real-core-first-media-diagnostic';
   readonly releaseGateSatisfied: false;
   readonly consumerE2e: false;
-  readonly dependencyOrder: readonly ['text-recognition', 'speech-recognition'];
+  readonly dependencyOrder: typeof dependencyOrder;
   readonly pdf: {
     readonly extractionEngine: string;
     readonly model: string;
@@ -256,6 +265,7 @@ function embeddedRequirementReason(
   } catch {
     return 'embedded engine catalog does not contain a complete worker/model delivery';
   }
+  const modelOnly = MODEL_ONLY_REQUIREMENT_IDS.has(requirementId);
   for (const delivery of deliveries) {
     const unavailableReason = delivery.unavailableReason;
     if (typeof unavailableReason === 'string' && unavailableReason.trim()) {
@@ -263,7 +273,7 @@ function embeddedRequirementReason(
     }
     if (
       !Array.isArray(delivery.artifacts) ||
-      delivery.artifacts.length === 0 ||
+      (delivery.artifacts.length === 0) !== modelOnly ||
       !asObject(delivery.modelFiles)
     ) {
       return 'embedded engine catalog does not contain a complete worker/model delivery';

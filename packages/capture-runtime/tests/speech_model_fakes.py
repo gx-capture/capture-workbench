@@ -279,6 +279,8 @@ def adapter(root, fake, *, audio=None, **options):
     model_tree(root)
     return backends.TeaAsrAdapter(
         root,
+        # The tree holds TEA-ASR-1.1 too, as if its optional unit were installed.
+        high_accuracy_models_dir=options.pop("high_accuracy_models_dir", root),
         prefer_gpu=options.pop("prefer_gpu", True),
         max_duration_ms=120_000,
         torch_module=fake._torch(),

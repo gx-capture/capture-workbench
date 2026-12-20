@@ -2514,3 +2514,78 @@ def test_decodes_install_kind_on_requirements_and_installations() -> None:
                 "downloadedBytes": 0,
             }
         )
+
+
+def test_decodes_high_accuracy_speech_requirement_and_starts_installation() -> None:
+    from capture_runtime_client import (
+        RuntimeInstallation,
+        RuntimeInstallKind,
+        RuntimeRequirement,
+    )
+
+    reuse_requirement = {
+        "requirementId": "speech-recognition-high-accuracy",
+        "kind": "speech-recognition-high-accuracy",
+        "displayName": "High-accuracy speech recognition",
+        "status": "installable",
+        "optional": True,
+        "requiredFor": ["recording"],
+        "installStrategy": "runtime-catalog",
+        "installKind": "reuse",
+        "artifact": None,
+        "detail": "The installed files are checked again for this release.",
+    }
+    unavailable_requirement = {
+        "requirementId": "speech-recognition-high-accuracy",
+        "kind": "speech-recognition-high-accuracy",
+        "displayName": "High-accuracy speech recognition",
+        "status": "unavailable",
+        "optional": True,
+        "requiredFor": ["recording"],
+        "installStrategy": "runtime-catalog",
+        "artifact": None,
+        "detail": (
+            "The high-accuracy speech model runs only with the cuda speech recognition "
+            "content; this computer uses the cpu content."
+        ),
+    }
+    reuse_installation = {
+        "installationId": "install-ha-1",
+        "requirementId": "speech-recognition-high-accuracy",
+        "status": "running",
+        "progress": 0.5,
+        "installKind": "reuse",
+        "createdAt": "2026-12-20T00:00:00Z",
+        "updatedAt": "2026-12-20T00:00:00Z",
+    }
+
+    parsed_reuse = RuntimeRequirement.model_validate(reuse_requirement)
+    assert parsed_reuse.requirement_id == "speech-recognition-high-accuracy"
+    assert parsed_reuse.install_kind is RuntimeInstallKind.REUSE
+    assert parsed_reuse.download_bytes is None
+
+    parsed_unavailable = RuntimeRequirement.model_validate(unavailable_requirement)
+    assert parsed_unavailable.status.value == "unavailable"
+    assert parsed_unavailable.install_kind is None
+
+    parsed_inst = RuntimeInstallation.model_validate(reuse_installation)
+    assert parsed_inst.requirement_id == "speech-recognition-high-accuracy"
+    assert parsed_inst.install_kind is RuntimeInstallKind.REUSE
+
+    captured_body: list[object] = []
+
+    def start(request: httpx.Request) -> httpx.Response:
+        captured_body.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json=reuse_installation, request=request)
+
+    client = CaptureRuntimeClient(
+        transport=_transport({("POST", "/v2/runtime/installations"): start})
+    )
+    started = client.start_installation(
+        "speech-recognition-high-accuracy",
+        idempotency_key="idempotency-ha-1",
+    )
+    assert started.requirement_id == "speech-recognition-high-accuracy"
+    assert captured_body == [
+        {"requirementId": "speech-recognition-high-accuracy", "consent": True}
+    ]

@@ -11,7 +11,6 @@ from model_source_lock import (
     CORE_ONLY_RELEASE_MODE,
     OPTIONAL_REQUIREMENT_IDS,
     PENDING_SPEECH_FREEZE_BLOCKER,
-    cpu_speech_model_delivery,
     load_source_lock,
     model_delivery,
     release_mode,
@@ -177,7 +176,11 @@ def speech_contents(
     source_lock: dict[str, Any],
     release_base_url: str,
 ) -> dict[str, object]:
-    """Speech as ``cuda`` then ``cpu``. Both workers use the runtime version."""
+    """Speech as ``cuda`` then ``cpu``. Both workers use the runtime version.
+
+    Both contents deliver the same model files: mini and the aligner. TEA-ASR-1.1
+    is the optional high-accuracy unit, which only the ``cuda`` worker loads.
+    """
 
     return {
         "requirementId": "speech-recognition",
@@ -195,7 +198,7 @@ def speech_contents(
                 archive=cpu_archive,
                 manifest=cpu_manifest,
                 entry_point="capture-engine-speech-recognition-cpu.exe",
-                model_files=cpu_speech_model_delivery(source_lock),
+                model_files=model_delivery(source_lock, "speech-recognition"),
                 release_base_url=release_base_url,
             ),
         ],
@@ -361,6 +364,16 @@ def main() -> None:
         if source_lock is None
         else {item["requirementId"] for item in source_lock["requirements"]}
     )
+    if "speech-recognition-high-accuracy" in locked_ids:
+        # Models only: TEA-ASR-1.1 runs inside the cuda speech recognition worker.
+        requirements.append(
+            {
+                "requirementId": "speech-recognition-high-accuracy",
+                "artifacts": [],
+                "modelFiles": model_delivery(source_lock, "speech-recognition-high-accuracy"),
+                "unavailableReason": None,
+            }
+        )
     if "speaker-diarization" in locked_ids:
         assert "speaker-diarization" in OPTIONAL_REQUIREMENT_IDS
         archive = arguments.diarization_worker_archive

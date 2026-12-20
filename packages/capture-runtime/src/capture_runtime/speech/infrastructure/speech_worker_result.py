@@ -191,9 +191,10 @@ class SpeechWorkerMethods:
         timeout_seconds: float = DEFAULT_RUN_TIMEOUT_SECONDS,
         ocr_progress: Callable[[int, int], None] | None = None,
         on_permille: Callable[[int], None] | None = None,
-        vertical_reader_dir: Path | None = None,
+        model_unit_dir: Path | None = None,
     ) -> WorkerRunResult:
-        del ocr_progress, vertical_reader_dir
+        """``model_unit_dir``: the high-accuracy unit's folder, when it is installed."""
+        del ocr_progress
         if not source_path.is_file() or not source_path.is_absolute():
             raise ValueError("worker source path must be an existing absolute file")
         payload: dict[str, object] = {
@@ -204,6 +205,9 @@ class SpeechWorkerMethods:
             "mediaType": media_type,
             "options": options,
         }
+        # Present only when the optional high-accuracy unit is installed and ready.
+        if model_unit_dir is not None:
+            payload["highAccuracyModelPath"] = str(model_unit_dir)
         progress_handler = _permille_handler(on_permille)
         # The speech worker owns its single classified CUDA-to-CPU retry.
         # Repeating a failed CPU constructor here would exceed that bound.

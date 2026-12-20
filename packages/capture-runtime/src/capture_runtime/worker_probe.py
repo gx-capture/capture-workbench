@@ -31,16 +31,26 @@ class EngineProbe:
 def directory_digest(root: Path, relative_files: Iterable[str] | None = None) -> str:
     """Hash each file's relative path and bytes; ``relative_files`` fixes the set and order."""
 
-    digest = hashlib.sha256()
     paths = (
         [root / relative for relative in relative_files]
         if relative_files is not None
         else sorted(path for path in root.rglob("*") if path.is_file())
     )
-    for path in paths:
+    return labelled_files_digest((path.relative_to(root).as_posix(), path) for path in paths)
+
+
+def labelled_files_digest(files: Iterable[tuple[str, Path]]) -> str:
+    """Hash each label and its file's bytes, in the given order.
+
+    The label stands for the path relative to one model folder, also when the
+    files come from several installed units.
+    """
+
+    digest = hashlib.sha256()
+    for label, path in files:
         if not path.is_file():
             raise FileNotFoundError(path)
-        digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+        digest.update(label.encode("utf-8"))
         digest.update(b"\0")
         with path.open("rb") as source:
             while chunk := source.read(1024 * 1024):
@@ -52,4 +62,5 @@ __all__ = [
     "EngineProbe",
     "EngineRuntimeUnavailableError",
     "directory_digest",
+    "labelled_files_digest",
 ]

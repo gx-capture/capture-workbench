@@ -119,6 +119,7 @@ from ._engine_model_units import (
     ModelUnitSnapshot,
     active_model_unit_dir,
     commit_model_unit_reuse,
+    has_model_unit_record,
     install_model_unit,
     model_unit_install_kind,
     model_unit_snapshot,
@@ -141,6 +142,13 @@ from ._installed_engine_reuse import (
     reusable_state,
     state_names_delivery,
     verify_installed_delivery,
+)
+from ._model_unit_adoption import (
+    SPLIT_MODEL_UNITS,
+    adoption_sources,
+    commit_model_unit_adoption,
+    release_adopted_source,
+    stage_model_unit_adoption,
 )
 
 DEFAULT_ACTIVE_ENGINE_RESOLUTION_TIMEOUT_SECONDS = (
@@ -549,14 +557,86 @@ class EngineInstallationManager:
         requirement_id = delivery.requirement_id
         rejected = self._reuse_rejected.get(requirement_id) == content_sha256(delivery)
         if delivery.model_only:
-            return model_unit_install_kind(
-                self._requirement_root(requirement_id),
-                self.requirement(requirement_id),
-                reuse_rejected=rejected,
+            requirement = self.requirement(requirement_id)
+            kind = model_unit_install_kind(
+                self._requirement_root(requirement_id), requirement, reuse_rejected=rejected
             )
+            # An earlier release installed this unit's files inside another unit
+            # (issue #274): they are adopted without a download. Files that failed
+            # that check make it an update, which the user starts.
+            if kind == RuntimeInstallKind.INSTALL and self._adoption_source(requirement):
+                return RuntimeInstallKind.UPDATE if rejected else RuntimeInstallKind.REUSE
+            return kind
         return engine_install_kind(
             self._read_active_state(requirement_id), delivery, reuse_rejected=rejected
         )
+
+    def _adoption_source(self, requirement: EngineRequirementDescriptor) -> Path | None:
+        """An earlier install of another unit that holds this unit's files, checked by size."""
+
+        source_id = SPLIT_MODEL_UNITS.get(requirement.requirement_id)
+        if source_id is None or not requirement.complete:
+            return None
+        sources = adoption_sources(self._requirement_root(source_id), requirement.model_delivery())
+        return sources[0] if sources else None
+
+    def _split_units(self, source_id: str) -> list[EngineRequirementDescriptor]:
+        """The complete models-only units whose files earlier ``source_id`` installs held."""
+
+        units = []
+        for unit_id, unit_source in SPLIT_MODEL_UNITS.items():
+            if unit_source != source_id:
+                continue
+            try:
+                unit = self.requirement(unit_id)
+            except EngineCatalogError:
+                continue
+            if unit.complete and unit.model_only:
+                units.append(unit)
+        return units
+
+    def _unadopted_versions(self, source_id: str) -> frozenset[str]:
+        """Version directories of ``source_id`` that hold files of a unit not yet installed.
+
+        An update of ``source_id`` keeps them: removing them would lose a model
+        that the earlier release installed and that its unit could still adopt.
+        """
+
+        root = self._requirement_root(source_id)
+        return frozenset(
+            version.name
+            for unit in self._split_units(source_id)
+            if not self.is_installed(unit.requirement_id)
+            for version in adoption_sources(root, unit.model_delivery())
+        )
+
+    async def _adopt_split_units(self, source_id: str, cancel_event: asyncio.Event) -> None:
+        """Before an update of ``source_id`` can remove its earlier install, adopt what it holds.
+
+        A failed adoption is no install failure: the update then keeps the
+        earlier directory (see ``_unadopted_versions``).
+        """
+
+        for unit in self._split_units(source_id):
+            await self._adopt_unit(unit, cancel_event)
+
+    async def _adopt_unit(
+        self, unit: EngineRequirementDescriptor, cancel_event: asyncio.Event
+    ) -> None:
+        """Adopt ``unit`` under its own locks unless it is installed; a failure is remembered."""
+
+        unit_id = unit.requirement_id
+        async with self._locks.setdefault(unit_id, asyncio.Lock()):
+            with _ExclusiveInstallFile(self._requirement_root(unit_id) / ".install.lock"):
+                if not await _file_operation(self.is_installed, unit_id):
+                    await self._reuse_locked(
+                        unit, unit, cancel_event=cancel_event, report_progress=lambda _v: None
+                    )
+
+    async def _remove_replaced_versions(self, requirement_id: str, active_version: str) -> None:
+        root = self._requirement_root(requirement_id)
+        keep = await _file_operation(self._unadopted_versions, requirement_id)
+        await _commit_operation(self._remove_inactive_versions, root, active_version, keep=keep)
 
     def is_installed(self, requirement_id: str) -> bool:
         requirement = self.requirement(requirement_id)
@@ -802,6 +882,7 @@ class EngineInstallationManager:
         async with lock:
             requirement_root = self._requirement_root(requirement_id)
             with _ExclusiveInstallFile(requirement_root / ".install.lock"):
+                await self._adopt_split_units(requirement_id, cancel_event)
                 await self._install_locked(
                     requirement,
                     cancel_event=cancel_event,
@@ -879,7 +960,9 @@ class EngineInstallationManager:
             loop.call_soon_threadsafe(report_progress, value)
 
         try:
-            if delivery.model_only:
+            if delivery.model_only and not has_model_unit_record(root):
+                await self._adopt_model_unit(requirement, stop, progress)
+            elif delivery.model_only:
                 reused = await _cancellable_file_operation(
                     stop, verify_model_unit_for_reuse, root, requirement, stop, progress
                 )
@@ -892,6 +975,36 @@ class EngineInstallationManager:
         self._forget_verified(requirement_id, keep_records=True)
         self._reuse_rejected.pop(requirement_id, None)
         return True
+
+    async def _adopt_model_unit(
+        self,
+        requirement: EngineRequirementDescriptor,
+        stop: InstallStop,
+        report_progress: Callable[[float], None],
+    ) -> None:
+        """Adopt the unit's files from an earlier install of another unit (issue #274)."""
+
+        root = self._requirement_root(requirement.requirement_id)
+        source = await _file_operation(self._adoption_source, requirement)
+        if source is None:
+            raise EngineInstallationError("no earlier install holds this unit's files")
+        await _file_operation(self._remove_stale_install_residue, root)
+        adoption = await _cancellable_file_operation(
+            stop, stage_model_unit_adoption, root, requirement, source, stop, report_progress
+        )
+        await _commit_operation(commit_model_unit_adoption, root, adoption, stop)
+        # The unit is installed: the earlier copies are no longer needed. Files
+        # the source still delivers itself (a shared licence) stay.
+        source_requirement = self.requirement(SPLIT_MODEL_UNITS[requirement.requirement_id])
+        kept = {
+            item.path
+            for delivery in (source_requirement.contents or (source_requirement,))
+            if delivery.complete
+            for item in delivery.model_delivery().files
+        }
+        await _file_operation(
+            release_adopted_source, source, requirement.model_delivery(), frozenset(kept)
+        )
 
     async def _reuse_engine(
         self,
@@ -1234,9 +1347,7 @@ class EngineInstallationManager:
             # installed engine.
             activated = True
             report_progress(1)
-            await _commit_operation(
-                self._remove_inactive_versions, requirement_root, artifact_version
-            )
+            await self._remove_replaced_versions(requirement.requirement_id, artifact_version)
         finally:
             cleanup_operation = _commit_operation if activated else _file_operation
             await cleanup_operation(
@@ -1309,8 +1420,10 @@ class EngineInstallationManager:
         return _resolved_child_impl(root, relative)
 
     @staticmethod
-    def _remove_inactive_versions(root: Path, active_version: str) -> None:
-        _remove_inactive_versions_impl(root, active_version)
+    def _remove_inactive_versions(
+        root: Path, active_version: str, *, keep: frozenset[str] = frozenset()
+    ) -> None:
+        _remove_inactive_versions_impl(root, active_version, keep=keep)
 
     @classmethod
     def _remove_stale_install_residue(cls, root: Path) -> None:

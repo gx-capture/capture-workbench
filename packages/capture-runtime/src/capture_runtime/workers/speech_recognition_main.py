@@ -145,17 +145,27 @@ def _session_content() -> str | None:
     return raw
 
 
+def _high_accuracy_models_dir(value: object, content: str | None) -> Path | None:
+    """The installed high-accuracy unit's model folder, which the runtime sends when it is ready.
+
+    The cpu content never loads TEA-ASR-1.1, so a folder sent with it is refused.
+    """
+
+    if value is None:
+        return None
+    if not isinstance(value, str) or content == "cpu":
+        raise ValueError("Speech recognition high-accuracy model path is invalid")
+    path = Path(value)
+    if not path.is_absolute() or not path.is_dir():
+        raise ValueError("Speech recognition high-accuracy model path is invalid")
+    return path
+
+
 def _import_speech_runtime() -> None:
     for module in ("torch", "transformers", "librosa", "numpy", "av"):
         _report_stage(speech_import_stage(module, "start"))
         importlib.import_module(module)
         _report_stage(speech_import_stage(module, "complete"))
-
-
-def _payload(request: WorkerRequestModel, expected: set[str]) -> dict[str, Any]:
-    if set(request.payload) != expected:
-        raise ValueError("Speech recognition worker payload fields are invalid")
-    return request.payload
 
 
 def _probe(request: WorkerRequestModel) -> dict[str, Any]:
@@ -203,10 +213,6 @@ def _probe(request: WorkerRequestModel) -> dict[str, Any]:
         raise ValueError("Speech recognition modelPath must be an existing absolute directory")
     adapter = TeaAsrAdapter(
         model_path,
-        primary_model="primary",
-        fallback_model="fallback",
-        primary_provenance_model="tea-asr-1.1",
-        fallback_provenance_model="tea-asr-1.1-mini",
         prefer_gpu=prefer_gpu,
         content=content,
         max_duration_ms=8 * 60 * 60 * 1000,
@@ -240,18 +246,16 @@ def _run_expected_terms(value: object, language: str | None) -> list[str] | None
     return terms
 
 
+_RUN_FIELDS = frozenset(
+    {"requirementId", "artifactVersion", "modelPath", "sourcePath", "mediaType", "options"}
+)
+
+
 def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None) -> dict[str, Any]:
-    payload = _payload(
-        request,
-        {
-            "requirementId",
-            "artifactVersion",
-            "modelPath",
-            "sourcePath",
-            "mediaType",
-            "options",
-        },
-    )
+    # highAccuracyModelPath is present only when the optional unit is installed.
+    if set(request.payload) - {"highAccuracyModelPath"} != _RUN_FIELDS:
+        raise ValueError("Speech recognition worker payload fields are invalid")
+    payload = request.payload
     if payload["requirementId"] != "speech-recognition":
         raise ValueError("Speech recognition requirementId is invalid")
     source_value = payload["sourcePath"]
@@ -276,10 +280,11 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
     allow_cpu_fallback = options.get("allowCpuFallback", True)
     word_timestamps = options.get("wordTimestamps", False)
     language = options.get("language")
-    # Without "model" TEA-ASR-1.1 runs on either device. Without "content" the
-    # installed unit is the legacy pack, which follows the same rule.
+    # Without "model" TEA-ASR-1.1 runs when its unit was sent, else mini, on
+    # either device. Without "content" the engine is the legacy pack.
     model = options.get("model")
     content = _content_option(options)
+    high_accuracy_dir = _high_accuracy_models_dir(payload.get("highAccuracyModelPath"), content)
     from capture_runtime.contracts import SPOKEN_LANGUAGES
 
     language_valid = "language" not in options or (
@@ -315,10 +320,7 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
     expected_terms = _run_expected_terms(options.get("expectedTerms"), language)
     adapter = TeaAsrAdapter(
         model_path,
-        primary_model="primary",
-        fallback_model="fallback",
-        primary_provenance_model="tea-asr-1.1",
-        fallback_provenance_model="tea-asr-1.1-mini",
+        high_accuracy_models_dir=high_accuracy_dir,
         model=model,
         content=content,
         prefer_gpu=prefer_gpu,
@@ -399,16 +401,18 @@ def _session() -> None:
     temp_dir = Path(os.environ.get("CAPTURE_SESSION_TEMP_DIR", ""))
     if not model_path.is_absolute() or not model_path.is_dir() or not temp_dir.is_absolute():
         raise ValueError("Speech recognition session paths are invalid")
+    content = _session_content()
+    high_accuracy_dir = _high_accuracy_models_dir(
+        os.environ.get("CAPTURE_SESSION_HIGH_ACCURACY_MODEL_PATH"), content
+    )
     # One adapter for the worker's life: a warm worker serves several captures
-    # with its models loaded.
+    # with its models loaded. The runtime keys a warm worker by the high-accuracy
+    # unit too, so installing or removing it starts a new worker.
     adapter = TeaAsrAdapter(
         model_path,
-        primary_model="primary",
-        fallback_model="fallback",
-        primary_provenance_model="tea-asr-1.1",
-        fallback_provenance_model="tea-asr-1.1-mini",
+        high_accuracy_models_dir=high_accuracy_dir,
         model=os.environ.get("CAPTURE_SESSION_SPEECH_MODEL") or None,
-        content=_session_content(),
+        content=content,
         require_gpu=os.environ.get("CAPTURE_SESSION_REQUIRE_SPEECH_RECOGNITION_GPU") == "1",
         prefer_gpu=os.environ.get("CAPTURE_SESSION_PREFER_GPU", "1") == "1",
         allow_cpu_fallback=os.environ.get("CAPTURE_SESSION_ALLOW_CPU_FALLBACK", "1") == "1",

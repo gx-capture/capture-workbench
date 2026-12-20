@@ -1154,12 +1154,18 @@ Check a new release like this:
     (`dist/candidate/model-probe-evidence.json`: hashes and counts only)
     beside the manual CPU transcription below.
   - `verify_release_model_candidate.py` compares model deliveries with the
-    source lock: `cuda` must carry the lock's full speech files, and `cpu`
-    exactly the subset that `cpu_speech_model_delivery` in `model_source_lock.py` derives,
-    with the same bytes and sha256 and no `model/primary` path.
+    source lock: both speech contents carry exactly the lock's
+    `speech-recognition` files (mini and the aligner), with the same bytes and
+    sha256. TEA-ASR-1.1 is the lock's optional models-only unit
+    `speech-recognition-high-accuracy` (#274); `model_source_lock.py
+    validate` refuses a model file of one speech unit in the other, and the
+    catalog lists the unit right after `speech-recognition`, in the lock's
+    order (the candidate workflow compares the two orders).
   - `verify_release_model_candidate.py` runs both packs. It installs `cuda`
-    whatever the machine's driver and checks the frozen private fixture. It
-    then installs the candidate's own `cpu` archive and model subset in a
+    whatever the machine's driver, transcribes the private fixture with the
+    pack alone and requires `tea-asr-1.1-mini` / `cuda` (no transcript frozen),
+    then installs `speech-recognition-high-accuracy` and checks the frozen
+    private fixture (`tea-asr-1.1` / `cuda`). It then installs the candidate's own `cpu` archive and model subset in a
     second install root, probes it and transcribes the same private audio,
     requiring `tea-asr-1.1-mini` / `cpu`, a non-empty transcript and ordered
     segments; no transcript is frozen for this pack, and the evidence keeps
@@ -1172,9 +1178,13 @@ Check a new release like this:
     remove it when the machine is idle with
     `corepack pnpm run kept-run-trees -- --remove <path>`. On a GitHub runner
     it is a temporary directory, deleted at the end.
-  - Smokes whose oracle is `tea-asr-1.1` / `cuda` force that pack: the
-    real-media smoke and the progressive audio oracle set
-    `CAPTURE_SPEECH_RECOGNITION_VARIANT=cuda`. The ambient-environment
+  - Smokes whose oracle is `tea-asr-1.1` / `cuda` install the optional unit: the real-media smoke installs
+    `speech-recognition-high-accuracy` after `speech-recognition`, and the
+    progressive audio oracle installs it when
+    `CAPTURE_REAL_ENGINES_HIGH_ACCURACY_SPEECH=1` (otherwise it expects
+    `tea-asr-1.1-mini`). The real-media smoke sets
+    `CAPTURE_SPEECH_RECOGNITION_VARIANT=cuda`; the oracle passes on the pack it
+    selected, and refuses the unit on the `cpu` pack. The ambient-environment
     check in `release-candidate.yml` rejects any
     `CAPTURE_SPEECH_RECOGNITION_*` variable.
 - Every runtime, engine, and desktop asset matches `releaseAssets` in `capture-release-manifest-v2.json` (size and SHA-256). Published v1 releases keep their original asset list and bytes.

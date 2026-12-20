@@ -117,7 +117,7 @@ sequenceDiagram
 
 應用程式更新後，引擎目錄裡同一需求的新版本可能與這台電腦已安裝的內容完全相同，也可能已有變動。判斷是否相同依賴內容雜湊（`contentSha256`），只計入 worker 封存檔的 SHA-256、位元組大小與進入點，以及模型的進入點和每個檔案的相對路徑、位元組大小與 SHA-256；下載 URL、修訂號、授權資料與 `artifactVersion` 不計入內容識別。
 
-`RuntimeRequirement.installKind` 只在 `status` 為 `installable`、且屬於 runtime 目錄供應的引擎（`text-recognition`、`speech-recognition`、`speaker-diarization`、`vertical-japanese-reader`）時出現，結構化需求不帶這個欄位：
+`RuntimeRequirement.installKind` 只在 `status` 為 `installable`、且屬於 runtime 目錄供應的引擎（`text-recognition`、`speech-recognition`、`speech-recognition-high-accuracy`、`speaker-diarization`、`vertical-japanese-reader`）時出現，結構化需求不帶這個欄位：
 
 - `install`：這台電腦上尚未安裝該需求的任何交付。
 - `update`：這台電腦已有較早的交付，且新版內容與之不同。`downloadBytes` 仍代表這台電腦還需要下載的位元組數（共用下載快取已有的檔案不重複計算）。安裝時把缺少的檔案下載到新目錄、啟用新版本後，再移除舊目錄。
@@ -129,7 +129,9 @@ runtime 啟動時會主動為每個 `installKind` 為 `reuse` 的需求建立一
 
 離線時，`reuse` 不需要網路連線即可完成；內容已改變的引擎則維持 `installable` / `update` 與其下載大小，在沒有連線時執行安裝會以 `installation_io_failed` 失敗。不論是哪一種更換，舊目錄都在新版本啟用後才移除。
 
-內部的 `active.json` 在 `stateVersion` `"3"` 新增 `contentSha256` 與 `installDirectory` 欄位；只有模型的單元（`vertical-japanese-reader`）的 `active-model.json` 在 `stateVersion` `"2"` 新增相同的兩個欄位，它的內容識別不含 worker。沿用只改寫這份紀錄：`artifactVersion` 改為新版本，`installDirectory` 仍指向原本的目錄，檔案不搬動；中途中斷時舊紀錄不變，下次啟動再試一次。`"1"` 與 `"2"` 紀錄仍可讀取，它們沒有內容識別，沿用時由完整重新計算的雜湊決定。較舊的 runtime 讀到 `"3"` 紀錄會視為尚未安裝，並安裝到自己的目錄中，待自己的版本啟用後才移除較新的目錄。
+內部的 `active.json` 在 `stateVersion` `"3"` 新增 `contentSha256` 與 `installDirectory` 欄位；只有模型的單元（`speech-recognition-high-accuracy`、`vertical-japanese-reader`）的 `active-model.json` 在 `stateVersion` `"2"` 新增相同的兩個欄位，它的內容識別不含 worker。沿用只改寫這份紀錄：`artifactVersion` 改為新版本，`installDirectory` 仍指向原本的目錄，檔案不搬動；中途中斷時舊紀錄不變，下次啟動再試一次。`"1"` 與 `"2"` 紀錄仍可讀取，它們沒有內容識別，沿用時由完整重新計算的雜湊決定。較舊的 runtime 讀到 `"3"` 紀錄會視為尚未安裝，並安裝到自己的目錄中，待自己的版本啟用後才移除較新的目錄。
+
+從較早的 `cuda` 語音辨識安裝拆出 `speech-recognition-high-accuracy` 時，runtime 不重新下載，而是把舊目錄中的模型檔案納管為這個單元：啟動時以一個 `reuse` 安裝作業進行；`speech-recognition` 的安裝或更新開始前若尚未納管，也在同一個作業中先納管。做法是先以硬連結把檔案放到單元的暫存目錄（硬連結失敗時改為複製，但磁碟剩餘空間須至少為這些檔案的大小加上 512 MiB），依新版引擎目錄對每個檔案計算完整 SHA-256，移入版本目錄並以單次原子寫入 `active-model.json` 啟用；啟用後才從舊的 `speech-recognition` 目錄刪除只屬於該單元的檔案（兩者共用的授權等檔案保留），因此解除安裝這個單元後不會再被納管。若納管失敗（例如雜湊不符或空間不足），不會刪除任何舊檔案，該單元轉為 `update` 並帶上下載大小；`speech-recognition` 更新時也會保留仍存有該單元檔案的舊版本目錄，直到 `speech-recognition-high-accuracy` 安裝完成後的下一次 `speech-recognition` 更新，或解除安裝 `speech-recognition` 時才移除。
 
 ## 下載的網路中斷
 

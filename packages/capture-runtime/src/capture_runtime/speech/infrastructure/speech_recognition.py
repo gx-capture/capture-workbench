@@ -56,7 +56,7 @@ from capture_runtime.speech.infrastructure.speech_level import (
 from capture_runtime.worker_probe import (
     EngineProbe,
     EngineRuntimeUnavailableError,
-    directory_digest,
+    labelled_files_digest,
 )
 from capture_runtime.worker_stage_policy import (
     os_error_number,
@@ -491,21 +491,28 @@ class _DeviceOptions(TypedDict, total=False):
 class TeaAsrAdapter:
     """One checkpoint on CUDA when a GPU is available, otherwise on CPU.
 
-    A classified CUDA failure retries that same checkpoint once on CPU.
-    The default is TEA-ASR 1.1; an explicit model choice is independent of device.
+    A classified CUDA failure retries that same checkpoint once on CPU. The
+    speech recognition unit holds TEA-ASR-1.1-mini and the aligner; TEA-ASR-1.1
+    is the optional high-accuracy unit, passed as ``high_accuracy_models_dir``
+    (issue #274). Without a model choice the adapter runs TEA-ASR-1.1 when that
+    unit is installed and mini otherwise; an explicit choice is independent of
+    device, and TEA-ASR-1.1 without its unit fails before any load.
 
     A ``cpu`` content has no GPU build. It loads TEA-ASR-1.1-mini and reports
-    device ``cpu``. ``tea-asr-1.1`` is not in that content, so it fails before load.
+    device ``cpu``, and never uses the high-accuracy unit.
     """
+
+    # The installed folders, and the model names provenance reports for them.
+    primary_model = "primary"
+    fallback_model = "fallback"
+    primary_provenance_model = "tea-asr-1.1"
+    fallback_provenance_model = "tea-asr-1.1-mini"
 
     def __init__(
         self,
         models_dir: Path,
         *,
-        primary_model: str = "primary",
-        fallback_model: str = "fallback",
-        primary_provenance_model: str = "tea-asr-1.1",
-        fallback_provenance_model: str = "tea-asr-1.1-mini",
+        high_accuracy_models_dir: Path | None = None,
         model: str | None = None,
         content: str | None = None,
         prefer_gpu: bool,
@@ -519,18 +526,21 @@ class TeaAsrAdapter:
         **device_options: Unpack[_DeviceOptions],
     ) -> None:
         self.models_dir = models_dir.resolve()
-        self.primary_model, self.fallback_model = primary_model, fallback_model
-        self.primary_provenance_model = primary_provenance_model
-        self.fallback_provenance_model = fallback_provenance_model
         # None and "cuda" are today's pack. "cpu" is the CPU content. Anything
         # else must fail closed: guessing from a missing primary/ would hide a
         # truncated CUDA install.
         if content not in {None, "cuda", "cpu"}:
             raise ValueError("Speech recognition content is invalid")
         self.content = content
+        # The cpu content never loads TEA-ASR-1.1, so it ignores the unit's folder.
+        self.high_accuracy_models_dir = (
+            None
+            if high_accuracy_models_dir is None or content == "cpu"
+            else high_accuracy_models_dir.resolve()
+        )
         # A model chosen by its provenance name runs on either device, also after a
-        # GPU fallback; None keeps the primary checkpoint on both devices.
-        if model not in {None, primary_provenance_model, fallback_provenance_model}:
+        # GPU fallback; None picks TEA-ASR-1.1 when its unit is installed, else mini.
+        if model not in {None, self.primary_provenance_model, self.fallback_provenance_model}:
             raise ValueError("Speech recognition model is invalid")
         self.chosen_model = model
         self.require_gpu = device_options.get("require_gpu", False)
@@ -619,11 +629,14 @@ class TeaAsrAdapter:
         return available is not None and available < _MODEL_LOAD_COMMIT_RESERVE_BYTES[role]
 
     def _reject_uninstalled_model(self) -> None:
-        """A cpu content has no TEA-ASR 1.1 checkpoint. Do not substitute mini."""
+        """TEA-ASR-1.1 chosen without its unit, or on a cpu content. Do not substitute mini."""
 
         if self.require_gpu and self.content == "cpu":
             raise SpeechGpuUnavailable()
-        if self.content == "cpu" and self.chosen_model == self.primary_provenance_model:
+        if (
+            self.chosen_model == self.primary_provenance_model
+            and self.high_accuracy_models_dir is None
+        ):
             raise EngineRuntimeUnavailableError("model not installed")
 
     def _selection(self) -> tuple[str, str]:
@@ -631,19 +644,37 @@ class TeaAsrAdapter:
 
         if self.content == "cpu":
             return self.fallback_model, self.fallback_provenance_model
-        identity = self.chosen_model or self.primary_provenance_model
+        identity = self.chosen_model or (
+            self.primary_provenance_model
+            if self.high_accuracy_models_dir is not None
+            else self.fallback_provenance_model
+        )
         if identity == self.primary_provenance_model:
             return self.primary_model, identity
         return self.fallback_model, identity
 
+    def _model_root(self, selected: str) -> Path:
+        """Where the selected checkpoint and its architecture folder are installed."""
+
+        if selected == self.primary_model and self.high_accuracy_models_dir is not None:
+            return self.high_accuracy_models_dir
+        return self.models_dir
+
     def _model_digest(self, selected: str) -> str:
-        paths = sorted(
-            str(path.relative_to(self.models_dir).as_posix())
-            for folder in (selected, f"{selected}-architecture", "aligner")
-            for path in (self.models_dir / folder).rglob("*")
+        # Labelled by the folder names alone, so the digest of TEA-ASR-1.1 is the same
+        # as when it was installed beside mini in one folder.
+        root = self._model_root(selected)
+        files = [
+            (path.relative_to(base).as_posix(), path)
+            for base, folders in (
+                (root, (selected, f"{selected}-architecture")),
+                (self.models_dir, ("aligner",)),
+            )
+            for folder in folders
+            for path in (base / folder).rglob("*")
             if path.is_file()
-        )
-        return directory_digest(self.models_dir, paths)
+        ]
+        return labelled_files_digest(sorted(files))
 
     def _report_stage(self, stage: str) -> None:
         safe = sanitize_worker_stage(stage)
@@ -664,25 +695,27 @@ class TeaAsrAdapter:
             importlib.util.find_spec(name) is not None
             for name in ("torch", "transformers", "numpy", "librosa", "av")
         )
-        if self.content == "cpu":
-            required = {
-                self.fallback_model: CHECKPOINT_FILES,
-                f"{self.fallback_model}-architecture": ARCHITECTURE_FILES,
-                "aligner": ALIGNER_FILES,
-            }
-        else:
-            required = {
-                self.primary_model: CHECKPOINT_FILES,
-                self.fallback_model: CHECKPOINT_FILES,
-                f"{self.primary_model}-architecture": ARCHITECTURE_FILES,
-                f"{self.fallback_model}-architecture": ARCHITECTURE_FILES,
-                "aligner": ALIGNER_FILES,
-            }
+        # Every content runs mini and the aligner. TEA-ASR-1.1 is checked only
+        # where its unit was passed: it is optional.
+        required = [
+            (self.models_dir, self.fallback_model, CHECKPOINT_FILES),
+            (self.models_dir, f"{self.fallback_model}-architecture", ARCHITECTURE_FILES),
+            (self.models_dir, "aligner", ALIGNER_FILES),
+        ]
+        if self.high_accuracy_models_dir is not None:
+            required += [
+                (self.high_accuracy_models_dir, self.primary_model, CHECKPOINT_FILES),
+                (
+                    self.high_accuracy_models_dir,
+                    f"{self.primary_model}-architecture",
+                    ARCHITECTURE_FILES,
+                ),
+            ]
         missing = [
             f"{folder}/{name}"
-            for folder, names in required.items()
+            for root, folder, names in required
             for name in names
-            if not (self.models_dir / folder / name).is_file()
+            if not (root / folder / name).is_file()
         ]
         code_detail = None if code_ready else "Missing speech recognition runtime dependencies."
         if code_ready and not can_raise_quiet_speech():
@@ -897,8 +930,8 @@ class TeaAsrAdapter:
 
             def load_recognizer() -> tuple[Any, Any]:
                 loaded_processor, loaded = _load_asr(
-                    self.models_dir / selected,
-                    self.models_dir / f"{selected}-architecture",
+                    self._model_root(selected) / selected,
+                    self._model_root(selected) / f"{selected}-architecture",
                     transformers,
                     dtype,
                 )

@@ -556,6 +556,13 @@
       "retired": false
     },
     {
+      "id": "CaptureRequirementId.speech-recognition-high-accuracy",
+      "label": "引擎需求：高準確度語音辨識",
+      "codeName": "CaptureRequirementId.speech-recognition-high-accuracy",
+      "enum": { "enumId": "CaptureRequirementId", "value": "speech-recognition-high-accuracy" },
+      "retired": false
+    },
+    {
       "id": "CaptureRequirementId.vertical-japanese-reader",
       "label": "引擎需求：日文直書閱讀器",
       "codeName": "CaptureRequirementId.vertical-japanese-reader",

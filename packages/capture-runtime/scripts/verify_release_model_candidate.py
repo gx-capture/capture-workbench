@@ -17,7 +17,6 @@ import httpx
 from model_source_lock import (
     PENDING_SPEECH_FREEZE_BLOCKER,
     ModelSourceLockError,
-    cpu_speech_model_delivery,
     load_source_lock,
     model_delivery,
     source_lock_sha256,
@@ -31,6 +30,7 @@ from capture_runtime.ocr.infrastructure.ocr_projection import OcrPipeline, image
 from capture_runtime.provisioning.infrastructure.engine_catalog import (
     EngineArtifactDescriptor,
     EngineCatalog,
+    EngineCatalogError,
     EngineRequirementDescriptor,
     canonical_json_bytes,
     load_engine_catalog,
@@ -50,6 +50,9 @@ SPEECH_CANDIDATE_TIMEOUT_SECONDS = 60 * 60
 # the CPU, which is several times slower than the CUDA pass.
 CPU_SPEECH_CANDIDATE_TIMEOUT_SECONDS = 3 * 60 * 60
 CPU_SPEECH_CONTENT_MODEL = "tea-asr-1.1-mini"
+# The speech pack alone runs mini; TEA-ASR-1.1 is the optional unit (issue #274).
+SPEECH_PACK_MODEL = "tea-asr-1.1-mini"
+HIGH_ACCURACY_SPEECH = "speech-recognition-high-accuracy"
 # Local runs keep their work directory (the OCR, cuda and cpu speech installs,
 # gigabytes of small files) instead of deleting it: the delete stalls a
 # Windows development machine and is not what the verifier checks. The format
@@ -296,11 +299,11 @@ _UNBOUND_CANDIDATE_CATALOG = "candidate catalog is incomplete or not bound to th
 def _expected_content_delivery(
     lock: dict[str, Any], requirement: EngineRequirementDescriptor, content_id: str
 ) -> dict[str, Any]:
-    """``cuda`` delivers the lock's full unit; ``cpu`` the subset the generator derives."""
+    """Each content delivers the lock's unit: speech ``cuda`` and ``cpu`` the same files."""
 
-    if content_id == "cpu" and requirement.requirement_id == "speech-recognition":
-        return cpu_speech_model_delivery(lock)
-    if content_id == "cuda":
+    if content_id == "cuda" or (
+        content_id == "cpu" and requirement.requirement_id == "speech-recognition"
+    ):
         return model_delivery(lock, requirement.requirement_id)
     raise EngineInstallationError(_UNBOUND_CANDIDATE_CATALOG)
 
@@ -389,27 +392,56 @@ async def _verify_cpu_speech_engine(
     )
     if not probe.ready or probe.device != "cpu":
         raise EngineInstallationError("candidate cpu speech worker probe was not ready on cpu")
+    return await _unfrozen_speech_run(
+        engine,
+        worker_client,
+        source_path=source_path,
+        fixture=fixture,
+        options=_cpu_speech_run_options(),
+        expected=(CPU_SPEECH_CONTENT_MODEL, "cpu"),
+        timeout_seconds=CPU_SPEECH_CANDIDATE_TIMEOUT_SECONDS,
+    )
+
+
+async def _unfrozen_speech_run(
+    engine: InstalledEngine,
+    worker_client: WorkerClient,
+    *,
+    source_path: Path,
+    fixture: dict[str, Any],
+    options: dict[str, object],
+    expected: tuple[str, str],
+    timeout_seconds: float,
+) -> dict[str, object]:
+    """Run speech recognition on the fixture where no transcript is frozen.
+
+    Checks the model and device that ran, a non-empty transcript and ordered
+    segments; the evidence keeps hashes and counts only.
+    """
+
     run = await worker_client.run(
         engine,
         source_path=source_path,
         media_type=fixture["mediaType"],
-        options=_cpu_speech_run_options(),
+        options=options,
         cancel_event=asyncio.Event(),
-        timeout_seconds=CPU_SPEECH_CANDIDATE_TIMEOUT_SECONDS,
+        timeout_seconds=timeout_seconds,
     )
     normalized = _normalized_text(run.segments)
     monotonic = _segments_monotonic(run.segments)
     if (
         not normalized
         or run.engine != fixture["expectedEngine"]
-        or run.model != CPU_SPEECH_CONTENT_MODEL
-        or run.device != "cpu"
+        or (run.model, run.device) != expected
         or not monotonic
     ):
-        raise EngineInstallationError("candidate cpu speech output/provenance is invalid")
+        raise EngineInstallationError(
+            f"candidate {expected[1]} speech output/provenance without a frozen transcript "
+            "is invalid"
+        )
     return {
         "assertionsPassed": True,
-        "contentId": "cpu",
+        "contentId": engine.content_id,
         "device": run.device,
         "digest": run.digest,
         "engine": run.engine,
@@ -420,6 +452,26 @@ async def _verify_cpu_speech_engine(
         "segmentCount": len(run.segments),
         "segmentsMonotonic": monotonic,
     }
+
+
+async def _install_high_accuracy_speech(manager: EngineInstallationManager) -> Path:
+    """Install the optional TEA-ASR-1.1 unit; the frozen fixture runs on it."""
+
+    try:
+        manager.requirement(HIGH_ACCURACY_SPEECH)
+    except EngineCatalogError as error:
+        raise EngineInstallationError(
+            "candidate catalog has no high-accuracy speech unit"
+        ) from error
+    await manager.install(
+        HIGH_ACCURACY_SPEECH,
+        cancel_event=asyncio.Event(),
+        report_progress=lambda _value: None,
+    )
+    models = manager.active_model_unit(HIGH_ACCURACY_SPEECH)
+    if models is None:
+        raise EngineInstallationError("candidate high-accuracy speech unit did not activate")
+    return models
 
 
 async def _verify_cpu_speech_content(
@@ -498,6 +550,8 @@ async def _verify_speech_preflight(
             engine = manager.active_engine("speech-recognition")
             if engine is None:
                 raise EngineInstallationError("private speech preflight did not activate")
+            # The frozen pair is TEA-ASR-1.1 on CUDA, which is the optional unit.
+            high_accuracy = await _install_high_accuracy_speech(manager)
             run = await worker_client.run(
                 engine,
                 source_path=fixture_path,
@@ -508,6 +562,7 @@ async def _verify_speech_preflight(
                 },
                 cancel_event=asyncio.Event(),
                 timeout_seconds=SPEECH_CANDIDATE_TIMEOUT_SECONDS,
+                model_unit_dir=high_accuracy,
             )
             normalized_digest = hashlib.sha256(
                 _normalized_text(run.segments).encode("utf-8")
@@ -668,8 +723,22 @@ async def verify_candidate(
                             runtime_version=RUNTIME_VERSION
                         ).serialize_manifest((page,)),
                     }
+                    high_accuracy = None
                 else:
                     run_options = _speech_run_options(fixture)
+                    # The speech pack alone runs mini on CUDA; no transcript is frozen.
+                    results.append(
+                        await _unfrozen_speech_run(
+                            engine,
+                            worker_client,
+                            source_path=source_path,
+                            fixture=fixture,
+                            options=run_options,
+                            expected=(SPEECH_PACK_MODEL, fixture["expectedDevice"]),
+                            timeout_seconds=SPEECH_CANDIDATE_TIMEOUT_SECONDS,
+                        )
+                    )
+                    high_accuracy = await _install_high_accuracy_speech(manager)
                 run = await worker_client.run(
                     engine,
                     source_path=source_path,
@@ -679,6 +748,7 @@ async def verify_candidate(
                     timeout_seconds=(
                         600 if fixture_kind == "ocr" else SPEECH_CANDIDATE_TIMEOUT_SECONDS
                     ),
+                    model_unit_dir=high_accuracy,
                 )
                 monotonic = _segments_monotonic(run.segments)
                 if (

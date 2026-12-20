@@ -160,11 +160,12 @@ export interface ExpectedSpeechProvenance {
 /**
  * The installed speech pack's default: the packaged host forwards no speech
  * model or pack setting, so the runtime installs the `cuda` pack where the
- * NVIDIA driver is present and the `cpu` pack elsewhere.
+ * NVIDIA driver is present and the `cpu` pack elsewhere. Both run mini: the
+ * journey installs only the speech pack, not the optional TEA-ASR-1.1 unit.
  */
 export function expectedSpeechProvenance(nvidiaDriverPresent: boolean): ExpectedSpeechProvenance {
   return nvidiaDriverPresent
-    ? { pack: 'cuda', model: 'tea-asr-1.1', device: 'cuda' }
+    ? { pack: 'cuda', model: 'tea-asr-1.1-mini', device: 'cuda' }
     : { pack: 'cpu', model: 'tea-asr-1.1-mini', device: 'cpu' };
 }
 
