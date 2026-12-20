@@ -587,10 +587,22 @@ describe('AsrPage', () => {
     expect(el.querySelector('[data-testid="asr-speakers-update-hint"]')?.textContent?.trim()).toBe(
       '有新版本，需下載約 300 MB',
     );
-    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.textContent?.trim()).toBe('更新');
+    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.textContent?.trim()).toBe(
+      '更新說話者辨識',
+    );
     expect(el.querySelector('[data-testid="asr-install-speakers"]')?.getAttribute('aria-label')).toBe(
       '更新說話者辨識',
     );
+
+    setDesktopLocale('en');
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.textContent?.trim()).toBe(
+      'Update speaker identification',
+    );
+    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.getAttribute('aria-label')).toBe(
+      'Update speaker identification',
+    );
+    setDesktopLocale('zh-TW');
 
     features.requirements.set([
       { ...speechUpdate, status: 'ready' },
@@ -600,7 +612,9 @@ describe('AsrPage', () => {
     expect(el.querySelector('[data-testid="asr-speakers-update-hint"]')?.textContent?.trim()).toBe(
       '已在這台電腦上，不需下載',
     );
-    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.textContent?.trim()).toBe('更新');
+    expect(el.querySelector('[data-testid="asr-install-speakers"]')?.textContent?.trim()).toBe(
+      '更新說話者辨識',
+    );
   });
 
   it('shows checking progress bar and label for optional speaker pack reuse', () => {

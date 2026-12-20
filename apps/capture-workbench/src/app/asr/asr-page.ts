@@ -114,7 +114,7 @@ export class AsrPage {
       return {
         installing: false,
         checking: false,
-        label: this.m().offerUpdate,
+        label: this.m().asrUpdateSpeakers,
         sizeText: installableSizeText(
           requirement,
           formatApproximateBytes(requirement.downloadBytes),

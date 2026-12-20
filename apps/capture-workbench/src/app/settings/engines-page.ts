@@ -162,10 +162,11 @@ export class EnginesPage {
 
   /** The size column. An installable engine with nothing left to fetch still needs words. */
   protected sizeText(requirement: RuntimeRequirement): string {
-    return (
-      installableSizeText(requirement, this.sizeLabel(requirement), this.m()) ??
-      '—'
-    );
+    const size = this.sizeLabel(requirement);
+    if (isUpdateRequirement(requirement) && size) {
+      return this.m().updateDownloadSize(size);
+    }
+    return installableSizeText(requirement, size, this.m()) ?? '—';
   }
 
   protected installLabel(requirement: RuntimeRequirement): string {

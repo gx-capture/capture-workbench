@@ -12,6 +12,7 @@ export interface InstallationMessages {
   readonly offerUpdate: string;
   readonly updateAvailable: string;
   readonly updateAvailableWithSize: (size: string) => string;
+  readonly updateDownloadSize: (size: string) => string;
   readonly installProgressChecking: string;
   readonly ocrUpdateNamed: (name: string) => string;
   readonly asrUpdateNamed: (name: string) => string;
@@ -35,6 +36,8 @@ export const INSTALLATION_MESSAGES: Readonly<Record<DesktopLocale, InstallationM
     updateAvailable: '有新版本',
     updateAvailableWithSize: (size) =>
       `有新版本，需下載${size.startsWith('約') ? size : `約 ${size}`}`,
+    updateDownloadSize: (size) =>
+      `需下載${size.startsWith('約') ? size : `約 ${size}`}`,
     installProgressChecking: '正在確認引擎',
     ocrUpdateNamed: (name) => `更新文字辨識以處理 ${name}`,
     asrUpdateNamed: (name) => `更新語音辨識以處理 ${name}`,
@@ -56,6 +59,8 @@ export const INSTALLATION_MESSAGES: Readonly<Record<DesktopLocale, InstallationM
     updateAvailable: 'Update available',
     updateAvailableWithSize: (size) =>
       `A new version is available; about ${size.startsWith('~') ? size.slice(1) : size} to download`,
+    updateDownloadSize: (size) =>
+      `About ${size.startsWith('~') ? size.slice(1) : size} to download`,
     installProgressChecking: 'Checking the engine',
     ocrUpdateNamed: (name) => `Update text recognition for ${name}`,
     asrUpdateNamed: (name) => `Update speech recognition for ${name}`,

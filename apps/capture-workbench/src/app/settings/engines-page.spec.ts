@@ -199,6 +199,7 @@ describe('EnginesPage removal', () => {
     const { fixture } = await renderEngines({
       requirements: [
         { ...requirement('text-recognition', 'installable', 144_000_000), installKind: 'update' },
+        { ...requirement('vertical-japanese-reader', 'installable', 1_200_000_000), installKind: 'update' },
         { ...requirement('speech-recognition', 'installable', null), installKind: 'update' },
       ],
     });
@@ -206,9 +207,15 @@ describe('EnginesPage removal', () => {
     const ocr = engineRow(page, 'text-recognition');
     expect(ocr.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('有新版本');
     expect(ocr.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
-      '有新版本，需下載約 144 MB',
+      '需下載約 144 MB',
     );
     expect(ocr.querySelector('[data-testid="engine-row-install"]')?.textContent?.trim()).toBe('更新');
+
+    const vjr = engineRow(page, 'vertical-japanese-reader');
+    expect(vjr.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('有新版本');
+    expect(vjr.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
+      '需下載約 1.2 GB',
+    );
 
     const speech = engineRow(page, 'speech-recognition');
     expect(speech.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('有新版本');
@@ -221,7 +228,10 @@ describe('EnginesPage removal', () => {
     fixture.detectChanges();
     expect(ocr.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('Update available');
     expect(ocr.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
-      'A new version is available; about 144 MB to download',
+      'About 144 MB to download',
+    );
+    expect(vjr.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
+      'About 1.2 GB to download',
     );
     expect(ocr.querySelector('[data-testid="engine-row-install"]')?.textContent?.trim()).toBe('Update');
   });
@@ -268,7 +278,7 @@ describe('EnginesPage removal', () => {
     });
     const row = engineRow(fixture.nativeElement, 'text-recognition');
     expect(row.querySelector('[data-testid="engine-row-size"]')?.textContent?.trim()).toBe(
-      '有新版本，需下載約 144 MB',
+      '需下載約 144 MB',
     );
     expect(row.querySelector('[data-testid="engine-row-status"]')?.textContent?.trim()).toBe('有新版本');
     expect(row.querySelector('[data-testid="engine-row-install"]')?.textContent?.trim()).toBe('更新');
