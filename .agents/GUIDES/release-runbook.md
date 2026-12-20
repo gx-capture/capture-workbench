@@ -151,12 +151,37 @@ source of truth for inputs.
 ## In preparation: 0.15.0 (minor, changes the contract)
 
 - Release-preparation pull request #635 (tracking issue #634; the release
-  blockers check passes). Model-source tag
+  blockers check passes), squash-merged as the source commit `4f8e5567`; push
+  CI on it 50607009393 (`installer` included) passed in 28 minutes.
+  Model-source tag
   `capture-runtime-model-sources-v0.15.0` on `61eb792a` (OCR profile
   `ocr-b9d0d036f63a6582`, the first without the release version). The lock's
   `speech-recognition-high-accuracy` unit was split from `speech-recognition`
   by #632 with unchanged hashes and approval; this release only moves the
   version and the text-recognition pins.
+- Candidates (2026-12-20), first run of the concurrent route (#617): the
+  package candidate 50609803526 (candidate `1a1dd345…`, manifest
+  `eae3628e…`, 1.5 minutes) and the runtime candidate 50609832641
+  (`model-enabled`; candidate `7df0ec6e…`, manifest `afdfaa1b…`, 18 minutes)
+  were dispatched together; the release candidate 50611951844 (candidate
+  `24fd3264…`, manifest `28c3ef72…`) followed 4 minutes after the runtime
+  candidate, while `main` was still the source commit, and passed every job
+  in 15 minutes (`verify-windows-install` and `verify-model-enabled-runtime`
+  included). `contract-impact.json` classifies it `breaking` against 0.14.1:
+  the contract-set hash, with the new requirement id and `installKind` as
+  `manual-review` schema changes. Nothing is published yet.
+- `cpu` speech pack evidence: manual transcription on 2026-12-20 (Windows 11)
+  against runtime candidate 50609832641. With
+  `CAPTURE_SPEECH_RECOGNITION_VARIANT=cpu` and the model left on `auto`, speech
+  showed `installable` with `downloadBytes` 3,746,402,267, and
+  `speech-recognition-high-accuracy` showed `unavailable` before and after.
+  The installation completed in 1,670 s with the engine cache off (a slow
+  network that evening) and `active.json` names `contentId` `cpu`. The same
+  37.6 s `zh` recording as for 0.14.1 transcribed in 29.3 s: provenance
+  `tea-asr-1.1-mini` / `cpu`, 5 ordered, time-located segments, no warnings.
+  Only the `cpu` content's worker was served on loopback, checked against the
+  candidate catalog. Device sampling: the speech worker ran on the CPU, and no
+  process of the runtime used a GPU adapter.
 - Full local model check (`verify-release-model-candidate`): required, because
   the OCR worker (its profile) and the speech model deliveries changed. It
   passed on 2026-12-20 on the release-preparation branch with every worker
