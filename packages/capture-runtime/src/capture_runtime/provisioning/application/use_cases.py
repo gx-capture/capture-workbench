@@ -31,14 +31,14 @@ class InstallRequirement:
     def __init__(self, service: InstallationService) -> None:
         self._service = service
 
-    def execute(
+    async def execute(
         self,
         *,
         idempotency_key: str,
         request_fingerprint: str,
         requirement_id: str,
     ) -> RuntimeInstallation:
-        return self._service.create(
+        return await self._service.create(
             idempotency_key=idempotency_key,
             request_fingerprint=request_fingerprint,
             requirement_id=requirement_id,

@@ -49,6 +49,9 @@ export type OcrProvenanceStatus = "resolved" | "unavailable";
 export type OcrProvenanceUnavailableReason = "model_unavailable" | "worker_crashed" | "worker_timeout" | "protocol_failure";
 
 /** Wire enum. */
+export type RuntimeInstallKind = "install" | "update" | "reuse";
+
+/** Wire enum. */
 export type RuntimeInstallationStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "manual_action_required";
 
 /** Wire enum. */
@@ -390,6 +393,7 @@ export interface RuntimeInstallation {
   readonly completedAt?: string | null;
   readonly downloadBytes?: number | null;
   readonly downloadedBytes?: number | null;
+  readonly installKind?: RuntimeInstallKind | null;
 }
 
 export interface RuntimeInstallations {
@@ -420,6 +424,7 @@ export interface RuntimeRequirement {
   readonly detail?: string | null;
   readonly artifact?: RuntimeArtifactDescriptor | null;
   readonly downloadBytes?: number | null;
+  readonly installKind?: RuntimeInstallKind | null;
 }
 
 export interface RuntimeRequirements {

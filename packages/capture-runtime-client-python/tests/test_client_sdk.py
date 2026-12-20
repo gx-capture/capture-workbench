@@ -2440,3 +2440,77 @@ def test_finds_and_deletes_a_capture_by_its_client_request_id() -> None:
     assert runtime.log == [_LOOKUP, "DELETE /v2/captures/by-client-request-id"]
     assert runtime.keys[_LOOKUP] == _RECOVERY_REQUEST_ID
     assert runtime.keys["DELETE /v2/captures/by-client-request-id"] == _RECOVERY_REQUEST_ID
+
+
+def test_decodes_install_kind_on_requirements_and_installations() -> None:
+    from pydantic import ValidationError
+
+    from capture_runtime_client import (
+        RuntimeInstallation,
+        RuntimeInstallKind,
+        RuntimeRequirement,
+    )
+
+    requirement = {
+        "requirementId": "speech-recognition",
+        "kind": "speech-recognition",
+        "displayName": "Speech recognition",
+        "status": "installable",
+        "requiredFor": ["recording"],
+        "installStrategy": "runtime-catalog",
+    }
+    installation = {
+        "installationId": "install-1",
+        "requirementId": "speech-recognition",
+        "status": "running",
+        "progress": 0.4,
+        "createdAt": "2026-11-02T00:00:00Z",
+        "updatedAt": "2026-11-02T00:00:00Z",
+    }
+
+    assert RuntimeRequirement.model_validate(requirement).install_kind is None
+    assert (
+        RuntimeRequirement.model_validate({**requirement, "installKind": None}).install_kind
+        is None
+    )
+    assert RuntimeInstallation.model_validate(installation).install_kind is None
+    assert (
+        RuntimeInstallation.model_validate({**installation, "installKind": None}).install_kind
+        is None
+    )
+
+    for expected in (
+        RuntimeInstallKind.INSTALL,
+        RuntimeInstallKind.UPDATE,
+        RuntimeInstallKind.REUSE,
+    ):
+        parsed_req = RuntimeRequirement.model_validate(
+            {**requirement, "installKind": expected.value}
+        )
+        parsed_inst = RuntimeInstallation.model_validate(
+            {**installation, "installKind": expected.value}
+        )
+        assert parsed_req.install_kind is expected
+        assert parsed_inst.install_kind is expected
+
+    with pytest.raises(ValidationError):
+        RuntimeRequirement.model_validate({**requirement, "installKind": "reinstall"})
+    with pytest.raises(ValidationError):
+        RuntimeInstallation.model_validate({**installation, "installKind": "reinstall"})
+    with pytest.raises(ValidationError):
+        RuntimeRequirement.model_validate(
+            {**requirement, "status": "ready", "installKind": "reuse"}
+        )
+    with pytest.raises(ValidationError):
+        RuntimeRequirement.model_validate(
+            {**requirement, "installKind": "reuse", "downloadBytes": 1000}
+        )
+    with pytest.raises(ValidationError):
+        RuntimeInstallation.model_validate(
+            {
+                **installation,
+                "installKind": "reuse",
+                "downloadBytes": 1000,
+                "downloadedBytes": 0,
+            }
+        )

@@ -207,12 +207,17 @@ def create_app(
             runtime_settings.extraction.temp_dir, runtime_settings.app_data_dir
         )
         runtime_dependencies.streaming_repository.initialize()
-        runtime_dependencies.installation_repository.initialize()
         runtime_dependencies.model_installation_repository.initialize()
         runtime_dependencies.structuring_session_service.initialize()
         # Re-check on every executable start.  A frozen binary must fail closed
         # if a route is added/removed without regenerating its contract set.
         validate_route_inventory(_app.routes, runtime_contract_set)
+        # Loads the recorded installations; after an application update, engines
+        # whose content did not change are checked and reused in the background.
+        runtime_dependencies.installation_service.start(
+            runtime_dependencies.enabled_requirement_ids,
+            runtime_dependencies.disabled_requirement_ids,
+        )
         try:
             yield
         finally:

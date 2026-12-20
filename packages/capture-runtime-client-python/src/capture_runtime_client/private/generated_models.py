@@ -170,6 +170,20 @@ class RuntimeRequirementStatus(StrEnum):
     UNAVAILABLE = "unavailable"
 
 
+class RuntimeInstallKind(StrEnum):
+    """What installing a runtime-catalog engine does on this computer.
+
+    ``install``: nothing of the requirement is installed. ``update``: an earlier
+    delivery is installed and the new one differs, so the changed files are
+    downloaded. ``reuse``: an earlier delivery with the same content is
+    installed; installing checks its files again and downloads nothing.
+    """
+
+    INSTALL = "install"
+    UPDATE = "update"
+    REUSE = "reuse"
+
+
 class OcrComputeMode(StrEnum):
     GPU = "gpu"
     CPU_FALLBACK = "cpu-fallback"
@@ -583,11 +597,18 @@ class RuntimeRequirement(StrictModel):
     # host can show the size before the user agrees. Absent when the install
     # strategy has no size the runtime knows, such as winget or a manual step.
     download_bytes: int | None = Field(default=None, ge=1)
+    # Present only on an installable runtime-catalog engine. A host words its
+    # offer by it: install, update, or a check of the installed files.
+    install_kind: RuntimeInstallKind | None = None
 
     @model_validator(mode="after")
     def _validate_kind(self) -> Self:
         if self.kind != self.requirement_id:
             raise ValueError("kind must equal requirementId")
+        if self.install_kind is not None and self.status != RuntimeRequirementStatus.INSTALLABLE:
+            raise ValueError("installKind is present only when status is installable")
+        if self.install_kind == RuntimeInstallKind.REUSE and self.download_bytes is not None:
+            raise ValueError("a reuse downloads nothing, so it has no downloadBytes")
         return self
 
 
@@ -687,6 +708,9 @@ class RuntimeInstallation(StrictModel):
     # started downloading. Installs without a known size never set them.
     download_bytes: int | None = Field(default=None, ge=1)
     downloaded_bytes: int | None = Field(default=None, ge=0)
+    # What the installation does, fixed when it starts. The runtime starts a
+    # reuse installation by itself after an application update.
+    install_kind: RuntimeInstallKind | None = None
 
     _aware_times = field_validator("created_at", "updated_at", "completed_at")(
         lambda value: None if value is None else _require_aware(value)
@@ -696,6 +720,8 @@ class RuntimeInstallation(StrictModel):
     def _validate_download(self) -> Self:
         if (self.download_bytes is None) != (self.downloaded_bytes is None):
             raise ValueError("downloadBytes and downloadedBytes are set together")
+        if self.install_kind == RuntimeInstallKind.REUSE and self.download_bytes is not None:
+            raise ValueError("a reuse downloads nothing, so it has no downloadBytes")
         if (
             self.download_bytes is not None
             and self.downloaded_bytes is not None
@@ -1446,6 +1472,7 @@ __all__ = [
     'RuntimeInstallationStatus',
     'StructuringModelOptionStatus',
     'RuntimeRequirementStatus',
+    'RuntimeInstallKind',
     'OcrComputeMode',
     'OcrAdapterClass',
     'OcrComputeReasonCode',

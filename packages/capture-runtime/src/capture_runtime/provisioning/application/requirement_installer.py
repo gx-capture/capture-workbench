@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable, Collection
 from typing import Protocol
 
-from capture_runtime.contracts import RuntimeRequirement
+from capture_runtime.contracts import RuntimeInstallKind, RuntimeRequirement
 from capture_runtime.install_progress import DownloadProgress
 
 
@@ -35,6 +35,20 @@ class RequirementInstaller(Protocol):
         report_progress: Callable[[float], None],
         report_download: DownloadProgress | None = None,
     ) -> None: ...
+
+    async def reuse(
+        self,
+        requirement_id: str,
+        *,
+        cancel_event: asyncio.Event,
+        report_progress: Callable[[float], None],
+    ) -> None:
+        """Re-check installed files of unchanged content and make them active; never downloads."""
+        ...
+
+    def install_kind(self, requirement_id: str) -> RuntimeInstallKind | None:
+        """What installing the requirement does now, without hashing; None when not an engine."""
+        ...
 
     def is_uninstallable(self, requirement_id: str) -> bool:
         """Whether the requirement is an engine install unit this installer can remove."""

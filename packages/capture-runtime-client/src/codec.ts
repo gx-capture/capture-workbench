@@ -1,4 +1,5 @@
 import { validateCaptureDocument, validateCaptureExtraction } from './capture-document-validation.js';
+import { validateRuntimeInstallation, validateRuntimeRequirement } from './provisioning-validation.js';
 import { isSameRuntimeMinor } from './private/runtime-version.js';
 import {
   CaptureAuthenticationError,
@@ -45,9 +46,9 @@ export type RuntimeResponseModel =
 
 const MODEL_FIELDS: Record<RuntimeResponseModel, { readonly required: readonly string[]; readonly optional: readonly string[] }> = {
   RuntimeReady: { required: ['ready', 'service', 'apiVersion', 'runtimeVersion', 'captureDocumentSchemaVersion', 'capabilities'], optional: ['message', 'captureDocumentSchemaSha256', 'contractSetVersion', 'ocrCompute'] },
-  RuntimeRequirement: { required: ['requirementId', 'kind', 'displayName', 'status', 'requiredFor', 'installStrategy'], optional: ['optional', 'detail', 'artifact', 'downloadBytes'] },
+  RuntimeRequirement: { required: ['requirementId', 'kind', 'displayName', 'status', 'requiredFor', 'installStrategy'], optional: ['optional', 'detail', 'artifact', 'downloadBytes', 'installKind'] },
   RuntimeRequirements: { required: ['items'], optional: [] },
-  RuntimeInstallation: { required: ['installationId', 'requirementId', 'status', 'progress', 'createdAt', 'updatedAt'], optional: ['error', 'completedAt', 'downloadBytes', 'downloadedBytes'] },
+  RuntimeInstallation: { required: ['installationId', 'requirementId', 'status', 'progress', 'createdAt', 'updatedAt'], optional: ['error', 'completedAt', 'downloadBytes', 'downloadedBytes', 'installKind'] },
   RuntimeInstallations: { required: ['items'], optional: [] },
   StructuringModelInstallation: { required: ['installationId', 'optionId', 'status', 'progress', 'createdAt', 'updatedAt'], optional: ['error', 'completedAt'] },
   StructuringModelOptions: { required: ['catalogSha256', 'items'], optional: [] },
@@ -103,12 +104,7 @@ function validateModelShape(value: unknown, model: RuntimeResponseModel): void {
     validateRuntimeReady(record);
     validateRuntimeCapabilities(asRecord(record['capabilities'], 'RuntimeReady capabilities'));
   }
-  if (model === 'RuntimeInstallation') {
-    if (!REQUIREMENT_IDS.has(record['requirementId'])) {
-      throw new CaptureRuntimeProtocolError('Capture Runtime returned invalid RuntimeInstallation requirement identifier.');
-    }
-    validateRuntimeInstallationDownload(record);
-  }
+  if (model === 'RuntimeInstallation') validateRuntimeInstallation(record, REQUIREMENT_IDS);
   if (model === 'RuntimeInstallations') {
     if (!Array.isArray(record['items'])) {
       throw new CaptureRuntimeProtocolError('Capture Runtime returned invalid RuntimeInstallations items.');
@@ -123,10 +119,7 @@ function validateModelShape(value: unknown, model: RuntimeResponseModel): void {
   }
   if (model === 'CaptureOperation') assertCaptureProgress(record, 'CaptureOperation');
   if (model === 'Ingestion') assertCaptureKind(record['kind'], model);
-  if (model === 'RuntimeRequirement' &&
-      (!REQUIREMENT_IDS.has(record['requirementId']) || record['kind'] !== record['requirementId'])) {
-    throw new CaptureRuntimeProtocolError('Capture Runtime returned invalid RuntimeRequirement identity.');
-  }
+  if (model === 'RuntimeRequirement') validateRuntimeRequirement(record, REQUIREMENT_IDS);
   if (model === 'RuntimeRequirements') {
     if (!Array.isArray(record['items'])) {
       throw new CaptureRuntimeProtocolError('Capture Runtime returned invalid RuntimeRequirements items.');
@@ -749,18 +742,6 @@ function validateRuntimeCapabilities(record: Record<string, unknown>): void {
     if (typeof record[field] !== 'boolean') {
       throw new CaptureRuntimeProtocolError(`Capture Runtime returned invalid readiness ${field}.`);
     }
-  }
-}
-
-/** Download bytes come as a pair, and the count never passes the total. */
-function validateRuntimeInstallationDownload(record: Record<string, unknown>): void {
-  const total = record['downloadBytes'] ?? null;
-  const done = record['downloadedBytes'] ?? null;
-  if (total === null && done === null) return;
-  if (!isSafeIntegerAtLeast(total, 1) || !isSafeIntegerAtLeast(done, 0) || done > total) {
-    throw new CaptureRuntimeProtocolError(
-      'Capture Runtime returned invalid RuntimeInstallation download bytes.',
-    );
   }
 }
 

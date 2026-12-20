@@ -42,6 +42,8 @@ class InstallationJob:
     created_at: datetime | None = None
     updated_at: datetime | None = None
     completed_at: datetime | None = None
+    # install, update or reuse, fixed when the job starts; None outside the engine catalog.
+    install_kind: str | None = None
 
     @property
     def is_terminal(self) -> bool:

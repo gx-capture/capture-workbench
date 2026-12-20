@@ -8,9 +8,6 @@ import zlib
 from pathlib import Path
 from typing import Final
 
-RELEASE_VERSION: Final[str] = json.loads(
-    (Path(__file__).resolve().parents[3] / "release" / "version.json").read_text(encoding="utf-8")
-)["releaseVersion"]
 DET_ONNX_BYTES: Final = 62032837
 DET_ONNX_SHA256: Final = "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1"
 DET_YAML_BYTES: Final = 886
@@ -276,6 +273,7 @@ def _provenance(
     pipeline: bytes,
     license_bytes: bytes,
     notice_bytes: bytes,
+    recorded_release: dict[str, str],
 ) -> bytes:
     files = [
         {
@@ -342,13 +340,16 @@ def _provenance(
                 "paddleocrDetection": DET_REPOSITORY,
                 "paddleocrRecognition": REC_REPOSITORY,
             },
-            "releaseVersion": RELEASE_VERSION,
             "stage": "text-recognition",
+            **recorded_release,
         }
     )
 
 
-def build_files() -> dict[str, bytes]:
+def build_files(*, release_version: str | None = None) -> dict[str, bytes]:
+    """The tracked files. ``release_version`` adds the field the pinned snapshot still has."""
+
+    recorded_release = {} if release_version is None else {"releaseVersion": release_version}
     rgb = render_fixture_rgb()
     png = render_png(rgb)
     pdf = render_image_only_pdf(rgb)
@@ -438,9 +439,9 @@ def build_files() -> dict[str, bytes]:
                     "resize": "bounded-lanczos",
                 },
             },
-            "releaseVersion": RELEASE_VERSION,
             "schemaVersion": "3",
             "verticalReader": VERTICAL_READER,
+            **recorded_release,
         }
     )
     license_bytes = _license_text()
@@ -452,26 +453,44 @@ def build_files() -> dict[str, bytes]:
         "licenses/NOTICE.txt": notice_bytes,
         "model/pipeline.json": pipeline,
         "provenance/text-recognition.json": _provenance(
-            png, pdf, pipeline, license_bytes, notice_bytes
+            png, pdf, pipeline, license_bytes, notice_bytes, recorded_release
         ),
     }
+
+
+def _current_release() -> str:
+    version_file = Path(__file__).resolve().parents[3] / "release" / "version.json"
+    return str(json.loads(version_file.read_text(encoding="utf-8"))["releaseVersion"])
+
+
+def accepted_outputs() -> tuple[dict[str, bytes], ...]:
+    """What the tracked files may be: the generator's output, or the pinned snapshot.
+
+    The snapshot pinned before the generator stopped recording the release keeps
+    ``releaseVersion`` in the profile and the provenance record. It is accepted
+    only while it names the current release, so a version bump makes the release
+    regenerate it once (issue #579). Drop the second form once that is pinned.
+    """
+
+    return (build_files(), build_files(release_version=_current_release()))
 
 
 def _write_or_check(root: Path, *, check: bool) -> None:
     expected = build_files()
     if check:
-        actual_paths = {
-            path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()
+        tracked = {
+            path.relative_to(root).as_posix(): path.read_bytes()
+            for path in root.rglob("*")
+            if path.is_file()
         }
-        if actual_paths != set(expected):
+        if set(tracked) != set(expected):
             raise SystemExit(
                 "Text recognition fixture file set drifted: "
-                f"expected {sorted(expected)}, found {sorted(actual_paths)}"
+                f"expected {sorted(expected)}, found {sorted(tracked)}"
             )
-        for relative, content in expected.items():
-            target = root / relative
-            if target.read_bytes() != content:
-                raise SystemExit(f"Text recognition fixture bytes drifted: {relative}")
+        if tracked not in accepted_outputs():
+            drifted = sorted(path for path in expected if tracked[path] != expected[path])
+            raise SystemExit(f"Text recognition fixture bytes drifted: {', '.join(drifted)}")
         return
     for relative, content in expected.items():
         target = root / relative

@@ -15,13 +15,10 @@ from uuid import uuid4
 from capture_runtime._worker_payloads import WorkerProbeResult
 from capture_runtime.constants.requirements import TEXT_RECOGNITION_REQUIREMENT_ID
 from capture_runtime.constants.runtime_version import RUNTIME_VERSION
-from capture_runtime.contracts import OcrComputePreflight
+from capture_runtime.contracts import OcrComputePreflight, RuntimeInstallKind
 from capture_runtime.install_progress import DownloadProgress
 from capture_runtime.ocr.infrastructure.ocr_preflight import OcrComputeSelection
 from capture_runtime.provisioning.infrastructure.engine_catalog import (
-    ENGINE_CONTENT_STATE_VERSION,
-    ENGINE_STATE_VERSION,
-    ActivatedArtifact,
     ActiveEngineState,
     EngineArtifactDescriptor,
     EngineCatalog,
@@ -121,10 +118,13 @@ from ._engine_installation_residue import (
 from ._engine_model_units import (
     ModelUnitSnapshot,
     active_model_unit_dir,
+    commit_model_unit_reuse,
     install_model_unit,
+    model_unit_install_kind,
     model_unit_snapshot,
     model_unit_state,
     requirement_model_dir,
+    verify_model_unit_for_reuse,
 )
 from ._engine_uninstall import (
     has_unit_files,
@@ -133,6 +133,15 @@ from ._engine_uninstall import (
     remove_unit_files,
 )
 from ._install_stop import InstallStop
+from ._installed_engine_reuse import (
+    EngineDelivery,
+    content_sha256,
+    engine_install_kind,
+    installed_state,
+    reusable_state,
+    state_names_delivery,
+    verify_installed_delivery,
+)
 
 DEFAULT_ACTIVE_ENGINE_RESOLUTION_TIMEOUT_SECONDS = (
     _installation_limits.DEFAULT_ACTIVE_ENGINE_RESOLUTION_TIMEOUT_SECONDS
@@ -285,6 +294,23 @@ def _cleanup_install_attempt(
     )
 
 
+def _verification_binding(
+    state: ActiveEngineState,
+    delivery: EngineDelivery,
+    files: _InstalledFileSnapshot | None,
+) -> dict[str, object]:
+    """The verified-files record of ``state``: what it was verified against, and the files."""
+
+    return verification_record(
+        {
+            **state.to_dict(),
+            "workerDescriptor": delivery.worker_artifact().to_dict(),
+            "modelDelivery": delivery.model_delivery().to_dict(),
+        },
+        files,
+    )
+
+
 def _probe_options_for_installed_content(
     engine: InstalledEngine,
     probe_options: dict[str, object] | None,
@@ -359,6 +385,9 @@ class EngineInstallationManager:
         self._activation_locks: dict[str, AbstractContextManager[object]] = {}
         self._verified_active_engines: dict[str, _VerifiedActiveEngine] = {}
         self._verified_model_units: dict[str, tuple[ModelUnitSnapshot, str]] = {}
+        # The content identity whose installed files failed the reuse check, per
+        # requirement: it is then an update, which downloads (issue #579).
+        self._reuse_rejected: dict[str, str] = {}
         self._verified_active_engines_lock = Lock()
         self._ocr_compute_preflight_cache: dict[
             tuple[InstalledEngine, str], OcrComputePreflight
@@ -494,6 +523,41 @@ class EngineInstallationManager:
             return None
         return network_download(self._delivery_files(delivery), None).total
 
+    def install_delivery(self, requirement: EngineRequirementDescriptor) -> EngineDelivery:
+        """The delivery an install of ``requirement`` uses; its content is fixed from here on."""
+
+        if not requirement.contents:
+            if not requirement.complete:
+                raise EngineInstallationError(
+                    requirement.unavailable_reason or "engine catalog entry is incomplete"
+                )
+            return requirement
+        content_id, chosen = self.choose_content(requirement)
+        if chosen is None:
+            raise EngineInstallationError(
+                f"No {content_id} content is published for this runtime release."
+            )
+        if not chosen.complete:
+            raise EngineInstallationError(
+                chosen.unavailable_reason or "engine catalog entry is incomplete"
+            )
+        return chosen
+
+    def install_kind_for(self, delivery: EngineDelivery) -> RuntimeInstallKind:
+        """Install, update or reuse of a complete delivery; reads records, hashes nothing."""
+
+        requirement_id = delivery.requirement_id
+        rejected = self._reuse_rejected.get(requirement_id) == content_sha256(delivery)
+        if delivery.model_only:
+            return model_unit_install_kind(
+                self._requirement_root(requirement_id),
+                self.requirement(requirement_id),
+                reuse_rejected=rejected,
+            )
+        return engine_install_kind(
+            self._read_active_state(requirement_id), delivery, reuse_rejected=rejected
+        )
+
     def is_installed(self, requirement_id: str) -> bool:
         requirement = self.requirement(requirement_id)
         if requirement.model_only:
@@ -523,19 +587,12 @@ class EngineInstallationManager:
             delivery is None
             or not delivery.complete
             or delivery.model_only
-            or delivery.artifact_version is None
-            or state.artifact_version != delivery.artifact_version
+            or not state_names_delivery(state, delivery)
         ):
             return None
         worker_descriptor = delivery.worker_artifact()
         model_descriptor = delivery.model_delivery()
-        expected_digests = {
-            "worker": worker_descriptor.sha256,
-            "model": model_descriptor.manifest_sha256,
-        }
-        if {item.role: item.sha256 for item in state.activated_artifacts} != expected_digests:
-            return None
-        version_root = self._requirement_root(requirement_id) / "versions" / state.artifact_version
+        version_root = self._requirement_root(requirement_id) / "versions" / state.directory
         worker_root = version_root / "worker"
         model_root = version_root / "model"
         files_before_verification = _installed_engine_snapshot(worker_root, model_root)
@@ -550,14 +607,7 @@ class EngineInstallationManager:
         ):
             return cached.engine
         record_path = version_root / VERIFICATION_RECORD_NAME
-        record = verification_record(
-            {
-                **state.to_dict(),
-                "workerDescriptor": worker_descriptor.to_dict(),
-                "modelDelivery": model_descriptor.to_dict(),
-            },
-            files_before_verification,
-        )
+        record = _verification_binding(state, delivery, files_before_verification)
         record_matches = matches_verification_record(record_path, record)
         if not record_matches:
             discard_verification_record(record_path)
@@ -760,6 +810,126 @@ class EngineInstallationManager:
                     report_download=report_download,
                 )
 
+    async def reuse(
+        self,
+        requirement_id: str,
+        *,
+        cancel_event: asyncio.Event,
+        report_progress: Callable[[float], None],
+    ) -> None:
+        """Make installed files of identical content active without downloading.
+
+        The runtime starts this by itself after an application update, without
+        the user's consent to a download, so it never downloads: files that do
+        not match fail it, and the requirement is then an update.
+        """
+
+        requirement = self.requirement(requirement_id)
+        lock = self._locks.setdefault(requirement_id, asyncio.Lock())
+        async with lock:
+            requirement_root = self._requirement_root(requirement_id)
+            with _ExclusiveInstallFile(requirement_root / ".install.lock"):
+                if await _file_operation(self.is_installed, requirement_id):
+                    report_progress(1)
+                    return
+                delivery = self.install_delivery(requirement)
+                # Decided again under the lock: an uninstall that ran while this
+                # reuse waited leaves nothing to reuse, which is no failure.
+                if self.install_kind_for(delivery) == RuntimeInstallKind.INSTALL:
+                    report_progress(1)
+                    return
+                if not await self._reuse_locked(
+                    requirement,
+                    delivery,
+                    cancel_event=cancel_event,
+                    report_progress=report_progress,
+                ):
+                    raise EngineInstallationError(
+                        "installed engine files differ from this release's catalog; "
+                        "an update downloads them"
+                    )
+                report_progress(1)
+
+    async def _reuse_locked(
+        self,
+        requirement: EngineRequirementDescriptor,
+        delivery: EngineDelivery,
+        *,
+        cancel_event: asyncio.Event,
+        report_progress: Callable[[float], None],
+    ) -> bool:
+        """Reuse the installed files when only the publishing release changed.
+
+        False when the record names other content, or when a full hash of the
+        installed files finds a difference; that content is then remembered as
+        an update. The only write is the final atomic record replace, so an
+        interrupted reuse leaves the previous record for the next attempt.
+        """
+
+        requirement_id = requirement.requirement_id
+        identity = content_sha256(delivery)
+        if self.install_kind_for(delivery) != RuntimeInstallKind.REUSE:
+            return False
+        stop = InstallStop(cancel_event)
+        root = self._requirement_root(requirement_id)
+        loop = asyncio.get_running_loop()
+
+        def progress(value: float) -> None:
+            # The hashing runs in a worker thread; the job is updated on the loop.
+            loop.call_soon_threadsafe(report_progress, value)
+
+        try:
+            if delivery.model_only:
+                reused = await _cancellable_file_operation(
+                    stop, verify_model_unit_for_reuse, root, requirement, stop, progress
+                )
+                await _commit_operation(commit_model_unit_reuse, root, reused, stop)
+            else:
+                await self._reuse_engine(delivery, stop, progress)
+        except EngineInstallationError:
+            self._reuse_rejected[requirement_id] = identity
+            return False
+        self._forget_verified(requirement_id, keep_records=True)
+        self._reuse_rejected.pop(requirement_id, None)
+        return True
+
+    async def _reuse_engine(
+        self,
+        delivery: EngineDelivery,
+        stop: InstallStop,
+        report_progress: Callable[[float], None],
+    ) -> None:
+        requirement_id = delivery.requirement_id
+        root = self._requirement_root(requirement_id)
+        state = self._read_active_state(requirement_id)
+        if state is None or not reusable_state(state, delivery):
+            raise EngineInstallationError("the installed engine record changed")
+        version_root = root / "versions" / state.directory
+        files = await _cancellable_file_operation(
+            stop,
+            verify_installed_delivery,
+            version_root,
+            delivery,
+            limits=_artifact_validation_limits(),
+            cancel_event=stop,
+            report_progress=lambda value: report_progress(0.95 * value),
+        )
+        reused = installed_state(delivery, install_directory=state.directory)
+
+        def commit() -> None:
+            with self._activation_lock(requirement_id):
+                if stop.is_set():
+                    raise asyncio.CancelledError
+                if self._read_active_state(requirement_id) != state:
+                    raise EngineInstallationError("the installed engine record changed")
+                _atomic_write_json(root / "active.json", reused.to_dict())
+                write_verification_record(
+                    version_root / VERIFICATION_RECORD_NAME,
+                    _verification_binding(reused, delivery, files),
+                )
+
+        await _commit_operation(commit)
+
     async def _install_locked(
         self,
         requirement: EngineRequirementDescriptor,
@@ -776,7 +946,11 @@ class EngineInstallationManager:
         # minutes.
         await _file_operation(self._remove_stale_install_residue, requirement_root)
         if requirement.model_only:
-            if await _file_operation(self.active_model_unit, requirement.requirement_id) is None:
+            if await _file_operation(
+                self.active_model_unit, requirement.requirement_id
+            ) is None and not await self._reuse_locked(
+                requirement, requirement, cancel_event=cancel_event, report_progress=report_progress
+            ):
                 await install_model_unit(
                     requirement_root,
                     requirement,
@@ -793,19 +967,13 @@ class EngineInstallationManager:
             return
         # The content is fixed for this install. A later launch reads contentId
         # from active.json and does not detect the driver again.
-        delivery: EngineRequirementDescriptor | EngineContentDescriptor = requirement
-        content_id: str | None = None
-        if requirement.contents:
-            content_id, chosen = self.choose_content(requirement)
-            if chosen is None:
-                raise EngineInstallationError(
-                    f"No {content_id} content is published for this runtime release."
-                )
-            if not chosen.complete:
-                raise EngineInstallationError(
-                    chosen.unavailable_reason or "engine catalog entry is incomplete"
-                )
-            delivery = chosen
+        delivery = self.install_delivery(requirement)
+        if await self._reuse_locked(
+            requirement, delivery, cancel_event=cancel_event, report_progress=report_progress
+        ):
+            report_progress(1)
+            return
+        content_id = delivery.content_id if isinstance(delivery, EngineContentDescriptor) else None
         artifact_version = delivery.artifact_version
         if artifact_version is None:
             raise EngineInstallationError("engine catalog entry is incomplete")
@@ -816,7 +984,7 @@ class EngineInstallationManager:
         version = requirement_root / "versions" / artifact_version
         active_state = self._read_active_state(requirement.requirement_id)
         version_is_referenced = (
-            active_state is not None and active_state.artifact_version == artifact_version
+            active_state is not None and active_state.directory == artifact_version
         )
         # On a first install there is no active version to preserve. Probe the
         # candidate at its final path and activate by writing active.json only;
@@ -989,34 +1157,12 @@ class EngineInstallationManager:
             # worker. Ensure every process handle is released before Windows
             # attempts the atomic version swap below.
             await self.worker_client.shutdown()
-            state = ActiveEngineState(
-                requirement_id=requirement.requirement_id,
-                artifact_version=artifact_version,
-                worker_protocol_version=worker_descriptor.worker_protocol_version,
-                entry_point=(
-                    Path("versions") / artifact_version / "worker" / worker_descriptor.entry_point
-                ).as_posix(),
-                activated_artifacts=(
-                    ActivatedArtifact("worker", worker_descriptor.sha256),
-                    ActivatedArtifact("model", model_descriptor.manifest_sha256),
-                ),
-                state_version=(
-                    ENGINE_CONTENT_STATE_VERSION if content_id is not None else ENGINE_STATE_VERSION
-                ),
-                content_id=content_id,
-            )
+            state = installed_state(delivery, install_directory=artifact_version)
             if verified_files is not None:
                 await _file_operation(
                     write_verification_record,
                     new_version / VERIFICATION_RECORD_NAME,
-                    verification_record(
-                        {
-                            **state.to_dict(),
-                            "workerDescriptor": worker_descriptor.to_dict(),
-                            "modelDelivery": model_descriptor.to_dict(),
-                        },
-                        verified_files,
-                    ),
+                    _verification_binding(state, delivery, verified_files),
                 )
             requirement_id = requirement.requirement_id
 
@@ -1133,10 +1279,14 @@ class EngineInstallationManager:
                 self.catalog.requirements,
             )
 
-    def _forget_verified(self, requirement_id: str) -> None:
+    def _forget_verified(self, requirement_id: str, *, keep_records: bool = False) -> None:
+        """Drop what this process verified; ``keep_records`` keeps the files on disk."""
+
         root = self._requirement_root(requirement_id)
-        for record in (root / "versions").glob(f"*/{VERIFICATION_RECORD_NAME}"):
-            discard_verification_record(record)
+        if not keep_records:
+            self._reuse_rejected.pop(requirement_id, None)
+            for record in (root / "versions").glob(f"*/{VERIFICATION_RECORD_NAME}"):
+                discard_verification_record(record)
         with self._verified_active_engines_lock:
             self._verified_active_engines.pop(requirement_id, None)
             self._verified_model_units.pop(requirement_id, None)

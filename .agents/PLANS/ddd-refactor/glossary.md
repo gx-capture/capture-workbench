@@ -58,6 +58,9 @@
 | 引擎目錄   | `EngineCatalog`、`EngineRequirementDescriptor`                | 每個需求的 worker、模型檔、版本與雜湊                              |
 | 模型來源鎖 | model source lock                                             | 發布時核可的模型來源、版本與雜湊                                   |
 | 下載快取   | engine cache                                                  | 本機共用、以 SHA-256 為鍵的下載內容                                |
+| 安裝方式   | `RuntimeInstallKind` (`installKind`)                          | 需求尚未就緒時區分全新安裝（`install`）、更新（`update`）與沿用（`reuse`） |
+| 沿用       | `reuse`                                                       | 應用更新後已安裝內容雜湊不變，重驗磁碟檔案後直接沿用、不重新下載   |
+| 更新       | `update`                                                      | 應用更新後內容雜湊改變，下載缺少的檔案並啟用新版本後移除舊目錄     |
 
 ## 執行環境合約
 

@@ -21,6 +21,19 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+### Added
+
+- `RuntimeInstallKind` (`"install" | "update" | "reuse"`) on
+  `RuntimeRequirement.installKind` and `RuntimeInstallation.installKind`, and
+  automatic reuse of identical installed engines after an application update
+  (#579): when a requirement's content identity (`contentSha256`) matches the
+  installed delivery, the runtime re-hashes installed files in the background at
+  startup without re-downloading, and marks it ready once verified. A reuse
+  never downloads: if a file differs it fails and the requirement becomes an
+  `update` with its download size, so a `reuse` never carries `downloadBytes`.
+  Reusing installed engines requires 0.15.0 clients (hosts must be on the same
+  minor).
+
 ### Fixed
 
 - The runtime diagnostic log now records `osErrorNumber` for an operating
@@ -61,7 +74,7 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   turned off; a required GPU still reports `speech_recognition_gpu_unavailable`.
   Other worker failures keep their codes. The Workbench advises closing other
   programs and starting again. The contract-set hash moves to
-  `927b2156…`.
+  `34e72875…` (together with `installKind`).
 - Engine worker code no longer contains the release version, so the speech
   and diarization worker archives keep the same SHA-256 in the next release
   when they did not change (step 2 of reusing installed engines after an

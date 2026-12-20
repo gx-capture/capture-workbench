@@ -109,7 +109,7 @@ def register_runtime_routes(
             )
         fingerprint = request_fingerprint(payload.model_dump(mode="json", by_alias=True))
         try:
-            return install_requirement.execute(
+            return await install_requirement.execute(
                 idempotency_key=str(idempotency_key),
                 request_fingerprint=fingerprint,
                 requirement_id=payload.requirement_id,

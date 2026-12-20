@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import logging
+from collections.abc import Awaitable, Callable, Collection
 from contextlib import suppress
 from time import monotonic
 from typing import Protocol
+from uuid import uuid4
 
 from capture_runtime.clock import Clock
 from capture_runtime.contracts import (
     OperationFailure,
     RuntimeInstallation,
     RuntimeInstallationStatus,
+    RuntimeInstallKind,
 )
-from capture_runtime.install_progress import DownloadedBytes
+from capture_runtime.install_progress import DownloadedBytes, DownloadProgress
 from capture_runtime.provisioning.application.requirement_installer import (
     ManualActionRequiredError,
     RequirementInstaller,
@@ -28,6 +31,13 @@ from capture_runtime.provisioning.infrastructure.installation_repository import 
     InstallationRepository,
 )
 from capture_runtime.worker_process import WorkerExecutionError
+
+_LOGGER = logging.getLogger(__name__)
+
+# Runs one job's work: requirement id, the user's cancel event, and the two reporters.
+type _JobWork = Callable[
+    [str, asyncio.Event, Callable[[float], None], DownloadProgress], Awaitable[None]
+]
 
 TERMINAL_INSTALLATION_STATUSES = {
     RuntimeInstallationStatus.COMPLETED,
@@ -84,6 +94,7 @@ def _to_domain(job: RuntimeInstallation) -> InstallationJob:
         created_at=job.created_at,
         updated_at=job.updated_at,
         completed_at=job.completed_at,
+        install_kind=None if job.install_kind is None else job.install_kind.value,
     )
 
 
@@ -107,6 +118,7 @@ def _to_contract(job: InstallationJob) -> RuntimeInstallation:
         created_at=job.created_at,
         updated_at=job.updated_at,
         completed_at=job.completed_at,
+        install_kind=None if job.install_kind is None else RuntimeInstallKind(job.install_kind),
     )
 
 
@@ -148,25 +160,138 @@ class InstallationService:
         # this service serializes accepted jobs but does not reorder independent
         # client requests or imply consent for a prerequisite the client omitted.
         self._install_lock = asyncio.Lock()
+        self._reuse_scan: asyncio.Task[None] | None = None
 
-    def create(
+    async def create(
         self, *, idempotency_key: str, request_fingerprint: str, requirement_id: str
     ) -> RuntimeInstallation:
+        """Start an installation, or answer with the reuse already checking the same engine.
+
+        A reuse never downloads: when the files do not match it fails, and the
+        requirement is then an update whose size the host shows before it asks.
+        The key is checked first and bound to the job that answers, so a retry
+        gets the same job and a key used for another request is a conflict.
+        """
+
+        key = {
+            "idempotency_key": idempotency_key,
+            "request_fingerprint": request_fingerprint,
+            "requirement_id": requirement_id,
+        }
+        known = self.repository.find(**key)
+        if known is not None:
+            return known.job
+        # Listing can verify an installed engine, so the kind is read off the loop.
+        install_kind = await asyncio.to_thread(self.installer.install_kind, requirement_id)
+        checking = self._active_reuse(requirement_id)
+        if checking is not None:
+            return self.repository.bind(**key, installation_id=checking.installation_id).job
         record, created = self.repository.create_or_get(
             idempotency_key=idempotency_key,
             request_fingerprint=request_fingerprint,
             requirement_id=requirement_id,
+            install_kind=install_kind,
         )
         if created:
-            cancellation = asyncio.Event()
-            self._cancellations[record.job.installation_id] = cancellation
-            task = asyncio.create_task(
-                self._process(record.job.installation_id, cancellation),
-                name=f"installation-{record.job.installation_id}",
-            )
-            self._tasks[record.job.installation_id] = task
-            task.add_done_callback(self._installation_done)
+            work = self._reuse if install_kind == RuntimeInstallKind.REUSE else self._install
+            self._start(record.job.installation_id, work)
         return record.job
+
+    def _active_reuse(self, requirement_id: str) -> RuntimeInstallation | None:
+        return next(
+            (
+                job
+                for job in self.repository.list()
+                if job.requirement_id == requirement_id
+                and job.install_kind == RuntimeInstallKind.REUSE
+                and job.status not in TERMINAL_INSTALLATION_STATUSES
+            ),
+            None,
+        )
+
+    def start(
+        self,
+        enabled_requirement_ids: Collection[str] | None,
+        disabled_requirement_ids: Collection[str],
+    ) -> None:
+        """At runtime start: load the recorded installations, then reuse unchanged engines.
+
+        Every installed engine whose content did not change is reused in the
+        background (issue #579): one ``reuse`` installation per such requirement,
+        queued like any installation. Listing the requirements, which can verify
+        installed engines, runs off the event loop, so the API answers meanwhile.
+        """
+
+        self.repository.initialize()
+        self._reuse_scan = asyncio.create_task(
+            self._start_reuse(enabled_requirement_ids, frozenset(disabled_requirement_ids)),
+            name="installation-reuse-scan",
+        )
+
+    async def _start_reuse(
+        self, enabled_requirement_ids: Collection[str] | None, disabled: frozenset[str]
+    ) -> None:
+        try:
+            items = await asyncio.to_thread(self.installer.requirements, enabled_requirement_ids)
+        except Exception:
+            # The user can still install; the requirement then reuses the files.
+            _LOGGER.warning("Installed engines could not be listed for reuse", exc_info=True)
+            return
+        for item in items:
+            if (
+                item.install_kind != RuntimeInstallKind.REUSE
+                or item.requirement_id in disabled
+                or self._has_active_installation(item.requirement_id)
+                # Asked again: the list may be older than an uninstall or an install.
+                # A reuse that still finds nothing to reuse ends without effect.
+                or await asyncio.to_thread(self.installer.install_kind, item.requirement_id)
+                != RuntimeInstallKind.REUSE
+            ):
+                continue
+            record, created = self.repository.create_or_get(
+                idempotency_key=f"runtime-reuse-{uuid4()}",
+                request_fingerprint=f"runtime-reuse:{item.requirement_id}",
+                requirement_id=item.requirement_id,
+                install_kind=RuntimeInstallKind.REUSE,
+            )
+            if created:
+                self._start(record.job.installation_id, self._reuse)
+
+    def _start(self, installation_id: str, work: _JobWork) -> None:
+        cancellation = asyncio.Event()
+        self._cancellations[installation_id] = cancellation
+        task = asyncio.create_task(
+            self._process(installation_id, cancellation, work),
+            name=f"installation-{installation_id}",
+        )
+        self._tasks[installation_id] = task
+        task.add_done_callback(self._installation_done)
+
+    async def _install(
+        self,
+        requirement_id: str,
+        cancellation: asyncio.Event,
+        progress: Callable[[float], None],
+        downloaded: DownloadProgress,
+    ) -> None:
+        await self.installer.install(
+            requirement_id,
+            cancel_event=cancellation,
+            report_progress=progress,
+            report_download=downloaded,
+        )
+
+    async def _reuse(
+        self,
+        requirement_id: str,
+        cancellation: asyncio.Event,
+        progress: Callable[[float], None],
+        downloaded: DownloadProgress,
+    ) -> None:
+        del downloaded  # A reuse downloads nothing.
+        await self.installer.reuse(
+            requirement_id, cancel_event=cancellation, report_progress=progress
+        )
 
     def get(self, installation_id: str) -> RuntimeInstallation:
         return self.repository.get(installation_id).job
@@ -221,6 +346,10 @@ class InstallationService:
         return current
 
     async def shutdown(self) -> None:
+        if self._reuse_scan is not None:
+            self._reuse_scan.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._reuse_scan
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -234,7 +363,9 @@ class InstallationService:
         self._tasks.pop(installation_id, None)
         self._cancellations.pop(installation_id, None)
 
-    async def _process(self, installation_id: str, cancellation: asyncio.Event) -> None:
+    async def _process(
+        self, installation_id: str, cancellation: asyncio.Event, work: _JobWork
+    ) -> None:
         try:
             domain_job = _to_domain(self.get(installation_id))
             domain_job.mark_running(self._clock.now())
@@ -266,12 +397,7 @@ class InstallationService:
                 update_progress(job)
 
             async with self._install_lock:
-                await self.installer.install(
-                    domain_job.requirement_id,
-                    cancel_event=cancellation,
-                    report_progress=progress,
-                    report_download=downloaded,
-                )
+                await work(domain_job.requirement_id, cancellation, progress, downloaded)
             completed_job = _to_domain(self.get(installation_id))
             completed_job.mark_completed(self._clock.now())
             self.repository.update_job(installation_id, _to_contract(completed_job))

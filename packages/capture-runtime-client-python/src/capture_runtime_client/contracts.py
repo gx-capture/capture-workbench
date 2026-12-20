@@ -252,6 +252,7 @@ StructuringBatchStatus = _generated.StructuringBatchStatus
 RuntimeInstallationStatus = _generated.RuntimeInstallationStatus
 StructuringModelOptionStatus = _generated.StructuringModelOptionStatus
 RuntimeRequirementStatus = _generated.RuntimeRequirementStatus
+RuntimeInstallKind = _generated.RuntimeInstallKind
 IngestionMode = _generated.IngestionMode
 IngestionStatus = _generated.IngestionStatus
 CaptureStatus = _generated.CaptureStatus
@@ -357,6 +358,7 @@ __all__ = [
     "RuntimeInstallationStatus",
     "StructuringModelOptionStatus",
     "RuntimeRequirementStatus",
+    "RuntimeInstallKind",
     "IngestionMode",
     "IngestionStatus",
     "CaptureStatus",

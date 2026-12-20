@@ -20,6 +20,8 @@ ENGINE_STATE_VERSION = "1"
 # A requirement with contents records which content was installed. Version 1
 # stays the exact key set a requirement without contents still writes.
 ENGINE_CONTENT_STATE_VERSION = "2"
+# Version 3 adds the content identity and the install directory (issue #579).
+ENGINE_IDENTITY_STATE_VERSION = "3"
 ENGINE_CONTENT_IDS = frozenset({"cpu", "cuda"})
 SHA256_PATTERN = re.compile(r"^[a-f0-9]{64}$")
 IMMUTABLE_REVISION_PATTERN = re.compile(r"^[a-f0-9]{40,64}$")
@@ -861,8 +863,22 @@ class ActiveEngineState:
     activated_artifacts: tuple[ActivatedArtifact, ...]
     state_version: str = ENGINE_STATE_VERSION
     content_id: str | None = None
+    # Version 3 only: the content identity of the installed delivery and the
+    # directory under ``versions`` that holds it. A reuse keeps the directory
+    # while ``artifactVersion`` moves to the release that published it again.
+    content_sha256: str | None = None
+    install_directory: str | None = None
 
     def __post_init__(self) -> None:
+        identity = (self.content_sha256, self.install_directory)
+        if self.state_version == ENGINE_IDENTITY_STATE_VERSION:
+            if self.content_id is not None and self.content_id not in ENGINE_CONTENT_IDS:
+                raise EngineCatalogError("active engine contentId must be cuda or cpu")
+            _sha256(self.content_sha256, "active engine contentSha256")
+            _install_directory_name(self.install_directory)
+            return
+        if identity != (None, None):
+            raise EngineCatalogError("only active engine state version 3 records an identity")
         if self.state_version == ENGINE_STATE_VERSION:
             if self.content_id is not None:
                 raise EngineCatalogError("active engine state version 1 cannot name a content")
@@ -871,6 +887,12 @@ class ActiveEngineState:
             raise EngineCatalogError("active engine state version is unsupported")
         if self.content_id not in ENGINE_CONTENT_IDS:
             raise EngineCatalogError("active engine contentId must be cuda or cpu")
+
+    @property
+    def directory(self) -> str:
+        """The directory under ``versions``; before version 3 it was the artifact version."""
+
+        return self.install_directory or self.artifact_version
 
     @classmethod
     def from_dict(cls, value: object) -> ActiveEngineState:
@@ -884,22 +906,26 @@ class ActiveEngineState:
             "activatedArtifacts",
         }
         version_2_keys = version_1_keys | {"contentId"}
+        version_3_keys = version_1_keys | {"contentSha256", "installDirectory"}
         keys = set(payload)
-        if keys == version_1_keys:
-            if payload["stateVersion"] != ENGINE_STATE_VERSION:
-                raise EngineCatalogError("active engine state version is unsupported")
-            content_id = None
-        elif keys == version_2_keys:
-            if payload["stateVersion"] != ENGINE_CONTENT_STATE_VERSION:
-                raise EngineCatalogError("active engine state version is unsupported")
-            content_id = payload["contentId"]
-            if not isinstance(content_id, str) or content_id not in ENGINE_CONTENT_IDS:
-                raise EngineCatalogError("active engine contentId must be cuda or cpu")
-        else:
+        state_version = payload.get("stateVersion")
+        expected = {
+            ENGINE_STATE_VERSION: version_1_keys,
+            ENGINE_CONTENT_STATE_VERSION: version_2_keys,
+            # A requirement with contents also names the content.
+            ENGINE_IDENTITY_STATE_VERSION: version_3_keys | ({"contentId"} & keys),
+        }.get(state_version if isinstance(state_version, str) else "")
+        if expected is None or keys != expected:
             raise EngineCatalogError(
-                "active engine state fields must be "
-                f"{sorted(version_1_keys)} or {sorted(version_2_keys)}; found {sorted(payload)}"
+                "active engine state version is unsupported or its fields do not match it: "
+                f"version 1 {sorted(version_1_keys)}, version 2 adds contentId, version 3 "
+                f"adds contentSha256 and installDirectory; found {sorted(payload)}"
             )
+        content_id = payload.get("contentId")
+        if "contentId" in payload and (
+            not isinstance(content_id, str) or content_id not in ENGINE_CONTENT_IDS
+        ):
+            raise EngineCatalogError("active engine contentId must be cuda or cpu")
         if payload["workerProtocolVersion"] != WORKER_PROTOCOL_VERSION:
             raise EngineCatalogError("active engine worker protocol is unsupported")
         requirement_id = payload["requirementId"]
@@ -928,10 +954,12 @@ class ActiveEngineState:
             activated_artifacts=tuple(artifacts),
             state_version=payload["stateVersion"],
             content_id=content_id,
+            content_sha256=payload.get("contentSha256"),
+            install_directory=payload.get("installDirectory"),
         )
 
     def to_dict(self) -> dict[str, Any]:
-        payload = {
+        payload: dict[str, Any] = {
             "stateVersion": self.state_version,
             "requirementId": self.requirement_id,
             "artifactVersion": self.artifact_version,
@@ -941,10 +969,23 @@ class ActiveEngineState:
                 {"role": item.role, "sha256": item.sha256} for item in self.activated_artifacts
             ],
         }
-        # Version 2 always has a content id; version 1 must omit the key.
+        # Version 2 always has a content id; version 1 must omit the key, and
+        # version 3 has it only for a requirement with contents.
         if self.content_id is not None:
             payload["contentId"] = self.content_id
+        if self.state_version == ENGINE_IDENTITY_STATE_VERSION:
+            payload["contentSha256"] = self.content_sha256
+            payload["installDirectory"] = self.install_directory
         return payload
+
+
+def _install_directory_name(value: object) -> str:
+    """One directory name under ``versions``; a leading dot marks temporary trees."""
+
+    name = _safe_relative_path(value, "active engine installDirectory")
+    if "/" in name or name.startswith("."):
+        raise EngineCatalogError("active engine installDirectory must be one directory name")
+    return name
 
 
 def default_catalog_path() -> Path:

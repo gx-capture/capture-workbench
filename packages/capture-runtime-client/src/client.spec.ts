@@ -10,7 +10,9 @@ import {
   type CaptureDocument,
   type CaptureEvent,
   type CaptureOperation,
+  type RuntimeInstallKind,
   type RuntimeInstallation,
+  type RuntimeRequirement,
   type RuntimeTransportRequest,
   type StructuringSession,
   type SubmitStructuringBatch,
@@ -755,6 +757,68 @@ describe('CaptureRuntimeClient', () => {
         CaptureRuntimeProtocolError,
       );
     }
+  });
+
+  it('decodes installKind on requirements and installations and rejects invalid values', async () => {
+    const requirement = {
+      requirementId: 'speech-recognition',
+      kind: 'speech-recognition',
+      displayName: 'Speech recognition',
+      status: 'installable',
+      requiredFor: ['recording'],
+      installStrategy: 'runtime-catalog',
+    };
+    const installation = {
+      installationId: 'install-1',
+      requirementId: 'speech-recognition',
+      status: 'running',
+      progress: 0.4,
+      createdAt: '2026-11-02T00:00:00Z',
+      updatedAt: '2026-11-02T00:00:00Z',
+    };
+    const decodeRequirement = (body: object) =>
+      decodeJson<RuntimeRequirement>(
+        new Response(JSON.stringify(body)),
+        undefined,
+        'RuntimeRequirement',
+      );
+    const decodeInstallation = (body: object) =>
+      decodeJson<RuntimeInstallation>(
+        new Response(JSON.stringify(body)),
+        undefined,
+        'RuntimeInstallation',
+      );
+
+    expect((await decodeRequirement(requirement)).installKind).toBeUndefined();
+    expect((await decodeRequirement({ ...requirement, installKind: null })).installKind).toBeNull();
+    expect((await decodeInstallation(installation)).installKind).toBeUndefined();
+    expect((await decodeInstallation({ ...installation, installKind: null })).installKind).toBeNull();
+
+    const kinds: readonly RuntimeInstallKind[] = ['install', 'update', 'reuse'];
+    for (const installKind of kinds) {
+      expect((await decodeRequirement({ ...requirement, installKind })).installKind).toBe(installKind);
+      expect((await decodeInstallation({ ...installation, installKind })).installKind).toBe(installKind);
+    }
+
+    await expect(
+      decodeRequirement({ ...requirement, installKind: 'reinstall' }),
+    ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    await expect(
+      decodeInstallation({ ...installation, installKind: 'reinstall' }),
+    ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    await expect(
+      decodeRequirement({ ...requirement, status: 'ready', installKind: 'reuse' }),
+    ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    await expect(
+      decodeRequirement({ ...requirement, installKind: 'reuse', downloadBytes: 1000 }),
+    ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    await expect(
+      decodeInstallation({ ...installation, installKind: 'reuse', downloadBytes: 1000, downloadedBytes: 0 }),
+    ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    expect(
+      (await decodeInstallation({ ...installation, installKind: 'update', downloadBytes: 1000, downloadedBytes: 0 }))
+        .downloadBytes,
+    ).toBe(1000);
   });
 
   it('reads page and media progress on an operation and rejects what does not fit its kind', async () => {

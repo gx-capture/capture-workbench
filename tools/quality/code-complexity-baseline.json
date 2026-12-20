@@ -263,7 +263,7 @@
     "rule": "complexity",
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "validateModelShape",
-    "value": 29
+    "value": 26
   },
   {
     "tool": "eslint",
@@ -410,7 +410,7 @@
     "rule": "max-lines",
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "<file>",
-    "value": 917
+    "value": 900
   },
   {
     "tool": "eslint",
@@ -467,13 +467,6 @@
     "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "validateCaptureOcrProjection",
     "value": 123
-  },
-  {
-    "tool": "eslint",
-    "rule": "max-lines-per-function",
-    "file": "packages/capture-runtime-client/src/codec.ts",
-    "symbol": "validateModelShape",
-    "value": 61
   },
   {
     "tool": "eslint",
@@ -851,7 +844,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/provisioning/infrastructure/engine_installation.py",
     "symbol": "EngineInstallationManager._install_locked",
-    "value": 36
+    "value": 34
   },
   {
     "tool": "ruff",
@@ -914,7 +907,7 @@
     "rule": "C901",
     "file": "packages/capture-runtime/src/capture_runtime/workers/ocr_main.py",
     "symbol": "_run",
-    "value": 25
+    "value": 23
   },
   {
     "tool": "ruff",
@@ -1432,7 +1425,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/provisioning/infrastructure/engine_installation.py",
     "symbol": "EngineInstallationManager._install_locked",
-    "value": 148
+    "value": 143
   },
   {
     "tool": "ruff",
@@ -1481,7 +1474,7 @@
     "rule": "PLR0915",
     "file": "packages/capture-runtime/src/capture_runtime/workers/ocr_main.py",
     "symbol": "_run",
-    "value": 91
+    "value": 88
   },
   {
     "tool": "ruff",
@@ -1915,13 +1908,6 @@
     "rule": "PLR1702",
     "file": "packages/capture-runtime/src/capture_runtime/provisioning/infrastructure/_engine_installation_residue.py",
     "symbol": "remove_retired_ocr_installation",
-    "value": 4
-  },
-  {
-    "tool": "ruff",
-    "rule": "PLR1702",
-    "file": "packages/capture-runtime/src/capture_runtime/provisioning/infrastructure/_engine_model_units.py",
-    "symbol": "remove_inactive_model_unit_versions",
     "value": 4
   },
   {
