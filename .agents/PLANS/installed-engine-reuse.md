@@ -1,8 +1,8 @@
 # Installed engines across application updates (issue #579, step 3)
 
-Design only; nothing here is implemented. Step 1 (the real download size) shipped in 0.14.1. Step 2 (worker archives without the release version, so an unchanged worker builds byte-identical) is in the pull request that adds this file. Step 3 changes the runtime contract and belongs to 0.15.0, the next contract-changing release. Epic #584 groups it with #274, which changes what the speech pack contains; both must use the content identity defined here.
+All three steps have shipped: step 1 (the real download size) in 0.14.1; step 2 (worker archives without the release version, so an unchanged worker builds byte-identical) and step 3 (reuse by content identity, the contract change) in 0.15.0. The current behaviour is described in `docs/domain/provisioning.md`; this file keeps the reasons and the owner decisions. Epic #584 still has the shared verification with published installers open.
 
-## 1. Today
+## 1. Before step 3 (0.14.1)
 
 - **Installed check.** `_read_verified_active_engine` (`provisioning/infrastructure/engine_installation.py`) returns no engine when `active.json`'s `artifactVersion` differs from the catalog delivery's, or when `activatedArtifacts` (worker archive SHA-256 plus model `manifestSha256`) differ. Every release sets `artifactVersion` to the release version (`scripts/generate_engine_catalog.py`, the model-source lock), and `manifestSha256` hashes a manifest that contains `artifactVersion`. So every update shows every engine as `installable`, whatever changed.
 - **Disk.** `requirements/<id>/versions/<artifactVersion>/{worker,model}` plus `verified-files.json`; `active.json` (`stateVersion` `"1"`, or `"2"` with `contentId`) points at it. Install writes a new version directory, switches `active.json`, then removes the other version directories.
