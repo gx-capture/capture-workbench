@@ -478,7 +478,7 @@ describe('AsrPage', () => {
     ).toBe('3 位說話者');
     expect(
       renderedRows[2].querySelector('[data-testid="asr-row-playback-note"]')?.textContent?.trim(),
-    ).toBe('這種格式無法在這裡播放，逐字稿照常可看。');
+    ).toBe('大型錄音暫時無法播放，仍可查看逐字稿。');
 
     (renderedRows[2].querySelector('[data-testid="asr-row-view"]') as HTMLButtonElement).click();
     expect(queue.view).toHaveBeenCalledWith('3'.repeat(32));

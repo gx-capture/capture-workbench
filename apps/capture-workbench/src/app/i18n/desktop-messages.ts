@@ -170,7 +170,6 @@ export interface DesktopMessages extends InstallationMessages, RecordingOptionMe
   readonly asrQueueSummary: (count: number) => string;
   readonly asrColDuration: string;
   readonly asrSpeakerCount: (count: number) => string;
-  readonly asrPlaybackUnsupported: string;
   readonly asrExport: string;
   readonly asrExportNamed: (name: string) => string;
   readonly asrInstallNamed: (name: string) => string;
@@ -483,7 +482,6 @@ const ZH_TW: DesktopMessages = {
   asrQueueSummary: (count) => `${count} 個檔案，依加入順序處理`,
   asrColDuration: '長度',
   asrSpeakerCount: (count) => `${count} 位說話者`,
-  asrPlaybackUnsupported: '這種格式無法在這裡播放，逐字稿照常可看。',
   asrExport: '匯出',
   asrExportNamed: (name) => `匯出 ${name} 的逐字稿`,
   asrInstallNamed: (name) => `安裝語音辨識以處理 ${name}`,
@@ -801,7 +799,6 @@ const EN: DesktopMessages = {
     `${count} ${count === 1 ? 'file' : 'files'}, processed in import order`,
   asrColDuration: 'Duration',
   asrSpeakerCount: (count) => (count === 1 ? '1 speaker' : `${count} speakers`),
-  asrPlaybackUnsupported: 'This recording cannot be played here; the transcript is still readable.',
   asrExport: 'Export',
   asrExportNamed: (name) => `Export transcript for ${name}`,
   asrInstallNamed: (name) => `Install speech recognition for ${name}`,
