@@ -78,6 +78,10 @@ const ACTION_TIMEOUT_MS = 15_000;
 // The application itself waits three minutes (DESKTOP_RUNTIME_READY_TIMEOUT_MS):
 // with the features installed, readiness includes probing their workers.
 const RUNTIME_READY_TIMEOUT_MS = 200_000;
+/** How long the first-run card is watched for a download nobody asked for. */
+const UNTOUCHED_FIRST_RUN_MS = 10_000;
+/** Logs and the database grow a little; the smallest engine or model is over 100 MB. */
+const UNTOUCHED_APP_DATA_GROWTH_BYTES = 5 * 1024 * 1024;
 
 const ALL_RECOGNITION_UNITS = [
   'text-recognition',
@@ -1352,6 +1356,41 @@ async function assertInstalledRequirements(page: Page, expectedSpeech: ExpectedS
   }
 }
 
+function directoryBytes(directory: string): number {
+  let bytes = 0;
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) bytes += directoryBytes(path);
+    // A log or database file can be replaced between the listing and the stat.
+    else bytes += statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+  }
+  return bytes;
+}
+
+/**
+ * On fresh app data nothing may be downloaded before the user chooses it
+ * (#251). The runtime lists engine installations; it has no list of
+ * structuring model installations, so a model download would show as growth
+ * of the app data, where Ollama keeps its models.
+ */
+async function assertNothingInstallsBeforeTheChoice(page: Page, appDataDir: string): Promise<void> {
+  const bytesBefore = directoryBytes(appDataDir);
+  const observeUntil = Date.now() + UNTOUCHED_FIRST_RUN_MS;
+  do {
+    const installations = await invokeHost<RuntimeInstallationsResponse>(page, 'runtime_list_installations');
+    assert.deepEqual(installations.items, [], 'An installation started before the user chose one.');
+    const grownBytes = directoryBytes(appDataDir) - bytesBefore;
+    assert.ok(grownBytes < UNTOUCHED_APP_DATA_GROWTH_BYTES,
+      `The app data grew by ${grownBytes} bytes before the user chose an installation.`);
+    await page.waitForTimeout(1_000);
+  } while (Date.now() < observeUntil);
+  const models = await invokeHost<{ readonly items: readonly { readonly status: string }[] }>(
+    page, 'runtime_structuring_model_options');
+  assert.ok(models.items.length > 0, 'The runtime must offer structuring models.');
+  assert.ok(models.items.every((item) => item.status === 'not-installed'),
+    'A structuring model was installed before the user chose one.');
+}
+
 function assertInstalledSpeechPack(appDataDir: string, expectedPack: SpeechPack): SpeechPack {
   const activeStatePath = join(appDataDir, 'runtime', 'engines', 'speech-recognition', 'active.json');
   const state = existsSync(activeStatePath)
@@ -1523,6 +1562,7 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
         const firstRunCard = page.getByTestId('first-run-card');
         await expect(firstRunCard).toBeVisible({ timeout: 15_000 });
         await expect(page.getByTestId('first-run-checkbox-ocr')).toBeChecked();
+        await assertNothingInstallsBeforeTheChoice(page, config.appDataDir);
         await page.getByTestId('first-run-install').click();
 
         let reloadReattachVerified = false;
