@@ -19,14 +19,12 @@ import {
   assertPdfPageOneSemanticEvidence,
   assertExpectedOcrDevice,
   assertOcrExecutionProofMatchesInstalledJourney,
-  assertRealDesktopSmokeEvidence,
   assertViewportDoesNotOverflow,
   DesktopOcrTerminalFailure,
   DesktopOcrLifecycleFailure,
   emitAcceptanceSemanticEvidence,
   extractDurableOcrSegments,
   isRealOcrWorkerFailure,
-  isOwnedSmokeDocumentName,
   parseOcrProvenance,
   queryPackagedUiState,
   readAndAssertVisibleOcrPages,
@@ -46,7 +44,7 @@ import {
   verifyInstalledOcrExecutionProof,
   waitForDesktopOcrCompletion,
   waitUntilWithSetupDiagnostics,
-} from './real-desktop-ocr-smoke.ts';
+} from './real-desktop-ocr-journey.ts';
 import {
   checkpointScreenshot,
   closeOwnedDesktopRoot,
@@ -803,10 +801,6 @@ const fakeInstalledRuntimeIdentity = {
 test('local preflight ignores missing source-stage diagnostics and uses the installed candidate identity', async () => {
   let installedSourceDiagnostic: string | undefined = 'unexpected';
   const result = await resolveDesktopRuntimePreflight({
-    acceptance: true,
-    readStrictStagedRuntime: async () => {
-      throw new Error('strict source-stage read must not gate local acceptance');
-    },
     readOptionalStagedRuntime: async () => {
       throw new Error('source-stage is absent');
     },
@@ -829,10 +823,6 @@ test('local preflight ignores old or corrupt source-stage diagnostics without fa
   ]) {
     let installedSourceDiagnostic: string | undefined = 'unexpected';
     const result = await resolveDesktopRuntimePreflight({
-      acceptance: true,
-      readStrictStagedRuntime: async () => {
-        throw new Error('strict source-stage read must not gate local acceptance');
-      },
       readOptionalStagedRuntime: optionalStage,
       resolveInstalledRuntime: async (sourceStagedRuntimeSha256) => {
         installedSourceDiagnostic = sourceStagedRuntimeSha256;
@@ -846,113 +836,12 @@ test('local preflight ignores old or corrupt source-stage diagnostics without fa
   }
 });
 
-test('non-local preflight keeps strict source-stage identity and fails when it is missing', async () => {
-  let optionalRead = false;
-  let installedRead = false;
-  const strictDigest = 'a'.repeat(64);
-  const result = await resolveDesktopRuntimePreflight({
-    acceptance: false,
-    readStrictStagedRuntime: async () => ({ digest: strictDigest }),
-    readOptionalStagedRuntime: async () => {
-      optionalRead = true;
-      return { digest: 'o'.repeat(64) };
-    },
-    resolveInstalledRuntime: async () => {
-      installedRead = true;
-      return fakeInstalledRuntimeIdentity;
-    },
-  });
-
-  assert.equal(result.expectedRuntimeSha256, strictDigest);
-  assert.equal(result.sourceStagedRuntimeSha256, strictDigest);
-  assert.equal(result.localInstalledRuntime, undefined);
-  assert.equal(optionalRead, false);
-  assert.equal(installedRead, false);
-  await assert.rejects(
-    resolveDesktopRuntimePreflight({
-      acceptance: false,
-      readStrictStagedRuntime: async () => {
-        throw new Error('strict source-stage missing');
-      },
-      readOptionalStagedRuntime: async () => ({ digest: 'o'.repeat(64) }),
-      resolveInstalledRuntime: async () => fakeInstalledRuntimeIdentity,
-    }),
-    /strict source-stage missing/u,
-  );
-});
-
-test('non-acceptance desktop OCR evidence requires OCR-only checkpoint invariants, cleanup, and redaction', () => {
-  assert.equal(realDesktopRuntimeReadyTimeoutMs, 180_000);
-  const valid = {
-    evidenceKind: 'real-standalone-tauri-ui-ocr',
-    acceptanceMode: 'ocr-only',
-    releaseGateSatisfied: false,
-    realEnginesExercised: true,
-    sourceKind: 'pdf',
-    rawOcrVisible: true,
-    ocrResultVerified: true,
-    ocrProjectionVerified: true,
-    rawOcrSegmentCount: 2,
-    structuredBlockCount: 0,
-    expectedAnchorCount: 4,
-    matchedAnchorCount: 4,
-    ocrDevice: 'directml',
-    documentDeletedAfterVerification: true,
-  };
-
-  assert.doesNotThrow(() => assertRealDesktopSmokeEvidence(valid, { acceptance: false }));
-  assert.throws(
-    () => assertRealDesktopSmokeEvidence({ ...valid, releaseGateSatisfied: true }, { acceptance: false }),
-    /Expected values to be strictly equal/u,
-  );
-  assert.throws(
-    () => assertRealDesktopSmokeEvidence({ ...valid, structuringEngine: 'ollama' }, { acceptance: false }),
-    /Expected values to be strictly equal/u,
-  );
-  assert.throws(
-    () => assertRealDesktopSmokeEvidence({ ...valid, ocrExecutionProof: executionProofFixture() }, { acceptance: false }),
-    /Expected values to be strictly equal/u,
-  );
-  assert.throws(
-    () => assertRealDesktopSmokeEvidence({ ...valid, documentDeletedAfterVerification: false }, { acceptance: false }),
-    /Expected values to be strictly equal/u,
-  );
-  assert.throws(
-    () => assertRealDesktopSmokeEvidence({ ...valid, ocrDevice: 'unknown' }, { acceptance: false }),
-    /falsy value|false/u,
-  );
-  assert.throws(
-    () => assertRealDesktopSmokeEvidence({ ...valid, note: 'C:\\outside\\source.pdf' }, { acceptance: false }),
-    /expected to not match/u,
-  );
-  assert.throws(
-    () => assertRealDesktopSmokeEvidence({ ...valid, authorization: 'Bearer unsafe' }, { acceptance: false }),
-    /authorization material/u,
-  );
-});
-
 test('Phase 1 OCR-only acceptance keeps OCR semantic, projection, GPU, and cleanup gates without structuring', async () => {
+  assert.equal(realDesktopRuntimeReadyTimeoutMs, 180_000);
   const proofRoot = await mkdtemp(join(tmpdir(), 'capture-ocr-only-proof-'));
   const proofBytes = Buffer.from(`${canonicalJson(executionProofFixture())}\n`);
   await writeFile(join(proofRoot, 'ocr-device-proof-v1.json'), proofBytes);
   const proof = await readOcrExecutionProof(proofRoot);
-  const valid = {
-    evidenceKind: 'real-standalone-tauri-ui-ocr',
-    acceptanceMode: 'ocr-only',
-    releaseGateSatisfied: false,
-    realEnginesExercised: true,
-    sourceKind: 'pdf',
-    rawOcrVisible: true,
-    ocrResultVerified: true,
-    ocrProjectionVerified: true,
-    rawOcrSegmentCount: 2,
-    structuredBlockCount: 0,
-    expectedAnchorCount: 4,
-    matchedAnchorCount: 4,
-    ocrDevice: 'directml',
-    documentDeletedAfterVerification: true,
-    ocrExecutionProof: proof,
-  };
 
   try {
     assert.equal(proof.artifactPath, 'ocr-device-proof-v1.json');
@@ -1006,22 +895,6 @@ test('Phase 1 OCR-only acceptance keeps OCR semantic, projection, GPU, and clean
     } finally {
       await rm(malformedDmlRoot, { recursive: true, force: true });
     }
-    assert.doesNotThrow(() => assertRealDesktopSmokeEvidence(valid, { acceptance: true }));
-    assert.throws(
-      () => assertRealDesktopSmokeEvidence({ ...valid, releaseGateSatisfied: true }, { acceptance: true }),
-      /Expected values to be strictly equal/u,
-      'OCR proof must not be reported as structuring or release success',
-    );
-    assert.throws(
-      () => assertRealDesktopSmokeEvidence({ ...valid, structuredBlockCount: 1 }, { acceptance: true }),
-      /Expected values to be strictly equal/u,
-      'OCR-only evidence must not fabricate structured blocks',
-    );
-    assert.throws(
-      () => assertRealDesktopSmokeEvidence({ ...valid, ocrExecutionProof: undefined }, { acceptance: true }),
-      /falsy value|false/u,
-      'OCR-only evidence must retain its execution proof',
-    );
   } finally {
     await rm(proofRoot, { recursive: true, force: true });
   }
@@ -1271,7 +1144,6 @@ test('OCR polling waits until captureId clears and durable checkpoint settles at
   let detailReads = 0;
   const result = await waitForDesktopOcrCompletion(page, row, 1_000, {
     documentId: 'document-1',
-    durableCompletion: 'ocr-checkpoint',
     observeLiveness: async () => ({
       appAlive: true,
       runtimeAlive: true,
@@ -1295,7 +1167,7 @@ test('OCR polling waits until captureId clears and durable checkpoint settles at
   assert.equal(detailReads, 2);
 });
 
-test('OCR polling accepts completed-with-raw only when durableCompletion allows it', async () => {
+test('OCR polling does not accept a completed record in place of the OCR checkpoint', async () => {
   const row = {
     getAttribute: async (name: string) => name === 'data-user-status' ? 'done' : 'document-1',
   } as unknown as ReturnType<Page['locator']>;
@@ -1324,16 +1196,9 @@ test('OCR polling accepts completed-with-raw only when durableCompletion allows 
   await assert.rejects(
     waitForDesktopOcrCompletion(page, row, 250, {
       ...baseRecovery,
-      durableCompletion: 'ocr-checkpoint',
     }),
     /awaiting_confirmation \/ awaiting_structuring/u,
   );
-
-  const allowed = await waitForDesktopOcrCompletion(page, row, 250, {
-    ...baseRecovery,
-    durableCompletion: 'ocr-checkpoint-or-completed',
-  });
-  assert.equal(allowed.row, row);
 });
 
 test('OCR polling reads durable failure code when queue row enters needs-attention', async () => {
@@ -1345,7 +1210,6 @@ test('OCR polling reads durable failure code when queue row enters needs-attenti
   await assert.rejects(
     waitForDesktopOcrCompletion(page, row, 250, {
       documentId: 'document-1',
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: true,
         runtimeAlive: true,
@@ -1366,36 +1230,8 @@ test('OCR polling reads durable failure code when queue row enters needs-attenti
   );
 });
 
-test('real desktop OCR cleanup owns only UUID-named smoke documents', () => {
-  assert.equal(
-    isOwnedSmokeDocumentName(
-      'standalone-real-ocr-099eca42-23f6-42ca-a3f6-05da5afd00ba.pdf',
-    ),
-    true,
-  );
-  assert.equal(
-    isOwnedSmokeDocumentName(
-      'standalone-real-ocr-099eca42-23f6-42ca-a3f6-05da5afd00ba.jpeg',
-    ),
-    true,
-  );
-  assert.equal(isOwnedSmokeDocumentName('standalone-real-ocr-user-file.pdf'), false);
-  assert.equal(
-    isOwnedSmokeDocumentName(
-      'standalone-real-ocr-099eca42-23f6-42ca-a3f6-05da5afd00ba.pdf.backup',
-    ),
-    false,
-  );
-});
-
-test('DirectML smoke CLI requirement rejects CPU provenance', () => {
-  assert.equal(
-    resolveExpectedOcrDevice(
-      ['--expected-ocr-device', 'directml'],
-      'cpu',
-    ),
-    'directml',
-  );
+test('expected OCR device requirement rejects unknown values and CPU provenance', () => {
+  assert.equal(resolveExpectedOcrDevice('directml'), 'directml');
   assert.doesNotThrow(() =>
     assertExpectedOcrDevice('directml', 'directml'),
   );
@@ -1404,7 +1240,7 @@ test('DirectML smoke CLI requirement rejects CPU provenance', () => {
     /used cpu; expected directml/u,
   );
   assert.throws(
-    () => resolveExpectedOcrDevice(['--expected-ocr-device', 'unknown']),
+    () => resolveExpectedOcrDevice('unknown'),
     /must be directml or cpu/u,
   );
 });
@@ -1499,7 +1335,6 @@ test('OCR polling reattaches once after target loss and preserves the imported d
     250,
     {
       documentId,
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: true,
         runtimeAlive: true,
@@ -1542,7 +1377,6 @@ test('OCR polling fails with typed lifecycle evidence when the host dies and nev
   await assert.rejects(
     waitForDesktopOcrCompletion({} as Page, oldRow, 250, {
       documentId: 'document-keep-identity',
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: false,
         runtimeAlive: true,
@@ -1582,7 +1416,6 @@ test('OCR polling rejects a reattached row whose document identity changed', asy
   await assert.rejects(
     waitForDesktopOcrCompletion({} as Page, oldRow, 250, {
       documentId: 'document-keep-identity',
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: true,
         runtimeAlive: true,
@@ -1621,7 +1454,6 @@ test('OCR polling fails closed after a second target loss without a second reatt
   await assert.rejects(
     waitForDesktopOcrCompletion({} as Page, oldRow, 250, {
       documentId: 'document-keep-identity',
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: true,
         runtimeAlive: true,
@@ -1660,7 +1492,6 @@ test('OCR polling fails closed with a typed runtime-root-exit when runtime liven
   await assert.rejects(
     waitForDesktopOcrCompletion({} as Page, oldRow, 250, {
       documentId: 'document-keep-identity',
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: true,
         runtimeAlive: false,
@@ -1696,7 +1527,6 @@ test('OCR polling fails closed with typed target-loss when CDP is closed', async
   await assert.rejects(
     waitForDesktopOcrCompletion({} as Page, oldRow, 250, {
       documentId: 'document-keep-identity',
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: true,
         runtimeAlive: true,
@@ -1732,7 +1562,6 @@ test('OCR polling fails closed with typed target-loss when teardown has started'
   await assert.rejects(
     waitForDesktopOcrCompletion({} as Page, oldRow, 250, {
       documentId: 'document-keep-identity',
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: true,
         runtimeAlive: true,
@@ -1789,11 +1618,11 @@ test('real desktop OCR observer fails fast on terminal status with a sanitized c
   assert.equal(realDesktopTeardownTimeoutMs, 15_000);
   assert.equal(
     safeTerminalDesktopOcrFailure('failed', 'ocr_worker_failed'),
-    'Standalone desktop OCR terminated. status=failed; errorCode=ocr_worker_failed.',
+    'Packaged desktop OCR terminated. status=failed; errorCode=ocr_worker_failed.',
   );
   assert.equal(
     safeTerminalDesktopOcrFailure('cancelled', 'INVALID CODE'),
-    'Standalone desktop OCR terminated. status=cancelled; errorCode=unknown.',
+    'Packaged desktop OCR terminated. status=cancelled; errorCode=unknown.',
   );
   assert.equal(safeTerminalDesktopOcrFailure('processing', 'ocr_worker_failed'), undefined);
 });
@@ -1811,7 +1640,7 @@ test('real OCR failure classification uses typed terminal observation, not messa
     false,
   );
   assert.equal(
-    isRealOcrWorkerFailure(new Error('Standalone desktop OCR terminated. status=failed; errorCode=ocr_worker_failed.')),
+    isRealOcrWorkerFailure(new Error('Packaged desktop OCR terminated. status=failed; errorCode=ocr_worker_failed.')),
     false,
   );
 });
@@ -2565,7 +2394,6 @@ test('an OCR library detail that never returns fails with the time left in the c
   await assert.rejects(
     () => waitForDesktopOcrCompletion(page, row, 80, {
       documentId: 'document-1',
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: true,
         runtimeAlive: true,
@@ -2600,7 +2428,6 @@ test('a stalled process query during OCR polling is not reported as the host exi
   await assert.rejects(
     () => waitForDesktopOcrCompletion({} as Page, row, 1_000, {
       documentId: 'document-1',
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: () => Promise.reject(deadline),
       reattach: () => Promise.reject(new Error('must not reattach')),
       exactOcrQueueRow: () => row,
@@ -2656,7 +2483,7 @@ test('a packaged viewport measurement that never returns fails within its deadli
   await assert.rejects(
     assertViewportDoesNotOverflow({
       evaluate: () => new Promise(() => undefined),
-    } as unknown as Page, true, 40),
+    } as unknown as Page, 40),
     { message: 'Packaged viewport overflow measurement did not finish within 40ms.' },
   );
   assert.ok(Date.now() - started < 2_000, 'the measurement outlived its deadline');

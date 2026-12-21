@@ -1,5 +1,5 @@
 // The packaged Capture Workbench as the real-engine journeys on the Desktop
-// App drive it (real-desktop-ocr-smoke.ts, real-desktop-asr-journey.ts), and
+// App drive it (real-desktop-ocr-journey.ts, real-desktop-asr-journey.ts), and
 // as the installed checks reuse parts of it: launching the owned app,
 // attaching over CDP, checkpoint screenshots and their masks, History
 // deletion, runtime requirement reads, and the teardown that proves the app,
@@ -203,10 +203,8 @@ export async function closeOwnedDesktopRoot(
  */
 export async function injectCheckpointPrivacyStyle(
   page: Page,
-  enabled: boolean,
   timeoutMs = domEvaluationTimeoutMs,
 ): Promise<void> {
-  if (!enabled) return;
   await withDomEvaluation(page.addStyleTag({
     content: `
       [data-testid="result-source-pane"] > *,
@@ -375,7 +373,7 @@ export async function deleteCompletedDocument(
   await waitUntil(
     () => deleteButton.isEnabled().then((enabled) => enabled || undefined),
     30_000,
-    'Standalone desktop smoke cleanup delete action remained disabled.',
+    'Standalone desktop cleanup delete action remained disabled.',
   );
   await deleteButton.click();
   await page.getByTestId('history-delete-dialog').waitFor({ state: 'visible', timeout: 15_000 });

@@ -39,7 +39,7 @@ The release procedure is in `.agents/GUIDES/release-runbook.md`.
 Two journeys drive the non-installed `build-acceptance` binary with real
 engines and compare checkpoint screenshots with approved baselines (#163):
 
-- OCR (`scripts/real-desktop-ocr-smoke.ts`, spec
+- OCR (`scripts/real-desktop-ocr-journey.ts`, spec
   `real-desktop-ocr-acceptance.spec.ts`): first-run OCR install, a scanned PDF
   or image through the native picker, its result and provenance, deletion in
   History. Compared: `01-consent-required`, `01-runtime-ready`,

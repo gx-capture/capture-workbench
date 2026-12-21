@@ -337,42 +337,6 @@
         "command": "node apps/capture-workbench-desktop/scripts/real-engine-device-check.ts"
       }
     },
-    "smoke-real-desktop-ocr": {
-      "cache": false,
-      "executor": "nx:run-commands",
-      "metadata": {
-        "description": "Opt-in Windows standalone-app OCR smoke. Requires an explicitly prepared host app-data directory and a user-provided PDF; excluded from ordinary CI."
-      },
-      "outputs": [
-        "{workspaceRoot}/tmp/capture-workbench-desktop/real-desktop-ocr-smoke/real-desktop-ocr-smoke.json"
-      ],
-      "options": {
-        "commands": [
-          "corepack pnpm nx run capture-workbench-desktop:stage-product-runtime",
-          "corepack pnpm nx run capture-workbench-desktop:build",
-          "node apps/capture-workbench-desktop/scripts/real-desktop-ocr-smoke.ts"
-        ],
-        "parallel": false
-      }
-    },
-    "smoke-real-desktop-ocr-directml": {
-      "cache": false,
-      "executor": "nx:run-commands",
-      "metadata": {
-        "description": "Opt-in local standalone-app OCR smoke that requires DirectML provenance (not a release gate). Requires an explicitly prepared host app-data directory and a user-provided scanned PDF."
-      },
-      "outputs": [
-        "{workspaceRoot}/tmp/capture-workbench-desktop/real-desktop-ocr-smoke/real-desktop-ocr-smoke.json"
-      ],
-      "options": {
-        "commands": [
-          "corepack pnpm nx run capture-workbench-desktop:stage-product-runtime",
-          "corepack pnpm nx run capture-workbench-desktop:build",
-          "node apps/capture-workbench-desktop/scripts/real-desktop-ocr-smoke.ts --expected-ocr-device directml"
-        ],
-        "parallel": false
-      }
-    },
     "diagnostic-desktop-ocr": {
       "cache": false,
       "executor": "nx:run-commands",

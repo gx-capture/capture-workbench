@@ -179,7 +179,7 @@ test('a Tauri command, viewport read, or privacy style that never returns fails 
     { message: 'Pinning the viewport to the native window did not finish within 40ms.' },
   );
   await assert.rejects(
-    injectCheckpointPrivacyStyle(page, true, 40),
+    injectCheckpointPrivacyStyle(page, 40),
     { message: 'Checkpoint privacy style injection did not finish within 40ms.' },
   );
   assert.ok(Date.now() - started < 2_000, 'a DOM call outlived its deadline');

@@ -166,8 +166,10 @@ returns `UnknownCommand`.
    `tea-asr-1.1-mini` / custom engine-cache run succeeds end to end.
    The structuring model is installed by `smoke-real-engines-installation` and
    run by `smoke-real-engines-execution`, and
-   the release runbook records the dev-server vs. Desktop App split; moving the
-   layer-1 parts of the OCR Desktop smoke is still to do.
+   the release runbook records the dev-server vs. Desktop App split. The
+   packaged desktop OCR journey (`real-desktop-ocr-journey.ts`) runs only in
+   acceptance and baseline-review modes for native picker, WebView2, cleanup,
+   and screenshot baselines.
 
 ## Rejected
 

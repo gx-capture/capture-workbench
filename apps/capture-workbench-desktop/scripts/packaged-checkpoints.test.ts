@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { comparedCheckpointNames, type JourneyCheckpoint } from './packaged-checkpoint-comparison.ts';
 import { ASR_JOURNEY_CHECKPOINTS } from './real-desktop-asr-journey.ts';
-import { DESKTOP_OCR_CHECKPOINTS } from './real-desktop-ocr-smoke.ts';
+import { DESKTOP_OCR_CHECKPOINTS } from './real-desktop-ocr-journey.ts';
 
 const journeys: ReadonlyArray<{ readonly spec: string; readonly checkpoints: readonly JourneyCheckpoint[] }> = [
   { spec: 'real-desktop-ocr-acceptance.spec.ts', checkpoints: DESKTOP_OCR_CHECKPOINTS },

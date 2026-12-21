@@ -1,7 +1,7 @@
 // Entry for `nx run capture-workbench-desktop:diagnostic-desktop-ocr`: real OCR on
 // the locally built desktop app. It creates an acceptance run, runs the
 // Playwright spec real-desktop-ocr-acceptance.spec.ts (which drives
-// real-desktop-ocr-smoke.ts), and checks the run's terminal verdict and
+// real-desktop-ocr-journey.ts), and checks the run's terminal verdict and
 // cleanup evidence. `--recorded` also records video. Diagnostic only; release
 // evidence comes from acceptance-practical-installed and the release workflows.
 import { spawn, type ChildProcess } from 'node:child_process';

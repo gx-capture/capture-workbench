@@ -239,11 +239,6 @@ test('Nx separates root verification build from release and deterministic NSIS l
   assert.deepEqual(project.targets['smoke-real-ollama'].dependsOn, [
     'stage-product-runtime',
   ]);
-  const directmlSmoke = project.targets['smoke-real-desktop-ocr-directml'];
-  assert.match(
-    directmlSmoke.options.commands.at(-1),
-    /--expected-ocr-device directml$/u,
-  );
 });
 
 test('desktop CI binds its staged contract resources to generated contracts', async () => {
@@ -357,7 +352,7 @@ test('ordinary CI keeps real OCR local while release promotion stays determinist
     /apps\/capture-workbench-desktop\/scripts\/\*\.test\.ts/u,
   );
 
-  const realOcr = /diagnostic-desktop-ocr|smoke-real-desktop-ocr-directml/u;
+  const realOcr = /diagnostic-desktop-ocr/u;
   for (const workflow of [candidate, promotion, stable]) {
     assertAbsent(workflow, realOcr, workflow.name ?? 'workflow');
   }
