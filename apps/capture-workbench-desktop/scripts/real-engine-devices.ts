@@ -109,6 +109,18 @@ export function scenarioCases(scenario: DeviceScenario): readonly DeviceScenario
   return scenario.expectUnavailable ? [scenario, strictSpeech(false, 'cuda-pack'), strictSpeech(true, 'cuda-pack')] : [scenario];
 }
 
+/**
+ * The scenario as this machine must run it: with no discrete GPU listed, the
+ * design prefers the integrated one, and the run must be seen on it.
+ */
+export function scenarioOnMachine(scenario: DeviceScenario, adapters: readonly GpuAdapter[]): DeviceScenario {
+  if (scenario.expectation.engine !== 'text-recognition' || designedOcrAdapter(adapters) !== 'integrated') return scenario;
+  return {
+    ...scenario,
+    expectation: { ...scenario.expectation, ocrAdapterClass: 'integrated', observed: 'integrated-gpu' },
+  };
+}
+
 export function deviceScenarios(): readonly DeviceScenario[] {
   return [
     strictSpeech(false),
@@ -545,7 +557,7 @@ export interface OcrComputeReport {
 export type Verdict = 'pass' | 'mismatch' | 'failed' | 'not observed' | 'not runnable';
 
 export function preflightScenario(scenario: DeviceScenario, adapters: readonly GpuAdapter[], driverPresent: boolean): string | undefined {
-  if (scenario.expectation.engine === 'text-recognition' && designedOcrAdapter(adapters) !== 'dedicated') return 'no discrete GPU for DirectML OCR';
+  if (scenario.expectation.engine === 'text-recognition' && designedOcrAdapter(adapters) === undefined) return 'no GPU for DirectML OCR';
   if (!scenario.expectUnavailable && scenario.requirements.includes('speech-recognition') && scenario.appData === 'cuda-pack' && !driverPresent) return 'NVIDIA driver (nvcuda.dll) is absent';
   return undefined;
 }
