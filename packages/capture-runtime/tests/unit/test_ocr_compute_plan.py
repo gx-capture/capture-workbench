@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from capture_runtime.constants.runtime_version import RUNTIME_VERSION
-from capture_runtime.contracts import OcrAdapterClass, OcrComputeMode
+from capture_runtime.contracts import OcrAdapterClass, OcrComputeMode, OcrComputeReasonCode
 from capture_runtime.ocr.infrastructure.ocr_execution_evidence import (
     OcrSessionDeviceProof,
     PaddleOcrExecutionEvidenceAdapter,
@@ -37,7 +37,6 @@ def _adapter(
     adapter_class: OcrAdapterClass,
     luid: str,
     rank: int,
-    assessment: str = "positive-usable",
 ) -> OcrGpuAdapter:
     return OcrGpuAdapter(
         index=index,
@@ -49,7 +48,6 @@ def _adapter(
         subsystem_id=0x2000 + int(luid[-2:], 16),
         revision=1,
         description=f"adapter-{index}",
-        assessment=assessment,
     )
 
 
@@ -120,13 +118,13 @@ def test_ordinary_ordinal_is_ort_device_id_when_preference_ranks_are_reversed() 
     assert selection.execution_plan.identity.luid == luid_dgpu
 
 
-def test_indeterminate_dedicated_adapter_blocks_integrated_selection() -> None:
-    dgpu = _adapter(
+def test_unclassified_adapter_blocks_integrated_selection() -> None:
+    # Hardware whose class the native probe could not read may be a dedicated GPU.
+    unclassified = _adapter(
         index=1,
-        adapter_class=OcrAdapterClass.DEDICATED,
+        adapter_class=OcrAdapterClass.UNKNOWN,
         luid="00000000000000bb",
         rank=0,
-        assessment="indeterminate",
     )
     igpu = _adapter(
         index=0,
@@ -135,32 +133,24 @@ def test_indeterminate_dedicated_adapter_blocks_integrated_selection() -> None:
         rank=1,
     )
 
-    assert _plan(_snapshot(high=(dgpu, igpu), ordinary=(igpu, dgpu))) is None
+    assert _plan(_snapshot(high=(unclassified, igpu), ordinary=(igpu, unclassified))) is None
 
 
-def test_positive_unavailable_dgpu_selects_usable_igpu() -> None:
-    dgpu = _adapter(
-        index=1,
-        adapter_class=OcrAdapterClass.DEDICATED,
-        luid="00000000000000bb",
-        rank=0,
-        assessment="positive-unavailable",
-    )
+def test_integrated_adapter_is_selected_when_no_dedicated_one_is_listed() -> None:
+    # A disabled dedicated GPU is absent from both native tables.
     igpu = _adapter(
         index=0,
         adapter_class=OcrAdapterClass.INTEGRATED,
         luid="00000000000000aa",
-        rank=1,
-        assessment="positive-usable",
+        rank=0,
     )
 
-    selection = _plan(_snapshot(high=(dgpu, igpu), ordinary=(igpu, dgpu)))
+    selection = _plan(_snapshot(high=(igpu,), ordinary=(igpu,)))
 
     assert selection is not None
     assert selection.execution_plan.mode is OcrComputeMode.GPU
     assert selection.execution_plan.adapter_class is OcrAdapterClass.INTEGRATED
     assert selection.execution_plan.dml_device_id == 0
-    assert selection.execution_plan.high_performance_rank == 1
     assert selection.execution_plan.identity is not None
     assert selection.execution_plan.identity.luid == "00000000000000aa"
     assert selection.readiness.mode is OcrComputeMode.GPU
@@ -168,26 +158,25 @@ def test_positive_unavailable_dgpu_selects_usable_igpu() -> None:
     assert selection.readiness.user_notice_required is False
 
 
-def test_all_positive_unavailable_adapters_select_cpu_with_notice() -> None:
+def test_missing_directml_provider_selects_cpu_with_notice() -> None:
     dgpu = _adapter(
         index=1,
         adapter_class=OcrAdapterClass.DEDICATED,
         luid="00000000000000bb",
         rank=0,
-        assessment="positive-unavailable",
     )
     igpu = _adapter(
         index=0,
         adapter_class=OcrAdapterClass.INTEGRATED,
         luid="00000000000000aa",
         rank=1,
-        assessment="positive-unavailable",
     )
 
-    selection = _plan(_snapshot(high=(dgpu, igpu), ordinary=(igpu, dgpu)))
+    selection = _plan(_snapshot(high=(dgpu, igpu), ordinary=(igpu, dgpu), provider=False))
 
     assert selection is not None
     assert selection.execution_plan.mode is OcrComputeMode.CPU_FALLBACK
+    assert selection.readiness.reason_code is OcrComputeReasonCode.GPU_PROVIDER_UNAVAILABLE
     assert selection.readiness.user_notice_required is True
     assert selection.execution_plan.dml_device_id is None
 
@@ -199,7 +188,6 @@ def test_authoritative_software_only_inventory_selects_cpu() -> None:
             adapter_class=OcrAdapterClass.UNKNOWN,
             luid="00000000000000aa",
             rank=0,
-            assessment="positive-unavailable",
         ),
         is_software=True,
     )

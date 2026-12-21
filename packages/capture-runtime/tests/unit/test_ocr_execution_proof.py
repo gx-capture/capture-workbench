@@ -56,7 +56,6 @@ class _Probe:
             subsystem_id=1,
             revision=1,
             description="RTX 4060",
-            assessment="positive-usable",
         )
         return OcrGpuCapabilitySnapshot(
             adapters=(adapter,),

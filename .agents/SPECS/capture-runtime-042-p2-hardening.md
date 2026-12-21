@@ -209,10 +209,12 @@ use that same selection; hosts never select or persist an ordinal.
 The exact implementation owner is
 `packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_preflight.py:OcrComputePlan.select`
 with `OcrGpuCapabilitySnapshot`; its tests are in
-`packages/capture-runtime/tests/unit/test_ocr_compute_plan.py`. A focused
-regression for a positively unavailable dGPU beside a usable iGPU is still
-missing ([#247](https://github.com/gx-capture/capture-workbench/issues/247)); the existing
-indeterminate-dGPU test is a separate fail-closed case.
+`packages/capture-runtime/tests/unit/test_ocr_compute_plan.py`. The native probe
+only lists adapters; it does not judge one of them unavailable. "No usable dGPU"
+therefore means that the system lists none, for example because it is disabled
+([#247](https://github.com/gx-capture/capture-workbench/issues/247)). A listed dGPU
+that then fails is a terminal failure. Without the DirectML provider no adapter
+is usable, and software adapters never count as hardware.
 
 | Snapshot | Selection | Failure/fallback rule |
 | --- | --- | --- |

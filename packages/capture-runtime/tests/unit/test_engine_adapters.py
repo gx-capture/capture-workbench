@@ -139,7 +139,6 @@ def _gpu_plan_kwargs() -> dict[str, object]:
         subsystem_id=0x00000001,
         revision=1,
         description="test-gpu",
-        assessment="positive-usable",
     )
     selection = OcrComputePlan(
         runtime_version=RUNTIME_VERSION,
