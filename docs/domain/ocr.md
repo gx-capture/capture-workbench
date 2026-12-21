@@ -65,6 +65,8 @@ OCR pipeline 的生命週期（建立、接手同一 worker 前一次執行交�
 
 執行證據分成兩部分。`OcrOwnedProfileFiles` 管理一次執行擁有的 ONNX Runtime profile 檔：結束每個 session 的 profile、把帶時間戳記的檔案移到各 session 專屬的路徑（Windows 仍開著檔案時改為複製，原檔稍後刪除）、找出未正常結束的 session 留下的檔案、全部刪除，並確認沒有殘留；它不解析 profile 內容。`PaddleOcrExecutionEvidenceAdapter` 決定 profile 證明了什麼：完成推論後讀取每個 profile 的 DML 與 CPU 節點數，有指定顯示卡時並要求每個執行過的 session 都有 DML 節點；推論未完成而中止時不讀取任何 profile，只刪除並確認沒有殘留，清理失敗時保留 session 以便重試。
 
+選用的直書閱讀器自行建立三個文字辨識 session。使用 DirectML 時，`prove_directml_session` 以相同規則在建立 session 的當下取得證據：停用 ONNX Runtime 的回退、確認 provider 順序，並從 ONNX Runtime 記錄的節點分配確認至少一個節點分給 DirectML，且只有 DirectML 與 CPU 參與；建立前後也各檢查一次所選顯示卡在顯示卡對照中的身分。證據不等到推論後才讀取，因為一頁可能沒有某個長度的文字行，該 session 就不會執行。任一 session 沒有證據時，該頁以執行證據失敗處理，不改用 CPU。閱讀器的行偵測固定在 CPU 執行，不需要此證據。
+
 ## 文字偵測輸入上限
 
 CPU（含 CPU 回退）與專用顯示記憶體至少 7 GiB 的 DirectML 獨立顯示卡，偵測輸入長邊上限為 2560 像素。其餘 DirectML 裝置（含整合式顯示卡及記憶體容量不明者）為 2048 像素。預設的 4000 像素在 8 GB RTX 4060 上會耗盡顯示記憶體，偶爾導致裝置移除。實測從 2560 降至 2048 時，GPU 記憶體用量從約 5.9 GB 降至 3.4 GB，CPU 評測的一般頁面整行正確率同為 97.88%，小字（14–24 像素）字元錯誤率則從 0.39% 升至 0.78%。

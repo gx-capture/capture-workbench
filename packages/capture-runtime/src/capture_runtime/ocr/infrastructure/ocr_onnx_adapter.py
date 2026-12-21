@@ -54,6 +54,7 @@ from capture_runtime.ocr.infrastructure.ocr_page_result import (
     VerticalReader,
 )
 from capture_runtime.ocr.infrastructure.ocr_pipeline_session import (
+    AdapterMapCheck,
     AdapterMapSource,
     OcrPipelineSession,
     OcrPipelineSpec,
@@ -78,6 +79,7 @@ from capture_runtime.ocr.infrastructure.ocr_vertical_routing import (
     PageRoute,
     VerticalLayoutError,
     VerticalReaderAssetError,
+    VerticalReaderDeviceError,
     characters,
     reader_result_reason,
     route_reason,
@@ -642,23 +644,32 @@ class OnnxOcrAdapter:
                 evidence_pending,
                 model_digest,
             )
-        except PaddleResultNormalizationError as error:
-            self._report_stage(ocr_stage_failure("normalize", error))
-            cleanup_error = self._abort_provider_evidence(pipeline)
-            if cleanup_error is not None:
-                raise OcrInferenceCleanupError(
-                    primary_code=error.primary_code,
-                    cleanup_error=cleanup_error,
-                ) from error
-            raise
         except Exception as error:
-            cleanup_error = self._abort_provider_evidence(pipeline)
-            if cleanup_error is not None:
-                raise OcrInferenceCleanupError(
-                    primary_code=result_failure_code,
-                    cleanup_error=cleanup_error,
-                ) from error
-            raise
+            replacement = self._page_result_failure(error, pipeline, result_failure_code)
+            if replacement is error:
+                raise
+            raise replacement from error
+
+    def _page_result_failure(
+        self, error: Exception, pipeline: Any | None, failure_code: str
+    ) -> Exception:
+        """The exception to raise for a failure while the page result is built.
+
+        Returns ``error`` itself when it is raised unchanged.
+        """
+
+        if isinstance(error, VerticalReaderDeviceError):
+            # The page fails as when the regular pipeline's own evidence fails.
+            return self._inference_failure(
+                EngineRuntimeUnavailableError(str(error)), pipeline, "provider-evidence"
+            )
+        if isinstance(error, PaddleResultNormalizationError):
+            self._report_stage(ocr_stage_failure("normalize", error))
+            failure_code = error.primary_code
+        cleanup_error = self._abort_provider_evidence(pipeline)
+        if cleanup_error is not None:
+            return OcrInferenceCleanupError(primary_code=failure_code, cleanup_error=cleanup_error)
+        return error
 
     def _cached_model_digest(self) -> str:
         # An adopted session already has a digest; this page must not replace it.
@@ -831,19 +842,37 @@ class OnnxOcrAdapter:
         directory = self._reader_directory()
         if directory is None:
             raise EngineRuntimeUnavailableError("The vertical reader is not installed.")
-        from capture_runtime.ocr.infrastructure.ocr_vertical_reader import (
-            VerticalPageReader,
-            VerticalReaderDeviceError,
-        )
-
         # The recognizers follow the regular pipeline: its DirectML device when it runs
         # on one, and no separate CPU retry when that device refuses them.
-        device_id = None if self._device == "cpu" else self.device_id
+        if self._device == "cpu" or self.device_id is None:
+            return self._load_vertical_reader(directory, None)
+        # The device id names the selected adapter only while the adapter map is
+        # unchanged, so the map is checked around these sessions' creation too.
+        with self._pipeline_session.adapter_map_lease() as lease:
+            before_map = self._check_reader_adapter_map(lease)
+            reader = self._load_vertical_reader(directory, self.device_id)
+            self._check_reader_adapter_map(lease, before_map)
+        return reader
+
+    def _check_reader_adapter_map(
+        self, lease: NativeOcrAdapterMapLease | None, previous: AdapterMapCheck | None = None
+    ) -> AdapterMapCheck | None:
+        try:
+            return self._pipeline_session.check_adapter_map(lease, previous)
+        except EngineRuntimeUnavailableError as error:
+            raise VerticalReaderDeviceError(str(error)) from error
+
+    @staticmethod
+    def _load_vertical_reader(directory: Path, device_id: int | None) -> VerticalReader:
+        from capture_runtime.ocr.infrastructure.ocr_vertical_reader import VerticalPageReader
+
         try:
             return VerticalPageReader(
                 directory, dml_device_id=device_id, cache_root=default_cache_root()
             )
-        except (VerticalReaderAssetError, VerticalReaderDeviceError) as error:
+        except VerticalReaderDeviceError:
+            raise
+        except VerticalReaderAssetError as error:
             raise EngineRuntimeUnavailableError(str(error)) from error
         except Exception as error:
             raise EngineRuntimeUnavailableError(

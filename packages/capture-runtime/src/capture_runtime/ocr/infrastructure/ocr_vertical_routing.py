@@ -93,6 +93,10 @@ class VerticalReaderAssetError(RuntimeError):
     """The model directory holds a vertical reader that is incomplete or altered."""
 
 
+class VerticalReaderDeviceError(RuntimeError):
+    """The reader's recognizers were not proven to run on the selected DirectML device."""
+
+
 class VerticalLayoutError(RuntimeError):
     """The reader could not lay out or order the lines it detected on a page."""
 

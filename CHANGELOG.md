@@ -21,6 +21,18 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+### Text recognition
+
+- The recognizers of the optional vertical Japanese reader now need the same
+  DirectML execution evidence as the regular pipeline (#248). Each session is
+  proven when it is created: ONNX Runtime's CPU fallback is disabled, at least
+  one node is assigned to DirectML, and the selected adapter is still the one the
+  compute plan chose. A page whose recognizers ran on the CPU while the result
+  said `directml` now fails instead; there is no CPU retry. The recognized text
+  and the contract do not change.
+- The OCR worker archive changes, so an update from 0.15.0 downloads it again.
+  The OCR model files and the vertical reader's files stay the same.
+
 ## 0.15.0
 
 A minor release that changes the contract: an application update reuses

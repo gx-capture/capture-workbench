@@ -61,6 +61,17 @@ CPU), with no separate CPU retry. Each recognizer is optimized once per machine
 into the shared engine cache and loaded from there; with the cache off or
 unwritable, upstream's file is loaded, more slowly, with the same text.
 
+On DirectML, each recognizer's session is proven when it is created, by the
+evidence rules of the regular pipeline (`prove_directml_session`): the session
+lists DirectML first and the CPU second, ONNX Runtime's fallback is disabled,
+its recorded graph assignment gives at least one node to DirectML and none to a
+third provider, and a device id that ONNX Runtime exposes is the selected one.
+The selected adapter is also checked in the current adapter map before and after
+the three sessions are created. The proof does not wait for a run, because a
+page may have no line for one of the recognizers. Without it the page fails like
+a page whose regular evidence fails (`ocr_execution_evidence_failed`); there is
+no CPU retry. The detector needs no proof: it is meant to run on the CPU.
+
 ## Delivery
 
 The reader is the optional, models-only unit `vertical-japanese-reader`

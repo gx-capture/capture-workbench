@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
@@ -61,7 +62,10 @@ from capture_runtime.ocr.infrastructure.ocr_profile import (
     load_profile_spec,
 )
 from capture_runtime.ocr.infrastructure.ocr_projection import OcrBoxInput
-from capture_runtime.ocr.infrastructure.ocr_vertical_routing import VerticalLayoutError
+from capture_runtime.ocr.infrastructure.ocr_vertical_routing import (
+    VerticalLayoutError,
+    VerticalReaderDeviceError,
+)
 from capture_runtime.ocr.infrastructure.ocr_worker_result import (
     OcrWorkerFailure,
     OcrWorkerRunResult,
@@ -774,6 +778,7 @@ def _vertical_page_adapter(
     score: float = 0.9,
     provider_evidence_adapter: object | None = None,
     events: list[str] | None = None,
+    gpu: dict[str, object] | None = None,
 ) -> tuple[OnnxOcrAdapter, bytes, list[str], list[int]]:
     model_dir = tmp_path / "ocr"
     _write_ocr_models(model_dir)
@@ -819,13 +824,16 @@ def _vertical_page_adapter(
 
     image = BytesIO()
     Image.new("RGB", (400, 480), "white").save(image, format="PNG")
+    providers = ["CPUExecutionProvider"]
+    if gpu is not None:
+        providers.insert(0, "DmlExecutionProvider")
     adapter = OnnxOcrAdapter(
         model_dir,
-        execution_plan=_cpu_plan(),
         pipeline_factory=pipeline_factory,
-        provider_resolver=lambda: ["CPUExecutionProvider"],
+        provider_resolver=lambda: providers,
         provider_evidence_adapter=provider_evidence_adapter,
         vertical_reader_factory=None if reader is None else factory,
+        **({"execution_plan": _cpu_plan()} if gpu is None else gpu),
     )
     return adapter, image.getvalue(), texts, created
 
@@ -1068,23 +1076,123 @@ def test_vertical_reader_recognizers_follow_the_regular_pipeline_device(
     assert seen == [(tmp_path / "ocr" / "vertical", expected, tmp_path / "cache")]
 
 
-def test_recognizer_refused_by_directml_fails_the_page(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _directml_reader_page(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    load_reader: Callable[[], object],
+    *,
+    cleanup_fails: bool = False,
+) -> tuple[OnnxOcrAdapter, bytes, SimpleNamespace]:
+    """A vertical page on DirectML whose installed reader is what ``load_reader`` returns."""
+
     reader_module = pytest.importorskip(
         "capture_runtime.ocr.infrastructure.ocr_vertical_reader",
         reason="The vertical reader requires the OCR extras.",
     )
-    adapter, png, _texts, _created = _vertical_page_adapter(tmp_path, None)
+    seen = SimpleNamespace(stages=[], events=[], device_ids=[], adapter_map=None, map_checks=0)
+    options = _gpu_plan_kwargs()
+    resolve_map = options["adapter_map_resolver"]
+    assert callable(resolve_map)
+
+    def adapter_map() -> object:
+        seen.map_checks += 1
+        return seen.adapter_map or resolve_map()
+
+    class Evidence(_StaticOcrEvidenceAdapter):
+        def abort(self, _pipeline: object = None) -> None:
+            seen.events.append("abort")
+            if cleanup_fails:
+                raise execution_evidence.OcrExecutionEvidenceError(
+                    [execution_evidence.OcrExecutionEvidenceFailure("profile_cleanup_failed")],
+                    cleanup_verified=False,
+                )
+
+    def reader(_directory: Path, *, dml_device_id: int | None, cache_root: Path | None) -> object:
+        del cache_root
+        seen.device_ids.append(dml_device_id)
+        return load_reader()
+
+    adapter, png, _texts, _created = _vertical_page_adapter(
+        tmp_path,
+        None,
+        provider_evidence_adapter=Evidence(OcrExecutionEvidence(dml_node_count=2)),
+        events=seen.events,
+        gpu={
+            **options,
+            "adapter_map_resolver": adapter_map,
+            "stage_reporter": seen.stages.append,
+        },
+    )
     (tmp_path / "ocr" / "vertical").mkdir()
+    monkeypatch.setattr(reader_module, "VerticalPageReader", reader)
+    return adapter, png, seen
 
-    def refuse(_directory: Path, **_kwargs: object) -> object:
-        raise reader_module.VerticalReaderDeviceError("not placed on DirectML")
 
-    monkeypatch.setattr(reader_module, "VerticalPageReader", refuse)
+def test_vertical_reader_on_directml_is_created_between_two_adapter_map_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checks_at_load: list[int] = []
 
-    with pytest.raises(EngineRuntimeUnavailableError, match="not placed on DirectML"):
+    def load() -> object:
+        checks_at_load.append(seen.map_checks)
+        return _Reader(_READER_LINES)
+
+    adapter, png, seen = _directml_reader_page(tmp_path, monkeypatch, load)
+
+    result = adapter.extract_png(png)
+    assert adapter.extract_png(png).text == result.text
+
+    assert result.page_route is not None
+    assert result.page_route.reader == "vertical"
+    assert result.provenance is not None
+    assert result.provenance.device == "directml"
+    assert seen.device_ids == [0]
+    # Two checks around the regular pipeline, then one on each side of the reader.
+    assert checks_at_load == [3]
+    assert seen.map_checks == 4
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_vertical_reader_without_directml_evidence_fails_the_page_as_execution_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cleanup_fails: bool
+) -> None:
+    def load() -> object:
+        raise VerticalReaderDeviceError("zero assigned DML nodes")
+
+    adapter, png, seen = _directml_reader_page(
+        tmp_path, monkeypatch, load, cleanup_fails=cleanup_fails
+    )
+
+    with pytest.raises(EngineRuntimeUnavailableError) as raised:
         adapter.extract_png(png)
+
+    if cleanup_fails:
+        assert isinstance(raised.value, execution_evidence.OcrInferenceCleanupError)
+        assert raised.value.primary_code == "ocr_execution_evidence_failed"
+        assert seen.events == ["construct", "abort"]
+    else:
+        assert "a separate CPU-only pipeline retry is disabled" in str(raised.value)
+        assert "zero assigned DML nodes" in str(raised.value)
+        assert seen.events == ["construct", "abort", "close"]
+    assert seen.stages[-1] == "ocr-provider-evidence-failed-engineruntimeunavailableerror"
+    # The reader was not tried again on the CPU, and the pipeline is not kept.
+    assert seen.device_ids == [0]
+    assert adapter.reusable_session() is None
+
+
+def test_vertical_reader_created_while_the_adapter_map_changes_fails_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def load() -> object:
+        seen.adapter_map = ("f" * 64, "00000000000000bb", True)
+        return _Reader(_READER_LINES)
+
+    adapter, png, seen = _directml_reader_page(tmp_path, monkeypatch, load)
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="adapter identity drifted"):
+        adapter.extract_png(png)
+
+    assert seen.stages[-1] == "ocr-provider-evidence-failed-engineruntimeunavailableerror"
 
 
 def test_vertical_reader_that_cannot_be_loaded_fails_the_page_with_a_runtime_error(
