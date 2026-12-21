@@ -3,7 +3,8 @@
 Status: accepted 2026-09-10; first shipped in 0.4.2. The
 [Phase 2 SPEC](../SPECS/capture-runtime-042-p2-hardening.md) owns policy,
 owner paths, the runtime process lifecycle, compute truth, acceptance and
-identity. The open work is [#247](https://github.com/gx-capture/capture-workbench/issues/247); the
+identity. Of [#247](https://github.com/gx-capture/capture-workbench/issues/247) only one
+recognition run on a computer whose dedicated GPU is disabled is still open; the
 [release runbook](../GUIDES/release-runbook.md) owns the release procedure.
 
 ## Decisions

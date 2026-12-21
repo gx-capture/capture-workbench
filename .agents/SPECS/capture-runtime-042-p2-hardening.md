@@ -3,7 +3,7 @@
 Status: canonical design for the producer-owned OCR pipeline, compute
 selection, runtime lifecycle and acceptance evidence, first shipped in 0.4.2
 (2026-09-27). The [release runbook](../GUIDES/release-runbook.md) owns the
-release procedure. Open work: [#247](https://github.com/gx-capture/capture-workbench/issues/247) (iGPU selection test and installed proof).
+release procedure. Open work: [#247](https://github.com/gx-capture/capture-workbench/issues/247) (one recognition run on a computer whose dedicated GPU is disabled).
 
 ## Purpose and non-goals
 

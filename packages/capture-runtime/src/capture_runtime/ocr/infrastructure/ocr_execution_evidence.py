@@ -511,12 +511,17 @@ class PaddleOcrExecutionEvidenceAdapter:
         known sessions, discovers stale files for this prefix, deletes each
         owned file, and requires a successful absence probe.  A failure leaves
         the session set retained so the caller can retry idempotently.
+
+        A pipeline this adapter never prepared has no open profile: a handed-on
+        pipeline's profiles ended with its evidence in the earlier run, and a CPU
+        pipeline does not profile.  Ending such a session again returns no file,
+        which would hide the page's own failure behind a cleanup failure.
         """
 
         if self._lifecycle in {"aborted", "finalized"} and not self._sessions:
             return None
         sessions = self._cleanup_sessions
-        if not sessions and pipeline is not None:
+        if not sessions and pipeline is not None and self._lifecycle != "idle":
             try:
                 sessions = _paddle_onnx_sessions(pipeline)
             except Exception as error:

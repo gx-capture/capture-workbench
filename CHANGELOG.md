@@ -30,6 +30,9 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   compute plan chose. A page whose recognizers ran on the CPU while the result
   said `directml` now fails instead; there is no CPU retry. The recognized text
   and the contract do not change.
+- When a page fails on a pipeline the OCR worker kept from an earlier run, or on
+  the CPU, the worker reports that failure. Before, it tried to end profiles that
+  were already closed or never opened, and reported a failed cleanup instead.
 - The OCR worker archive changes, so an update from 0.15.0 downloads it again.
   The OCR model files and the vertical reader's files stay the same.
 

@@ -23,9 +23,9 @@ and procedure: [release-runbook.md](../GUIDES/release-runbook.md).
   [#230](https://github.com/gx-capture/capture-workbench/issues/230).
 
 - Runtime and OCR:
-  iGPU selection test and installed proof [#247](https://github.com/gx-capture/capture-workbench/issues/247);
-  vertical Japanese reader follow-ups (detector licence, DirectML evidence,
-  furigana review) [#248](https://github.com/gx-capture/capture-workbench/issues/248);
+  one recognition run on a computer whose dedicated GPU is disabled [#247](https://github.com/gx-capture/capture-workbench/issues/247);
+  vertical Japanese reader follow-ups (detector licence, furigana review)
+  [#248](https://github.com/gx-capture/capture-workbench/issues/248);
   handwriting OCR quality [#250](https://github.com/gx-capture/capture-workbench/issues/250);
   model selection and isolated Ollama proofs [#251](https://github.com/gx-capture/capture-workbench/issues/251).
 - Workbench UI: playback of formats WebView2 cannot play [#249](https://github.com/gx-capture/capture-workbench/issues/249);

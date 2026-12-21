@@ -54,7 +54,6 @@ from capture_runtime.ocr.infrastructure.ocr_page_result import (
     VerticalReader,
 )
 from capture_runtime.ocr.infrastructure.ocr_pipeline_session import (
-    AdapterMapCheck,
     AdapterMapSource,
     OcrPipelineSession,
     OcrPipelineSpec,
@@ -842,42 +841,40 @@ class OnnxOcrAdapter:
         directory = self._reader_directory()
         if directory is None:
             raise EngineRuntimeUnavailableError("The vertical reader is not installed.")
-        # The recognizers follow the regular pipeline: its DirectML device when it runs
-        # on one, and no separate CPU retry when that device refuses them.
-        if self._device == "cpu" or self.device_id is None:
-            return self._load_vertical_reader(directory, None)
-        # The device id names the selected adapter only while the adapter map is
-        # unchanged, so the map is checked around these sessions' creation too.
-        with self._pipeline_session.adapter_map_lease() as lease:
-            before_map = self._check_reader_adapter_map(lease)
-            reader = self._load_vertical_reader(directory, self.device_id)
-            self._check_reader_adapter_map(lease, before_map)
-        return reader
-
-    def _check_reader_adapter_map(
-        self, lease: NativeOcrAdapterMapLease | None, previous: AdapterMapCheck | None = None
-    ) -> AdapterMapCheck | None:
         try:
-            return self._pipeline_session.check_adapter_map(lease, previous)
-        except EngineRuntimeUnavailableError as error:
-            raise VerticalReaderDeviceError(str(error)) from error
-
-    @staticmethod
-    def _load_vertical_reader(directory: Path, device_id: int | None) -> VerticalReader:
-        from capture_runtime.ocr.infrastructure.ocr_vertical_reader import VerticalPageReader
-
-        try:
-            return VerticalPageReader(
-                directory, dml_device_id=device_id, cache_root=default_cache_root()
-            )
+            return self._load_vertical_reader(directory)
         except VerticalReaderDeviceError:
             raise
         except VerticalReaderAssetError as error:
             raise EngineRuntimeUnavailableError(str(error)) from error
+        except EngineRuntimeUnavailableError as error:
+            # The adapter map could not be read, or the selected adapter changed.
+            raise VerticalReaderDeviceError(str(error)) from error
         except Exception as error:
             raise EngineRuntimeUnavailableError(
                 f"The vertical reader could not be loaded: {type(error).__name__}."
             ) from error
+
+    def _load_vertical_reader(self, directory: Path) -> VerticalReader:
+        """Create the reader on the regular pipeline's device, with no CPU retry."""
+
+        from capture_runtime.ocr.infrastructure.ocr_vertical_reader import VerticalPageReader
+
+        cache_root = default_cache_root()
+        if self._device == "cpu":
+            return VerticalPageReader(directory, dml_device_id=None, cache_root=cache_root)
+        if self.device_id is None:
+            raise VerticalReaderDeviceError("The OCR compute plan has no DirectML device id.")
+        # The device id names the selected adapter only while the adapter map is
+        # unchanged, so the map is checked around these sessions' creation too.
+        pipelines = self._pipeline_session
+        with pipelines.adapter_map_lease() as lease:
+            before_map = pipelines.check_adapter_map(lease)
+            reader = VerticalPageReader(
+                directory, dml_device_id=self.device_id, cache_root=cache_root
+            )
+            pipelines.check_adapter_map(lease, before_map)
+        return reader
 
     def _providers(self) -> list[str]:
         if self._provider_resolver is not None:

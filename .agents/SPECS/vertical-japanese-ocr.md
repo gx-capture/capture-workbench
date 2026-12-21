@@ -68,9 +68,17 @@ its recorded graph assignment gives at least one node to DirectML and none to a
 third provider, and a device id that ONNX Runtime exposes is the selected one.
 The selected adapter is also checked in the current adapter map before and after
 the three sessions are created. The proof does not wait for a run, because a
-page may have no line for one of the recognizers. Without it the page fails like
-a page whose regular evidence fails (`ocr_execution_evidence_failed`); there is
-no CPU retry. The detector needs no proof: it is meant to run on the CPU.
+page may have no line for one of the recognizers. The detector needs no proof:
+it is meant to run on the CPU.
+
+Without the proof the page fails like a page whose regular evidence fails, and
+there is no CPU retry. The worker's diagnostic stage is
+`ocr-provider-evidence-failed-engineruntimeunavailableerror`; the capture fails
+with the public code `ocr_worker_failed`. When an earlier page of the run was
+already reported, the worker's progress frame for the failed page carries
+`ocr_page_failed`. `ocr_execution_evidence_failed` is not a public code: it
+appears only in the worker's internal error, when the cleanup of the regular
+pipeline's profile files fails as well.
 
 ## Delivery
 
