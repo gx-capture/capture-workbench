@@ -2534,6 +2534,12 @@
     "allowed": []
   },
   {
+    "name": "real-desktop-ocr-smoke",
+    "match": "word",
+    "replacement": "real-desktop-ocr-journey",
+    "allowed": []
+  },
+  {
     "name": "smoke-real-desktop-ocr",
     "match": "word",
     "replacement": "capture-workbench-e2e:smoke-real-engines-execution",
