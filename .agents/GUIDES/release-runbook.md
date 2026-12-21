@@ -822,16 +822,18 @@ source of truth for inputs.
 - Release evidence for the `cpu` pack (product owner, 2026-11-11): one manual
   transcription with TEA-ASR-1.1-mini on the CPU, recorded in the release's
   section above. The model-source lock and the frozen private
-  fixture stay `tea-asr-1.1` / `cuda`. Steps, with the runtime candidate's
-  `runtime` directory or a local `build-release-artifacts` output:
-  1. Serve the engine archives over a loopback mirror (for example
+  fixture stay `tea-asr-1.1` / `cuda`. With the machine-wide cache seeded from
+  the runtime candidate, no loopback mirror is needed. Steps, with the runtime
+  candidate's `runtime` directory or a local `build-release-artifacts` output:
+  1. Skip this step when the cache is seeded. Otherwise serve the engine
+     archives over a loopback mirror (for example
      `python -m http.server 8765 --bind 127.0.0.1` in that directory).
   2. Start `capture-runtime-x86_64-pc-windows-msvc.exe serve --port <P>` with
-     `CAPTURE_SMOKE_WORKER_MIRROR_OPT_IN=1`,
-     `CAPTURE_SMOKE_WORKER_MIRROR_URL=http://127.0.0.1:8765`,
      `CAPTURE_SPEECH_RECOGNITION_VARIANT=cpu`, a short `CAPTURE_APP_DATA_DIR`,
      `CAPTURE_PORT=<P>`, `CAPTURE_API_TOKEN` and
-     `CAPTURE_STRUCTURING_PROVIDER=host` (the default provider is Ollama). A
+     `CAPTURE_STRUCTURING_PROVIDER=host` (the default provider is Ollama). For
+     a mirror run only, also set `CAPTURE_SMOKE_WORKER_MIRROR_OPT_IN=1` and
+     `CAPTURE_SMOKE_WORKER_MIRROR_URL=http://127.0.0.1:8765`. A
      hand-built environment must keep `USERNAME`: PyTorch reads the user name
      while the model loads, and without it the capture fails with
      `session_failed` at `speech-model-load-cpu-failed-oserror`.
@@ -1434,12 +1436,42 @@ Open a draft PR when `contract_classification` is `breaking` or
 `manual-review`. Locally: `node tools/resolve-capture-release.ts --mode stable
 --current-version 0.7.2` (needs `gh` signed in).
 
+## Shared downloads on one computer
+
+After the runtime candidate succeeds, seed the machine-wide engine cache once:
+
+```sh
+uv run --project packages/capture-runtime --no-sync python \
+  packages/capture-runtime/scripts/fetch_candidate.py \
+  --run-id <runtime candidate run> --kind runtime --output <runtime-dir> \
+  --member runtime/capture-runtime-x86_64-pc-windows-msvc.exe \
+  --member runtime/capture-engine-catalog.json --seed-engines
+```
+
+The two members are the runtime and catalog the manual `cpu` transcription
+starts. Without them the command only fills the cache.
+
+The published archives are the same bytes, so the manual `cpu` transcription,
+the consumers' `record-runtime`, and their OCR and speech E2E then install from
+the machine-wide cache. Do not set `CAPTURE_ENGINE_CACHE_DIR=off` in those
+runs unless a cold download is what is measured. Entries that no install links
+to are removed after seven days without use.
+
 ## Consumer gate pre-run
 
 Only when the release candidate's contract classification is not `no-impact`;
-otherwise no gate runs. The gates run rarely and drift with toolchain upgrades;
-each CI round-trip costs about 20 minutes. From each consumer checkout on
-`main`:
+otherwise no gate runs. First fetch the release candidate files (this is
+network work and does not need to wait for other heavy jobs):
+
+```sh
+uv run --project packages/capture-runtime --no-sync python \
+  packages/capture-runtime/scripts/fetch_candidate.py \
+  --run-id <release candidate run> --kind release --files gate --output <rc-dir>
+```
+
+Both consumers use the same `<rc-dir>`. The gates run rarely and drift with
+toolchain upgrades; each CI round-trip costs about 20 minutes. From each
+consumer checkout on `main`:
 
 ```sh
 # Cert Prep (use a scratch worktree: the full check installs the candidate)
