@@ -35,6 +35,7 @@ import {
   type RemovedDocuments,
 } from './real-engines-capture-lifecycle.ts';
 import type { CaptureWindow } from './real-engines-lifecycle-observation.ts';
+import { assertRealOcrDocumentResult } from './real-engines-ocr-assertions.ts';
 
 const workspaceRoot = resolve(import.meta.dirname, '..', '..', '..');
 const upstreamUrl = 'http://localhost:4200';
@@ -195,7 +196,7 @@ interface SmokeConfig {
   readonly launcherEnv: Readonly<Record<string, string>>;
 }
 
-interface EngineProvenance {
+export interface EngineProvenance {
   readonly engine: string;
   readonly model: string;
   readonly device?: string | null;
@@ -203,12 +204,27 @@ interface EngineProvenance {
   readonly digest: string;
 }
 
-interface RawSegmentRecord {
+export interface RawSegmentLocatorRecord {
+  readonly kind: string;
+  readonly page?: number;
+  readonly boundingBox?: readonly [number, number, number, number] | null;
+  readonly startMs?: number;
+  readonly endMs?: number;
+}
+
+export interface RawSegmentRecord {
   readonly segmentId: string;
   readonly order: number;
-  readonly locator: { readonly kind: string };
+  readonly locator: RawSegmentLocatorRecord;
   readonly text: string;
   readonly speaker?: string | null;
+  readonly speakerOverlap?: boolean;
+}
+
+export interface OcrPageScopeRecord {
+  readonly sourcePageCount: number;
+  readonly requestedPageNumbers: readonly number[];
+  readonly processedPageNumbers: readonly number[];
 }
 
 export interface DesktopLibrarySummaryRecord {
@@ -225,18 +241,62 @@ export interface DesktopLibrarySummaryRecord {
   readonly durationMs?: number;
 }
 
+export interface OcrEvidenceConfidenceSummaryRecord {
+  readonly scoreState: string;
+  readonly numericCount: number;
+  readonly min: number | null;
+  readonly max: number | null;
+  readonly mean: number | null;
+}
+
+export interface OcrEvidenceFailureRecord {
+  readonly code: string;
+  readonly message: string;
+  readonly stage?: string;
+  readonly retryable?: boolean;
+}
+
+export interface OcrEvidencePageRecord {
+  readonly page: number;
+  readonly status: string;
+  readonly raster: {
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly normalizedCharCount: number;
+  readonly boxCount: number;
+  readonly confidence: number | null;
+  readonly confidenceSummary: OcrEvidenceConfidenceSummaryRecord;
+  readonly failure?: OcrEvidenceFailureRecord;
+}
+
 /** The fields of the stored OCR evidence the journeys read. */
-interface OcrEvidenceRecord {
+export interface OcrEvidenceRecord {
+  readonly schemaVersion: number;
   readonly captureId: string;
+  readonly sourceSha256: string;
   readonly status: string;
   readonly pageCount: number;
+  readonly pages: readonly OcrEvidencePageRecord[];
+  readonly summary: {
+    readonly normalizedCharCount: number;
+    readonly boxCount: number;
+    readonly confidenceSummary: OcrEvidenceConfidenceSummaryRecord;
+  };
   readonly provenance: {
     readonly status: string;
+    readonly runtimeVersion: string;
+    readonly contractSha256: string;
     readonly engine: string | null;
     readonly model: string | null;
     readonly modelDigest: string | null;
     readonly device: string | null;
+    readonly profileId: string;
+    readonly profileSpecSha256: string;
+    readonly workerSha256: string;
   };
+  readonly failure?: OcrEvidenceFailureRecord;
+  readonly digest: string;
 }
 
 export interface DesktopLibraryDetailRecord extends DesktopLibrarySummaryRecord {
@@ -246,9 +306,16 @@ export interface DesktopLibraryDetailRecord extends DesktopLibrarySummaryRecord 
     readonly transcriptLines?: Readonly<Record<string, string>>;
   };
   readonly raw?: {
+    readonly source?: {
+      readonly fileName?: string;
+      readonly mediaType?: string;
+      readonly bytes?: number;
+      readonly sha256: string;
+    };
     readonly sourceText?: string;
     readonly segments?: readonly RawSegmentRecord[];
     readonly extractionEngine?: EngineProvenance;
+    readonly ocrPageScope?: OcrPageScopeRecord | null;
   };
   readonly result?: {
     readonly extractionEngine?: EngineProvenance;
@@ -349,6 +416,12 @@ function readEnvFirst(names: readonly string[]): string | undefined {
 
 function isRegularFile(filePath: string): boolean {
   return existsSync(filePath) && statSync(filePath).isFile();
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
 }
 
 function sha256(value: string): string {
@@ -1129,15 +1202,88 @@ async function deleteDocumentFromHistoryList(
   await assertDocumentAbsentFromHost(page, documentId, label);
 }
 
+interface RuntimeReadyResponse {
+  readonly ocrCompute?: {
+    readonly mode?: string | null;
+  } | null;
+}
+
+async function verifyOcrComputeModeSettings(page: Page): Promise<void> {
+  const runtimeReady = await invokeHost<RuntimeReadyResponse>(page, 'runtime_ready');
+  const expectedMode = runtimeReady.ocrCompute?.mode;
+  assert.ok(
+    expectedMode === 'gpu' || expectedMode === 'cpu-fallback',
+    `runtime_ready ocrCompute.mode must be gpu or cpu-fallback, got ${String(expectedMode)}.`,
+  );
+
+  await page.getByTestId('nav-settings').click();
+  const computeNav = page.getByTestId('settings-nav-compute');
+  await expect(computeNav).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+  await computeNav.click();
+  await expect(page.getByTestId('page-settings-compute')).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+
+  const section = page.getByTestId('compute-ocr-section');
+  await expect(section).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+
+  await expect
+    .poll(
+      async () => {
+        const statusOrNotice = section
+          .locator('[data-testid="ocr-compute-status"], [data-testid="ocr-compute-notice"]')
+          .first();
+        if (await statusOrNotice.isVisible().catch(() => false)) {
+          const mode = await statusOrNotice.getAttribute('data-mode');
+          if (mode === 'gpu' || mode === 'cpu-fallback') return mode;
+        }
+        const cpuDetected = section.getByTestId('compute-ocr-detected');
+        if (await cpuDetected.isVisible().catch(() => false)) {
+          return 'cpu-fallback';
+        }
+        return null;
+      },
+      { timeout: ACTION_TIMEOUT_MS },
+    )
+    .toBe(expectedMode);
+}
+
+async function assertOnePageNextDisabledOrAbsent(page: Page): Promise<void> {
+  const nextPageBtn = page.getByTestId('result-page-next');
+  if ((await nextPageBtn.count()) > 0) {
+    await expect(nextPageBtn).toBeDisabled();
+  }
+}
+
 async function verifyDiagnosticsProvenance(
   page: Page,
   documentId: string,
   expectedExtraction: ProvenanceSummary,
   expectedStructuring?: ProvenanceSummary,
+  ocrOptions?: {
+    readonly evidenceDigest: string;
+    readonly viaResultDetails?: boolean;
+  },
 ): Promise<void> {
-  // The launcher's port is chosen per run, so there is no configured base URL.
-  await page.goto(new URL(`/settings/diagnostics?document=${documentId}`, page.url()).href);
-  await waitForRuntimeReady(page);
+  if (ocrOptions?.viaResultDetails) {
+    const detailsNav = page.getByTestId('result-nav-details');
+    await expect(detailsNav).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+    await detailsNav.click();
+    const diagnosticsLink = page.getByTestId('result-detail-diagnostics');
+    await expect(diagnosticsLink).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+    await diagnosticsLink.click();
+    await expect(page).toHaveURL(new RegExp(`/settings/diagnostics\\?document=${documentId}$`), {
+      timeout: ACTION_TIMEOUT_MS,
+    });
+  } else {
+    // The launcher's port is chosen per run, so there is no configured base URL.
+    await page.goto(new URL(`/settings/diagnostics?document=${documentId}`, page.url()).href);
+    await waitForRuntimeReady(page);
+  }
+
+  if (ocrOptions) {
+    const diagnosticsDoc = page.getByTestId('diagnostics-document');
+    await expect(diagnosticsDoc).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+    await expect(diagnosticsDoc).toHaveAttribute('data-document-id', documentId);
+  }
 
   const extractionEl = page.getByTestId('diagnostics-extraction-provenance');
   await expect(extractionEl).toBeVisible({ timeout: 15_000 });
@@ -1147,6 +1293,12 @@ async function verifyDiagnosticsProvenance(
   if (expectedExtraction.device) {
     await expect(extractionEl).toHaveAttribute('data-device', expectedExtraction.device);
     await expect(extractionEl).toContainText(expectedExtraction.device);
+  }
+
+  if (ocrOptions) {
+    const evidenceDigestEl = page.getByTestId('diagnostics-evidence-digest');
+    await expect(evidenceDigestEl).toBeVisible({ timeout: ACTION_TIMEOUT_MS });
+    await expect(evidenceDigestEl).toHaveText(ocrOptions.evidenceDigest);
   }
 
   if (expectedStructuring) {
@@ -1546,9 +1698,14 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
       await page.goto(`${launcher.baseUrl}/ocr`);
       await waitForRuntimeReady(page);
       await expect(page.getByTestId('first-run-card')).toHaveCount(0);
+      await verifyOcrComputeModeSettings(page);
+
+      await page.goto(`${launcher.baseUrl}/ocr`);
+      await waitForRuntimeReady(page);
       await expect(page.getByTestId('ocr-choose-files')).toBeEnabled();
 
       // PDF OCR
+      const pdfSha256 = await sha256File(media.pdfPath);
       pdfDocId = await queueFileAndAwaitCompletion(page, {
         label: 'pdf',
         recordWindow,
@@ -1587,6 +1744,9 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
         });
         pageTexts.push(await pageTextArea.inputValue());
       }
+      if (pageTexts.length === 1) {
+        await assertOnePageNextDisabledOrAbsent(page);
+      }
       assertOrderedAnchors(pageTexts.join('\n'), media.pdfExpectation.rawTextIncludes, 'PDF OCR');
 
       const pdfDetail = await invokeHost<DesktopLibraryDetailRecord>(page, 'library_get', {
@@ -1598,17 +1758,24 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
         'PDF',
         media.expectedOcrDevice,
       );
-      const pdfSegments = pdfDetail.raw?.segments ?? [];
-      assert.ok(pdfSegments.length > 0, 'PDF record must contain raw segments.');
+      const pdfVerification = assertRealOcrDocumentResult({
+        detail: pdfDetail,
+        sourceSha256: pdfSha256,
+        sourceKind: 'pdf',
+        screenPageTexts: pageTexts,
+      });
 
-      await verifyDiagnosticsProvenance(page, pdfDocId, pdfExtractionSummary);
+      await verifyDiagnosticsProvenance(page, pdfDocId, pdfExtractionSummary, undefined, {
+        evidenceDigest: pdfVerification.evidenceDigest,
+        viaResultDetails: true,
+      });
 
       evidence.provenance = {
         ...evidence.provenance,
         pdf: {
           extraction: pdfExtractionSummary,
-          pageCount: pdfDetail.pageCount ?? pageTexts.length,
-          segmentCount: pdfSegments.length,
+          pageCount: pdfDetail.pageCount ?? pdfVerification.pageCount,
+          segmentCount: pdfVerification.segmentCount,
           blockCount: pdfDetail.result?.blocks?.length ?? 0,
         },
       };
@@ -1618,6 +1785,7 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
       await waitForRuntimeReady(page);
       await expect(page.getByTestId('ocr-choose-files')).toBeEnabled();
 
+      const imageSha256 = await sha256File(media.imagePath);
       imageDocId = await queueFileAndAwaitCompletion(page, {
         label: 'image',
         recordWindow,
@@ -1641,6 +1809,7 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
       assert.ok(imageNaturalWidth > 0, 'Source image must finish loading.');
 
       await expect(pageTextArea).toBeVisible({ timeout: 15_000 });
+      await assertOnePageNextDisabledOrAbsent(page);
       const imageVisibleText = await pageTextArea.inputValue();
       assertOrderedAnchors(
         imageVisibleText,
@@ -1657,17 +1826,23 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
         'Image',
         media.expectedOcrDevice,
       );
-      const imageSegments = imageDetail.raw?.segments ?? [];
-      assert.ok(imageSegments.length > 0, 'Image record must contain raw segments.');
+      const imageVerification = assertRealOcrDocumentResult({
+        detail: imageDetail,
+        sourceSha256: imageSha256,
+        sourceKind: 'image',
+        screenPageTexts: [imageVisibleText],
+      });
 
-      await verifyDiagnosticsProvenance(page, imageDocId, imageExtractionSummary);
+      await verifyDiagnosticsProvenance(page, imageDocId, imageExtractionSummary, undefined, {
+        evidenceDigest: imageVerification.evidenceDigest,
+      });
 
       evidence.provenance = {
         ...evidence.provenance,
         image: {
           extraction: imageExtractionSummary,
-          pageCount: imageDetail.pageCount ?? 1,
-          segmentCount: imageSegments.length,
+          pageCount: imageDetail.pageCount ?? imageVerification.pageCount,
+          segmentCount: imageVerification.segmentCount,
           blockCount: imageDetail.result?.blocks?.length ?? 0,
         },
       };
