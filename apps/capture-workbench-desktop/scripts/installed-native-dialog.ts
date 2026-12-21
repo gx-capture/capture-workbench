@@ -102,11 +102,48 @@ public static class CaptureSmokeNativeMouse {
   private static extern IntPtr GetAncestor(IntPtr handle, uint flags);
 
   [DllImport("user32.dll")]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  private static extern bool BringWindowToTop(IntPtr handle);
+
+  [DllImport("user32.dll")]
+  private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+
+  [DllImport("kernel32.dll")]
+  private static extern uint GetCurrentThreadId();
+
+  [DllImport("user32.dll")]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  private static extern bool AttachThreadInput(uint first, uint second, bool attach);
+
+  [DllImport("user32.dll")]
   private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extraInfo);
 
   private static bool OwnsForeground(IntPtr handle) {
     IntPtr targetRoot = GetAncestor(handle, 2);
     return targetRoot != IntPtr.Zero && GetAncestor(GetForegroundWindow(), 2) == targetRoot;
+  }
+
+  // Windows refuses SetForegroundWindow from a process started in the
+  // background; sharing the input queue of the window that has the foreground
+  // for this call lifts that (as installed-window-input.cs does).
+  private static void Activate(IntPtr handle) {
+    uint processId;
+    uint current = GetCurrentThreadId();
+    uint target = GetWindowThreadProcessId(handle, out processId);
+    IntPtr foregroundWindow = GetForegroundWindow();
+    uint foreground = foregroundWindow == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foregroundWindow, out processId);
+    bool attachedTarget = false, attachedForeground = false;
+    try {
+      if (target != current) attachedTarget = AttachThreadInput(current, target, true);
+      if (foreground != 0 && foreground != current && foreground != target) {
+        attachedForeground = AttachThreadInput(current, foreground, true);
+      }
+      BringWindowToTop(handle);
+      SetForegroundWindow(handle);
+    } finally {
+      if (attachedForeground) AttachThreadInput(current, foreground, false);
+      if (attachedTarget) AttachThreadInput(current, target, false);
+    }
   }
 
   public static void Click(IntPtr handle, double xRatio, double yRatio) {
@@ -122,8 +159,8 @@ public static class CaptureSmokeNativeMouse {
     }
     Point point = new Point { X = clientX, Y = clientY };
     if (!ClientToScreen(handle, ref point)) throw new InvalidOperationException("ClientToScreen failed.");
-    SetForegroundWindow(handle);
-    System.Threading.Thread.Sleep(100);
+    Activate(handle);
+    System.Threading.Thread.Sleep(150);
     // The click goes to whatever window is under the cursor, so refuse it
     // unless the packaged window really owns the foreground.
     if (!OwnsForeground(handle) || !SetCursorPos(point.X, point.Y) || !OwnsForeground(handle)) {
