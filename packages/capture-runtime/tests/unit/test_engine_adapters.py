@@ -1318,8 +1318,8 @@ def _evidence_abort_while_pipeline_is_open(
     """Abort records whether the pipeline is still open, then fails the cleanup if asked."""
 
     class Evidence:
-        def abort(self, pipeline: object) -> None:
-            closed_at_abort.append(bool(getattr(pipeline, "closed", True)))
+        def abort(self, _pipeline: object) -> None:
+            closed_at_abort.append("close" in events)
             events.append("abort")
             if cleanup_fails:
                 raise execution_evidence.OcrExecutionEvidenceError(
@@ -1923,6 +1923,7 @@ def test_constructor_cpu_retry_identity_fails_before_predict(tmp_path: Path) -> 
     model_dir = tmp_path / "ocr"
     _write_ocr_models(model_dir)
     predict_calls: list[str] = []
+    profile_prefixes: list[str] = []
 
     class Session:
         def get_providers(self) -> list[str]:
@@ -1930,6 +1931,11 @@ def test_constructor_cpu_retry_identity_fails_before_predict(tmp_path: Path) -> 
 
         def disable_fallback(self) -> None:
             raise AssertionError("run-time fallback must not be disabled on a rejected session")
+
+        def end_profiling(self) -> str:
+            profile = Path(f"{profile_prefixes[-1]}_1.json")
+            profile.write_text("[]", encoding="utf-8")
+            return str(profile)
 
     class Pipeline:
         paddlex_pipeline = SimpleNamespace(
@@ -1942,10 +1948,16 @@ def test_constructor_cpu_retry_identity_fails_before_predict(tmp_path: Path) -> 
             predict_calls.append(_source)
             return []
 
+    def factory(**kwargs: object) -> Pipeline:
+        engine_config = kwargs["engine_config"]
+        assert isinstance(engine_config, dict)
+        profile_prefixes.append(engine_config["session_options"]["profile_file_prefix"])
+        return Pipeline()
+
     adapter = OnnxOcrAdapter(
         model_dir,
         **_gpu_plan_kwargs(),
-        pipeline_factory=lambda **_kwargs: Pipeline(),
+        pipeline_factory=factory,
         provider_resolver=lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
     )
 
@@ -1953,6 +1965,8 @@ def test_constructor_cpu_retry_identity_fails_before_predict(tmp_path: Path) -> 
         adapter.extract_png(b"valid-png-bytes-for-fake-pipeline")
 
     assert predict_calls == []
+    prefix = Path(profile_prefixes[0])
+    assert not list(prefix.parent.glob(f"{prefix.name}*"))
 
 
 def test_onnx_adapter_rejects_registered_dml_with_zero_assigned_nodes(
@@ -3843,12 +3857,16 @@ def test_a_drifted_adopted_pipeline_is_released_once_its_evidence_ends(tmp_path:
 class _ProfiledOrtSession:
     """As ONNX Runtime: profiling ends once, and ending it again returns no file name."""
 
-    def __init__(self, prefix: str | None) -> None:
-        self._profile = None if prefix is None else Path(f"{prefix}_1.json")
+    def __init__(self, prefix: str | None, model: str, provider: str) -> None:
+        self._profile = None if prefix is None else Path(f"{prefix}_{model}_1.json")
+        self._provider = provider
+        self.node_provider = "DmlExecutionProvider"
         self.ended = 0
+        if self._profile is not None:
+            self._profile.touch()
 
     def get_providers(self) -> list[str]:
-        return ["DmlExecutionProvider", "CPUExecutionProvider"]
+        return [self._provider, "CPUExecutionProvider"]
 
     def disable_fallback(self) -> None:
         return None
@@ -3858,7 +3876,7 @@ class _ProfiledOrtSession:
         if self._profile is None or self.ended > 1:
             return ""
         self._profile.write_text(
-            json.dumps([{"cat": "Node", "args": {"provider": "DmlExecutionProvider"}}]),
+            json.dumps([{"cat": "Node", "args": {"provider": self.node_provider}}]),
             encoding="utf-8",
         )
         return str(self._profile)
@@ -3867,10 +3885,21 @@ class _ProfiledOrtSession:
 class _ProfiledPipeline:
     """Returns one page of horizontal or vertical lines, or raises, per entry of ``pages``."""
 
-    def __init__(self, prefix: str | None, pages: list[str | Exception]) -> None:
-        self.session = _ProfiledOrtSession(prefix)
+    def __init__(
+        self,
+        prefix: str | None,
+        pages: list[str | Exception],
+        recognition_provider: str = "DmlExecutionProvider",
+    ) -> None:
+        self.prefix = prefix
+        self.sessions = (
+            _ProfiledOrtSession(prefix, "det", "DmlExecutionProvider"),
+            _ProfiledOrtSession(prefix, "rec", recognition_provider),
+        )
+        detection, recognition = self.sessions
         self.paddlex_pipeline = SimpleNamespace(
-            text_det_model=SimpleNamespace(runner=SimpleNamespace(session=self.session))
+            text_det_model=SimpleNamespace(runner=SimpleNamespace(session=detection)),
+            text_rec_model=SimpleNamespace(runner=SimpleNamespace(session=recognition)),
         )
         self.pages = pages
         self.closed = 0
@@ -3898,9 +3927,24 @@ class _ProfiledPipeline:
     def close(self) -> None:
         self.closed += 1
 
+    def profiles_ended(self) -> list[int]:
+        return [session.ended for session in self.sessions]
+
+    def profile_files(self) -> list[Path]:
+        assert self.prefix is not None
+        prefix = Path(self.prefix)
+        return list(prefix.parent.glob(f"{prefix.name}*"))
+
 
 def _real_evidence_adapters(
-    tmp_path: Path, pages: list[str | Exception], *, gpu: bool, load_reader: Callable[[], object]
+    tmp_path: Path,
+    pages: list[str | Exception],
+    *,
+    gpu: bool,
+    load_reader: Callable[[], object],
+    after_construction: Callable[[_ProfiledPipeline], None] = lambda _pipeline: None,
+    recognition_provider: str = "DmlExecutionProvider",
+    **options: object,
 ) -> tuple[Callable[..., OnnxOcrAdapter], list[_ProfiledPipeline], list[str], bytes]:
     """OCR adapters that use the real evidence adapter over a profiling pipeline double."""
 
@@ -3913,7 +3957,8 @@ def _real_evidence_adapters(
         engine_config = kwargs["engine_config"]
         assert isinstance(engine_config, dict)
         prefix = engine_config.get("session_options", {}).get("profile_file_prefix")
-        built.append(_ProfiledPipeline(prefix, pages))
+        built.append(_ProfiledPipeline(prefix, pages, recognition_provider))
+        after_construction(built[-1])
         return built[-1]
 
     providers = (
@@ -3929,7 +3974,7 @@ def _real_evidence_adapters(
             vertical_reader_factory=load_reader,
             stage_reporter=stages.append,
             reusable_session=reusable,
-            **execution,
+            **{**execution, **options},
         )
 
     image = BytesIO()
@@ -3985,7 +4030,8 @@ def test_a_failure_on_an_adopted_pipeline_is_reported_and_does_not_end_its_profi
 
     assert not isinstance(raised.value, execution_evidence.OcrInferenceCleanupError)
     (pipeline,) = built
-    assert pipeline.session.ended == 1
+    assert pipeline.profiles_ended() == [1, 1]
+    assert pipeline.profile_files() == []
     assert pipeline.closed == 1
     assert second.reusable_session() is None
     if stage is not None:
@@ -4003,8 +4049,80 @@ def test_a_reader_failure_on_the_cpu_is_reported_without_ending_any_profile(
     with pytest.raises(RuntimeError, match="^session failed$"):
         make().extract_png(png)
 
-    assert built[0].session.ended == 0
+    assert built[0].profiles_ended() == [0, 0]
     assert built[0].closed == 1
+
+
+def test_rejected_evidence_is_reported_and_does_not_end_the_profiles_again(
+    tmp_path: Path,
+) -> None:
+    def runs_on_the_cpu(pipeline: _ProfiledPipeline) -> None:
+        pipeline.sessions[1].node_provider = "CPUExecutionProvider"
+
+    make, built, stages, png = _real_evidence_adapters(
+        tmp_path,
+        ["horizontal"],
+        gpu=True,
+        load_reader=_refused_reader,
+        after_construction=runs_on_the_cpu,
+    )
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="every OCR session") as raised:
+        make().extract_png(png)
+
+    assert not isinstance(raised.value, execution_evidence.OcrInferenceCleanupError)
+    assert built[0].profiles_ended() == [1, 1]
+    assert built[0].profile_files() == []
+    assert built[0].closed == 1
+    assert stages[-1] == "ocr-provider-evidence-failed-engineruntimeunavailableerror"
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("adapter-map", "adapter identity drifted"),
+        ("detector-limit", "detector input limit mismatch"),
+        ("second-session", "provider identity mismatch"),
+    ],
+)
+def test_a_failure_after_construction_ends_every_profile_and_is_reported(
+    tmp_path: Path, failure: str, message: str
+) -> None:
+    # The sessions profile from their construction, before the evidence is prepared.
+    options = _gpu_plan_kwargs()
+    plan = options["execution_plan"]
+    assert isinstance(plan, OcrExecutionPlan) and plan.identity is not None
+    adapter_map = [(plan.adapter_map_sha256, plan.identity.luid, True)]
+
+    def after_construction(pipeline: _ProfiledPipeline) -> None:
+        if failure == "adapter-map":
+            adapter_map[0] = ("0" * 64, plan.identity.luid, True)
+        elif failure == "detector-limit":
+            pipeline.paddlex_pipeline.text_det_max_side_limit = 1
+
+    make, built, stages, png = _real_evidence_adapters(
+        tmp_path,
+        [],
+        gpu=True,
+        load_reader=_refused_reader,
+        after_construction=after_construction,
+        recognition_provider=(
+            "CUDAExecutionProvider" if failure == "second-session" else "DmlExecutionProvider"
+        ),
+        adapter_map_resolver=lambda: adapter_map[0],
+    )
+    adapter = make()
+
+    with pytest.raises(EngineRuntimeUnavailableError, match=message) as raised:
+        adapter.extract_png(png)
+
+    assert not isinstance(raised.value, execution_evidence.OcrInferenceCleanupError)
+    (pipeline,) = built
+    assert pipeline.profiles_ended() == [1, 1]
+    assert pipeline.profile_files() == []
+    assert pipeline.closed == 1
+    assert adapter.reusable_session() is None
+    assert stages[-1] == "ocr-pipeline-create-failed-engineruntimeunavailableerror"
 
 
 def test_the_pipeline_session_holds_at_most_one_pipeline(tmp_path: Path) -> None:

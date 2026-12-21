@@ -103,10 +103,11 @@ def test_inference_failure_uses_native_error_text(monkeypatch: pytest.MonkeyPatc
     fake_adapter = SimpleNamespace(
         _report_stage=lambda _stage: None,
         _device="gpu",
+        _pipeline_with_open_profiles=lambda: None,
         _abort_provider_evidence=lambda _pipeline: None,
     )
 
-    result = OnnxOcrAdapter._inference_failure(fake_adapter, decode_error, None, "predict")  # type: ignore[arg-type]
+    result = OnnxOcrAdapter._inference_failure(fake_adapter, decode_error, "predict")  # type: ignore[arg-type]
 
     assert isinstance(result, EngineRuntimeUnavailableError)
     assert "887A0006" in str(result)

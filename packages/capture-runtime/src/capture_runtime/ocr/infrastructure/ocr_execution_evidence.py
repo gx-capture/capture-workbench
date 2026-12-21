@@ -368,7 +368,9 @@ class PaddleOcrExecutionEvidenceAdapter:
     def prepare(self, pipeline: Any, *, expected_device_id: int | None = None) -> None:
         sessions = _paddle_onnx_sessions(pipeline)
         self._sessions = sessions
-        self._cleanup_sessions = ()
+        # Every session has profiled since its construction, so abort() must end
+        # all of them, also when a check of the first one already fails.
+        self._cleanup_sessions = sessions
         self._expected_device_id = expected_device_id
         self._session_device_ids = ()
         self._session_proofs = ()
@@ -382,10 +384,6 @@ class PaddleOcrExecutionEvidenceAdapter:
             session_device_ids.append(
                 _dml_first_session_device_id(session, expected_device_id, self._report_stage)
             )
-            self._cleanup_sessions += (session,)
-            # Register ownership before invoking the mutating ORT call.  A
-            # provider can throw after partially enabling profiling; retaining
-            # it here lets abort() close and prove that session as well.
             _disable_session_fallback(session)
         self._session_device_ids = tuple(session_device_ids)
         return None
@@ -512,16 +510,15 @@ class PaddleOcrExecutionEvidenceAdapter:
         owned file, and requires a successful absence probe.  A failure leaves
         the session set retained so the caller can retry idempotently.
 
-        A pipeline this adapter never prepared has no open profile: a handed-on
-        pipeline's profiles ended with its evidence in the earlier run, and a CPU
-        pipeline does not profile.  Ending such a session again returns no file,
-        which would hide the page's own failure behind a cleanup failure.
+        The caller names a pipeline only when its profiles are still open.  Ending
+        a session again returns no file, which would hide the run's own failure
+        behind a cleanup failure.
         """
 
         if self._lifecycle in {"aborted", "finalized"} and not self._sessions:
             return None
         sessions = self._cleanup_sessions
-        if not sessions and pipeline is not None and self._lifecycle != "idle":
+        if not sessions and pipeline is not None:
             try:
                 sessions = _paddle_onnx_sessions(pipeline)
             except Exception as error:
@@ -566,6 +563,9 @@ class PaddleOcrExecutionEvidenceAdapter:
                 owned.failures,
                 cleanup_verified=cleanup_verified,
             )
+        # No profile is open any more, so an abort after rejected evidence must
+        # not end the sessions again.
+        self._mark_finalized()
         return profile_counts
 
     def _profile_evidence(
