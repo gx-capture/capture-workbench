@@ -13,6 +13,7 @@ import {
   renderMarkdownReport,
   resolveEngineDirectory,
   scenarioCases,
+  scenarioOnMachine,
   speechWorkerEvidence,
   terminalOutcome,
   summarizeObservation,
@@ -77,9 +78,9 @@ test('observation counts CPU process samples by named worker', () => {
   assert.deepEqual(unnamed.sampleCountsByWorker, {});
 });
 
-test('preflight requires discrete DirectML hardware and the NVIDIA driver only for CUDA speech packs', () => {
-  assert.match(preflightScenario(ocrScenario, [adapters[0]], true) ?? '', /no discrete GPU/u);
-  assert.match(preflightScenario(ocrScenario, [], true) ?? '', /no discrete GPU/u);
+test('preflight requires a GPU for DirectML OCR and the NVIDIA driver only for CUDA speech packs', () => {
+  assert.equal(preflightScenario(ocrScenario, [adapters[0]], false), undefined);
+  assert.match(preflightScenario(ocrScenario, [], true) ?? '', /no GPU/u);
   assert.equal(preflightScenario(ocrScenario, adapters, false), undefined);
   assert.equal(preflightScenario(cpuScenario, [], false), undefined);
   for (const cudaScenario of [speechScenario, speakerScenario, scenario('speech-gpu-preference-off')]) {
@@ -92,6 +93,22 @@ test('preflight requires discrete DirectML hardware and the NVIDIA driver only f
     assert.equal(preflightScenario(cudaScenario, adapters, true), undefined);
   }
   assert.equal(cpuScenario.environment['CAPTURE_SPEECH_RECOGNITION_VARIANT'], 'cpu');
+});
+
+test('OCR on a machine that lists only an integrated GPU must be reported and seen on it', () => {
+  const onIntegrated = scenarioOnMachine(ocrScenario, [adapters[0]]);
+  const use = (luid: string) => observe(ocr, worker(ocr), burst(ocr, luid), poll);
+  const seen = (extraction: ReturnType<typeof use>) => ({ pdf: { extraction }, image: { extraction } });
+  const input = {
+    scenario: onIntegrated,
+    captures: [ocrCapture, { ...ocrCapture, input: 'image' as const }],
+    ocrCompute: { mode: 'gpu', adapterClass: 'integrated' },
+  };
+  assert.equal(decideVerdict({ ...input, observations: seen(use(integrated)) }).verdict, 'pass');
+  assert.equal(decideVerdict({ ...input, observations: seen(use(discrete)) }).verdict, 'mismatch');
+  assert.equal(decideVerdict({ ...input, ocrCompute, observations: seen(use(integrated)) }).verdict, 'mismatch');
+  assert.equal(scenarioOnMachine(ocrScenario, adapters), ocrScenario, 'a listed discrete GPU keeps the discrete design');
+  assert.equal(scenarioOnMachine(speechScenario, [adapters[0]]), speechScenario, 'speech keeps its own design');
 });
 
 test('sampler parses complete ticks, strips the BOM and skips malformed rows', () => {

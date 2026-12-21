@@ -67,6 +67,7 @@ import {
   parseNvidiaSamples,
   parseWindowsSamples,
   preflightScenario,
+  scenarioOnMachine,
   renderMarkdownReport,
   resolveEngineDirectory,
   scenarioCases,
@@ -182,7 +183,7 @@ async function main(): Promise<void> {
     if (!scenario) throw new Error(`Unknown scenario ${id}; --list shows the scenarios.`);
     return scenario;
   }) : all;
-  const scenarios = selected.flatMap(scenarioCases);
+  const scenarios = selected.flatMap(scenarioCases).map((scenario) => scenarioOnMachine(scenario, adapters));
   const inputs: Partial<Record<CaptureInput, string>> = {};
   const runnable = scenarios.filter((scenario) => !preflightScenario(scenario, adapters, driverPresent));
   for (const input of new Set(runnable.flatMap((scenario) => scenario.captures))) {
