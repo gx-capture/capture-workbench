@@ -932,6 +932,95 @@ describe('ResultReviewStore', () => {
     expect(store.recordingUrl()).toBeNull();
     expect(store.playbackUnavailable()).toBe(true);
     expect(store.playbackUnavailableMessage()).toBe('大型錄音暫時無法播放，仍可查看逐字稿。');
+
+    store.onMediaError(DOC_ID);
+    expect(store.playbackUnavailableMessage()).toBe('大型錄音暫時無法播放，仍可查看逐字稿。');
+  });
+
+  it('marks unplayable recordings unavailable on media error, clears on document change, and ignores late errors', () => {
+    const OTHER_ID = 'b'.repeat(32);
+    const raw = {
+      sourceText: 'hello',
+      speakers: [{ speakerId: 'sp1', displayName: 'Speaker', sample: { startMs: 0, endMs: 500 } }],
+      segments: [
+        { segmentId: 'seg-1', order: 0, locator: { kind: 'time', startMs: 0, endMs: 500 }, speaker: 'sp1', text: 'hello' },
+      ],
+    } as unknown as RawCapture;
+
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn((_blob: Blob) => 'blob:mock-1') });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+
+    try {
+      const { store, paramMap$ } = setup({
+        get: vi.fn((id: string) =>
+          of(makeDetail({ documentId: id, fileName: 'memo.amr', mediaType: 'audio/amr', raw })),
+        ),
+      });
+
+      store.loadSource();
+      expect(store.recordingUrl()).toBe('blob:mock-1');
+      expect(store.speakers()[0].sampleUrl).toBe('blob:mock-1#t=0,0.5');
+
+      store.requestSeek(200);
+      expect(store.pendingSeekMs()).toBe(200);
+
+      store.onMediaError(DOC_ID);
+      expect(store.playbackUnavailable()).toBe(true);
+      expect(store.playbackUnavailableMessage()).toBe('這種格式無法在這裡播放，仍可查看逐字稿。');
+      expect(store.recordingUrl()).toBeNull();
+      expect(store.speakers()[0].sampleUrl).toBeNull();
+      expect(store.pendingSeekMs()).toBeNull();
+      expect(store.activeSeek()).toBeNull();
+
+      store.requestSeek(300);
+      expect(store.pendingSeekMs()).toBeNull();
+      expect(store.activeSeek()).toBeNull();
+
+      paramMap$.next(convertToParamMap({ id: OTHER_ID }));
+      TestBed.tick();
+      expect(store.playbackUnavailable()).toBe(false);
+      expect(store.playbackUnavailableMessage()).toBeNull();
+
+      // Late error from the previous document changes nothing.
+      store.onMediaError(DOC_ID);
+      expect(store.playbackUnavailable()).toBe(false);
+      expect(store.playbackUnavailableMessage()).toBeNull();
+    } finally {
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
+      else Reflect.deleteProperty(URL, 'createObjectURL');
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
+      else Reflect.deleteProperty(URL, 'revokeObjectURL');
+    }
+  });
+
+  it('treats WMA as audio and WMV as video even when both share video/x-ms-asf', () => {
+    const raw = {
+      sourceText: 'line',
+      segments: [
+        { segmentId: 'seg-1', order: 0, locator: { kind: 'time', startMs: 0, endMs: 1000 }, text: 'line' },
+      ],
+    } as unknown as RawCapture;
+    const OTHER_ID = 'b'.repeat(32);
+
+    const { store, paramMap$ } = setup({
+      get: vi.fn((id: string) =>
+        of(
+          makeDetail({
+            documentId: id,
+            fileName: id === DOC_ID ? 'dictation.wma' : 'clip.wmv',
+            mediaType: 'video/x-ms-asf',
+            raw,
+          }),
+        ),
+      ),
+    });
+
+    expect(store.isVideo()).toBe(false);
+    paramMap$.next(convertToParamMap({ id: OTHER_ID }));
+    TestBed.tick();
+    expect(store.isVideo()).toBe(true);
   });
 
   it('tracks page position and whether recognized pages are contiguous from 1', () => {

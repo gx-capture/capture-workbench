@@ -72,6 +72,13 @@ export const PREVIEW_SCENARIOS: Readonly<Record<string, PreviewScenario>> = {
     requirements: scenarioRequirements('ready'),
     options: { cudaAvailable: true, persistLibrary: true, recordingJourney: true, emptyCapture: true, installTimeline: DEFAULT_INSTALL_TIMELINE },
   },
+  'unplayable-recording': {
+    label: '錄音格式無法播放',
+    description: '已完成的錄音格式無法在這裡播放，播放器位置改顯示提示文字，逐字稿與說話者頁面仍可檢視。',
+    path: `/history/${'c'.repeat(32)}`,
+    requirements: scenarioRequirements('ready'),
+    options: { cudaAvailable: true, unplayableRecording: true },
+  },
   ready: {
     label: '已就緒（預設）',
     description: '三個辨識功能皆已安裝，具備 CUDA GPU、範例紀錄與編輯結果，可直接檢視完整操作流程。',

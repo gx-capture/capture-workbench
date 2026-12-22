@@ -66,6 +66,7 @@ describe('ResultContentPage', () => {
       loadSource: vi.fn(),
       requestSeek: vi.fn(),
       onMediaCanPlay: vi.fn(),
+      onMediaError: vi.fn(),
       ...overrides,
     };
 
@@ -248,5 +249,38 @@ describe('ResultContentPage', () => {
 
     (rows[0].querySelector('[data-testid="result-line-time"]') as HTMLButtonElement).click();
     expect(store.requestSeek).toHaveBeenCalledWith(12_000);
+
+    player.dispatchEvent(new Event('error'));
+    expect(store.onMediaError).toHaveBeenCalledWith('b'.repeat(32));
+  });
+
+  it('replaces the player with the unavailable message, keeps transcript, and disables seek buttons', () => {
+    const { el } = setup({
+      detail: signal<DesktopLibraryDetail | null>({
+        documentId: 'b'.repeat(32),
+        fileName: 'memo.amr',
+        mediaType: 'audio/amr',
+        byteLength: 4096,
+        createdAtMs: 100,
+        updatedAtMs: 200,
+        status: 'completed',
+      }),
+      kind: signal('asr'),
+      isPdf: signal(false),
+      pdfState: signal<PdfPreviewState>('idle'),
+      playbackUnavailable: signal(true),
+      playbackUnavailableMessage: signal('這種格式無法在這裡播放，仍可查看逐字稿。'),
+      recordingUrl: signal<string | null>(null),
+      lines: signal<readonly TranscriptLine[]>([
+        { segmentId: 'seg-1', startMs: 12_000, timeLabel: '0:12', speaker: '王律師', text: '請說明經過。' },
+      ]),
+    });
+
+    expect(el.querySelector('[data-testid="result-player"]')).toBeNull();
+    expect(el.querySelector('[data-testid="result-playback-unavailable"]')?.textContent?.trim()).toBe(
+      '這種格式無法在這裡播放，仍可查看逐字稿。',
+    );
+    expect(el.querySelector('[data-testid="result-line-text"]')?.textContent?.trim()).toBe('請說明經過。');
+    expect((el.querySelector('[data-testid="result-line-time"]') as HTMLButtonElement).disabled).toBe(true);
   });
 });

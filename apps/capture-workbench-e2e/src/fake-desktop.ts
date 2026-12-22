@@ -4,6 +4,8 @@ export interface FakeDesktopOptions {
   readonly typedExpectedTerms?: readonly string[];
   /** Adds a recording that failed because the GPU it required could not be used. */
   readonly gpuFailedRecording?: boolean;
+  /** Adds a completed recording whose bytes the web view cannot play. */
+  readonly unplayableRecording?: boolean;
   readonly editedResults?: boolean;
   readonly completeInstallOnPoll?: number;
   readonly holdRunningUntilCancel?: boolean;
@@ -350,6 +352,32 @@ export function installFakeDesktop(config: FakeDesktopConfig): void {
     ] });
     editsByDocument.set(recordingId, { schemaVersion: 1, updatedAtMs: 1,
       ocrPages: {}, transcriptLines: { 'line-1': 'Edited transcript line' }, speakerNames: { sp1: 'Named speaker' } });
+  }
+  if (installOptions.unplayableRecording) {
+    const unplayableId = 'c'.repeat(32);
+    documents.push({
+      ...historyDocument(),
+      documentId: unplayableId,
+      fileName: 'dictation.wma',
+      mediaType: 'video/x-ms-asf',
+      pageCount: undefined,
+      durationMs: 42_000,
+    });
+    rawByDocument.set(unplayableId, {
+      sourceText: '無法播放的錄音仍有逐字稿。',
+      speakers: [
+        { speakerId: 'sp1', displayName: '王律師', sample: { startMs: 0, endMs: 1200 } },
+      ],
+      segments: [
+        {
+          segmentId: 'line-1',
+          order: 0,
+          locator: { kind: 'time', startMs: 0, endMs: 1200 },
+          speaker: 'sp1',
+          text: '無法播放的錄音仍有逐字稿。',
+        },
+      ],
+    });
   }
   const rememberLibrary = (): void => {
     if (!installOptions.persistLibrary) return;
