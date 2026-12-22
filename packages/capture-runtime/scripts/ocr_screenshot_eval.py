@@ -1,10 +1,12 @@
 """Local screenshot evaluation. Keep manifests, images and runs private.
 Manifest JSON: {"cases":[{"id":"sample","kind":"spans","images":["one.png",
 "two.png"],"spans":["expected excerpt"],"language":"en","template":"pane-chat"}]}.
-Use opaque unique IDs. Relative paths resolve beside the manifest. For full
-truth see synthesize. Required pairs are zero-based line index pairs.
-Run a private manifest with this script directly, not through Nx: Nx prints
-the forwarded arguments, and with them the paths, to the terminal.
+Whole-page cases use "kind":"page" with "text":["full text per image"] and
+optional "writing":"handwritten". Use opaque unique IDs. Relative paths
+resolve beside the manifest. For full truth see synthesize. Required pairs
+are zero-based line index pairs. Run a private manifest with this script
+directly, not through Nx: Nx prints the forwarded arguments, and with them
+the paths, to the terminal.
 """
 
 import argparse
@@ -12,10 +14,29 @@ import json
 import re
 from pathlib import Path
 
+from ocr_screenshot_metrics import compact
 from ocr_screenshot_report import score_cases
 from ocr_screenshot_runner import CANDIDATES, VERTICAL_READER_DIR_ERROR, run
 from ocr_screenshot_synthesis import synthesize
 from ocr_screenshot_vlm import DEFAULT_URL, endpoint
+
+
+def validate_cases(cases):
+    ids = set()
+    for c in cases:
+        if (
+            not re.fullmatch(r"[a-zA-Z0-9_-]+", c["id"])
+            or c["id"].lower() in ids
+            or not c["images"]
+        ):
+            raise ValueError("Invalid case")
+        ids.add(c["id"].lower())
+        if c.get("kind") == "page":
+            texts = c.get("text")
+            if not isinstance(texts, list) or len(texts) != len(c["images"]):
+                raise ValueError(f"Case {c['id']}: page cases require one text per image")
+            if any(not isinstance(t, str) or not compact(t) for t in texts):
+                raise ValueError(f"Case {c['id']}: page text must not be empty")
 
 
 def main():
@@ -63,15 +84,7 @@ def main():
     ):
         parser.error(VERTICAL_READER_DIR_ERROR)
     cases = json.loads(args.manifest.read_text(encoding="utf-8-sig"))["cases"]
-    ids = set()
-    for c in cases:
-        if (
-            not re.fullmatch(r"[a-zA-Z0-9_-]+", c["id"])
-            or c["id"].lower() in ids
-            or not c["images"]
-        ):
-            raise ValueError("Invalid case")
-        ids.add(c["id"].lower())
+    validate_cases(cases)
     if args.command == "run":
         endpoint(args.vlm_url)
         return run(args, cases)
