@@ -435,6 +435,7 @@ export class ResultReviewStore {
     readonly url: string;
   } | null>(null);
   private readonly sourceErrorState = signal<string | null>(null);
+  private readonly mediaErrorForIdState = signal<string | null>(null);
   private readonly mediaCanPlay = signal(false);
   private readonly pendingSeekMsState = signal<number | null>(null);
   private readonly activeSeekState = signal<ResultSeekRequest | null>(null);
@@ -453,16 +454,25 @@ export class ResultReviewStore {
     return state?.documentId === d.documentId ? state.url : null;
   });
 
-  readonly playbackUnavailable = computed(() => {
+  private readonly playbackOverLimit = computed(() => {
     const d = this.detail();
     return d !== null && this.kind() === 'asr' && isPlaybackOverLimit(d.byteLength);
   });
 
-  readonly playbackUnavailableMessage = computed<string | null>(() =>
-    this.playbackUnavailable()
-      ? desktopMessages().largeRecordingPlaybackUnavailable
-      : null,
+  private readonly mediaPlaybackFailed = computed(() => {
+    const d = this.detail();
+    return d !== null && this.kind() === 'asr' && this.mediaErrorForIdState() === d.documentId;
+  });
+
+  readonly playbackUnavailable = computed(() =>
+    this.playbackOverLimit() || this.mediaPlaybackFailed(),
   );
+
+  readonly playbackUnavailableMessage = computed<string | null>(() => {
+    if (this.playbackOverLimit()) return desktopMessages().largeRecordingPlaybackUnavailable;
+    if (this.mediaPlaybackFailed()) return desktopMessages().unplayableRecordingPlaybackUnavailable;
+    return null;
+  });
 
   readonly recordingUrl = computed<string | null>(() => {
     const d = this.detail();
@@ -471,9 +481,11 @@ export class ResultReviewStore {
     return state?.documentId === d.documentId ? state.url : null;
   });
 
-  readonly isVideo = computed(() =>
-    this.detail()?.mediaType.startsWith('video/') ?? false,
-  );
+  readonly isVideo = computed(() => {
+    const d = this.detail();
+    if (!d || !d.mediaType.startsWith('video/')) return false;
+    return !/\.wma$/iu.test(d.fileName);
+  });
 
   readonly sourceError = this.sourceErrorState.asReadonly();
   readonly pendingSeekMs = this.pendingSeekMsState.asReadonly();
@@ -518,6 +530,7 @@ export class ResultReviewStore {
       this.renderedPdfPageState.set(null);
       this.selectedPageNumber.set(null);
       this.sourceErrorState.set(null);
+      this.mediaErrorForIdState.set(null);
       this.mediaCanPlay.set(false);
       this.pendingSeekMsState.set(null);
       this.activeSeekState.set(null);
@@ -678,12 +691,23 @@ export class ResultReviewStore {
 
   /** Called by the media element when it can play; flushes any deferred seek. */
   onMediaCanPlay(): void {
+    if (this.playbackUnavailable()) return;
     this.mediaCanPlay.set(true);
     const pending = this.pendingSeekMsState();
     if (pending !== null) {
       this.pendingSeekMsState.set(null);
       this.activeSeekState.set({ ms: pending, seq: ++this.seekSeq });
     }
+  }
+
+  /** Called by the media element when playback fails; ignores late events from other documents. */
+  onMediaError(documentId: string): void {
+    const currentId = this.documentId();
+    if (documentId !== currentId) return;
+    this.mediaErrorForIdState.set(documentId);
+    this.mediaCanPlay.set(false);
+    this.pendingSeekMsState.set(null);
+    this.activeSeekState.set(null);
   }
 
   private openPdfBytes(requestedId: string, bytes: ArrayBuffer): void {

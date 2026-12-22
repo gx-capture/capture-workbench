@@ -239,6 +239,7 @@
               class="max-h-64 w-full rounded-lg"
               [src]="url"
               (canplay)="store.onMediaCanPlay()"
+              (error)="store.onMediaError(detail.documentId)"
               data-testid="result-player"
             ></video>
           } @else {
@@ -248,6 +249,7 @@
               class="w-full"
               [src]="url"
               (canplay)="store.onMediaCanPlay()"
+              (error)="store.onMediaError(detail.documentId)"
               data-testid="result-player"
             ></audio>
           }

@@ -69,6 +69,7 @@ export interface DesktopMessages extends InstallationMessages, RecordingOptionMe
   readonly speakerName: string;
   readonly noSample: string;
   readonly largeRecordingPlaybackUnavailable: string;
+  readonly unplayableRecordingPlaybackUnavailable: string;
   readonly playFrom: (time: string) => string;
   readonly heardUntil: (time: string) => string;
   readonly missingRawResult: string;
@@ -334,6 +335,7 @@ const ZH_TW: DesktopMessages = {
   speakerName: '這位說話者的名字',
   noSample: '沒有可試聽的片段',
   largeRecordingPlaybackUnavailable: '大型錄音暫時無法播放，仍可查看逐字稿。',
+  unplayableRecordingPlaybackUnavailable: '這種格式無法在這裡播放，仍可查看逐字稿。',
   playFrom: (time) => `從 ${time} 播放`,
   heardUntil: (time) => `已聽到 ${time}`,
   missingRawResult: 'Capture Runtime 未提供已完成工作的原始結果。',
@@ -646,6 +648,7 @@ const EN: DesktopMessages = {
   speakerName: "This speaker's name",
   noSample: 'No sample to play',
   largeRecordingPlaybackUnavailable: 'Playback of large recordings is not available yet. The transcript is still shown.',
+  unplayableRecordingPlaybackUnavailable: 'This format cannot be played here. The transcript is still shown.',
   playFrom: (time) => `Play from ${time}`,
   heardUntil: (time) => `Heard up to ${time}`,
   missingRawResult: 'The finished job returned no raw result.',

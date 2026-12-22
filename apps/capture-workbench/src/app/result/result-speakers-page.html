@@ -1,4 +1,4 @@
-@if (store.detail()) {
+@if (store.detail(); as detail) {
   @if (!store.hasResult()) {
     <div
       hlmCard
@@ -43,6 +43,7 @@
               controls
               preload="none"
               [src]="sampleUrl"
+              (error)="store.onMediaError(detail.documentId)"
               data-testid="result-speaker-sample"
             ></audio>
           } @else {
