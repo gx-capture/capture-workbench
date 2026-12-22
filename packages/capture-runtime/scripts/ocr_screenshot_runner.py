@@ -26,6 +26,7 @@ from capture_runtime.ocr.infrastructure.ocr_preflight import (
     NativeOcrGpuCapabilityProbe,
     OcrComputePlan,
 )
+from capture_runtime.ocr.infrastructure.ocr_vertical_routing import vertical_reader_directory
 
 CANDIDATES = {
     "baseline": {},
@@ -45,7 +46,39 @@ CANDIDATES = {
     "det-unclip-1.6": {"text_det_unclip_ratio": 1.6},
     "det-unclip-1.4": {"text_det_unclip_ratio": 1.4},
     "det-limit-side-2560": {"text_det_limit_side_len": 2560},
+    "vertical-reader": {"reader": "vertical"},
 }
+
+VERTICAL_READER_DIR_ERROR = "vertical-reader requires --vertical-model-dir"
+READER_IN_MODEL_DIR_ERROR = (
+    "--model-dir contains the vertical reader, so every candidate would use it;"
+    " compare vertical-reader from a model directory without it"
+)
+
+
+def vertical_model_dir(args):
+    directory = getattr(args, "vertical_model_dir", None)
+    if directory is None:
+        raise ValueError(VERTICAL_READER_DIR_ERROR)
+    if vertical_reader_directory(args.model_dir) is not None:
+        raise ValueError(READER_IN_MODEL_DIR_ERROR)
+    return directory
+
+
+def recorded_route(result):
+    """The page route the product already computed, or nothing when it has none."""
+    route = getattr(result, "page_route", None)
+    if route is None:
+        return None
+    return {"reader": route.reader, "reason": route.reason}
+
+
+def prove_page_device(result, device):
+    if result.device != device:
+        raise RuntimeError("Unexpected execution device")
+    route = getattr(result, "page_route", None)
+    if route is not None and route.reader == "vertical" and route.recognizer_device != device:
+        raise RuntimeError("Unexpected execution device")
 
 
 def engine(args, params, stack):
@@ -70,13 +103,16 @@ def engine(args, params, stack):
         stack.callback(pipeline.close)
         return pipeline
 
-    adapter = OnnxOcrAdapter(
+    reader = {}
+    if params.get("reader") == "vertical":
+        reader["vertical_reader_dir"] = vertical_model_dir(args)
+    return OnnxOcrAdapter(
         args.model_dir.resolve(),
         execution_plan=selection.execution_plan,
         pipeline_factory=factory,
         alignment_collector_factory=AlignmentCollector,
+        **reader,
     )
-    return adapter
 
 
 def encode(im):
@@ -106,12 +142,12 @@ def extract(adapter, data, size, y0, scale, device):
     with Image.open(io.BytesIO(png)) as raster:
         sx, sy = size[0] / raster.width, size[1] / raster.height
     result = adapter.extract_png(png)
-    if result.device != device:
-        raise RuntimeError("Unexpected execution device")
-    return [
+    prove_page_device(result, device)
+    regions = [
         replace(r, polygon=tuple((x * sx, y * sy + y0) for x, y in r.polygon))
         for r in result.regions
     ]
+    return regions, recorded_route(result)
 
 
 def seam_pairs(a, b, old, new, top, bottom):
@@ -161,7 +197,7 @@ def tiled(adapter, im, params, device):
     scale = ocr_image_scale(im.width, im.height, 2)
     for y in range(0, im.height, step):
         tile = im.crop((0, y, im.width, min(y + h, im.height)))
-        current = extract(adapter, encode(tile), tile.size, y, scale, device)
+        current, _ = extract(adapter, encode(tile), tile.size, y, scale, device)
         merged = merge(merged, current, y, y + params["overlap"]) if y else current
         if y + h >= im.height:
             break
@@ -172,6 +208,7 @@ def tiled(adapter, im, params, device):
 
 def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL):
     start = time.perf_counter()
+    route = None
     with Image.open(io.BytesIO(data)) as raw:
         im, changed = preprocess(ImageOps.exif_transpose(raw), params)
         tiles = "height_ratio" in params and im.height > im.width * params["height_ratio"]
@@ -179,10 +216,11 @@ def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL):
             result = vlm.spotting(url, im, params["coordinates"])
             device = "vlm-server"
         else:
-            regions = (
-                tiled(adapter, im, params, device)
-                if tiles
-                else extract(
+            # A tile is not a page, so a tiled read keeps no page route.
+            if tiles:
+                regions = tiled(adapter, im, params, device)
+            else:
+                regions, route = extract(
                     adapter,
                     encode(im) if changed else data,
                     im.size,
@@ -190,7 +228,6 @@ def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL):
                     params.get("scale", 2),
                     device,
                 )
-            )
             result = dict(regions=[asdict(r) for r in regions])
             if "selection" in params:
                 result["replacements"] = vlm.reread(url, im, result["regions"], params)
@@ -203,12 +240,16 @@ def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL):
         or tiles
         or ("spotting" in params and result["spotting"]["sent_size"] != im.size),
         sha256=hashlib.sha256(data).hexdigest(),
+        route=route,
     )
 
 
 def run(args, cases):
+    names = list(dict.fromkeys(args.candidate))
+    if any(CANDIDATES[name].get("reader") == "vertical" for name in names):
+        vertical_model_dir(args)
     args.out.mkdir(exist_ok=True, parents=True)
-    for name in dict.fromkeys(args.candidate):
+    for name in names:
         params = CANDIDATES[name]
         if "spotting" in params:
             run_cases(args, cases, name, None)
@@ -302,6 +343,7 @@ def reread_stored(args, cases, name):
                     device=base["device"],
                     preprocessed_or_tiled=False,
                     sha256=base["sha256"],
+                    route=base.get("route"),
                 )
             )
         result = dict(id=case["id"], candidate=name, parameters=params, images=images)

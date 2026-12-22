@@ -9,12 +9,16 @@ from ocr_screenshot_geometry import replay
 from ocr_screenshot_metrics import line_counts, metrics, spans
 from ocr_screenshot_runner import CANDIDATES
 from ocr_screenshot_synthesis import SIZES
+from ocr_screenshot_vertical import TEMPLATES as VERTICAL_TEMPLATES
 
 DIMENSIONS = {
     "language": ("zh-Hant", "en", "ja"),
-    "template": tuple(SIZES),
+    "template": (*SIZES, *VERTICAL_TEMPLATES),
     "theme": ("light", "dark", "dim"),
     "scale": (1, 2),
+    # Vertical cases only. Horizontal cases have no writing field, so this
+    # group is the place a vertical regression stays visible.
+    "writing": ("vertical",),
 }
 
 
@@ -50,7 +54,22 @@ def score_text(case, truth, images):
         return {"spans": counts}, hits
     if len(images) != 1 or images[0]["sha256"] != truth["sha256"]:
         raise ValueError("Truth mismatch")
-    return {str(t): line_counts(truth, images[0]["regions"], t) for t in (0.5, 0.3)}, []
+    regions = images[0]["regions"]
+    counts = {str(t): line_counts(truth, regions, t) for t in (0.5, 0.3)}
+    if any(line.get("role") == "ruby" for line in truth["lines"]):
+        for threshold in (0.5, 0.3):
+            counts[f"{threshold}+ruby"] = line_counts(truth, regions, threshold, include_ruby=True)
+    return counts, []
+
+
+def read_by_vertical_reader(case, name, images):
+    """A vertical case whose recorded route says the vertical reader read it."""
+    if case.get("writing") != "vertical" or name not in CANDIDATES:
+        return False
+    return any(
+        isinstance(image.get("route"), dict) and image["route"].get("reader") == "vertical"
+        for image in images
+    )
 
 
 def rank(row):
@@ -115,10 +134,14 @@ def build_report(args, cases):
     cold_starts = {}
     devices = defaultdict(set)
     details = {}
+    reads = Counter()
+    vertical_cases = sum(case.get("writing") == "vertical" for case in cases)
     for case in cases:
         truth = read(args.manifest.parent / case["truth"]) if case["kind"] == "lines" else None
         rows = details[case["id"]] = {}
         for name, images, cold in observations(args, case):
+            if read_by_vertical_reader(case, name, images):
+                reads[name] += 1
             counts, hits = evaluate(case, truth, images)
             row = rows[name] = {k: metrics(v) for k, v in counts.items()}
             row["hits"] = hits
@@ -152,7 +175,12 @@ def build_report(args, cases):
         for n, t in times.items()
     }
     return dict(
-        baseline=args.baseline, cases=details, summary=summary, paired=paired, seconds=timing
+        baseline=args.baseline,
+        cases=details,
+        summary=summary,
+        paired=paired,
+        seconds=timing,
+        vertical_reader=dict(cases=vertical_cases, read={name: reads[name] for name in times}),
     )
 
 
@@ -217,6 +245,19 @@ def markdown(report):
         cold = t["cold_start_seconds"]
         display = "—" if cold is None else f"{cold:.4f}"
         lines.append(f"| {name} | {t['images']} | {display} | {t['median']:.4f} | {t['p95']:.4f} |")
+    block = report["vertical_reader"]
+    lines.extend(
+        [
+            "",
+            "## Vertical reader",
+            "",
+            f"Vertical cases: {block['cases']}",
+            "",
+            "| Candidate | Read by the vertical reader |",
+            "|---|---|",
+        ]
+    )
+    lines.extend(f"| {name} | {count} |" for name, count in block["read"].items())
     return "\n".join(lines) + "\n"
 
 
