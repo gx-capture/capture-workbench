@@ -7,6 +7,7 @@ import random
 from itertools import pairwise, product
 from pathlib import Path
 
+from ocr_screenshot_vertical import add_vertical_cases
 from PIL import Image, ImageDraw, ImageFont
 
 LANGUAGES = {
@@ -321,16 +322,25 @@ def variants(quick):
             yield "bubble-chat", theme, scale, 39
 
 
+def resolve_font(fonts, language):
+    names = LANGUAGES[language][0]
+    font = next((fonts / name for name in names if (fonts / name).is_file()), None)
+    if font is None:
+        print(f"Skipping {language}: font unavailable")
+    return font
+
+
 def synthesize(out, seed, quick):
     out.mkdir(parents=True, exist_ok=True)
     cases = []
+    found = {}
     fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
-    for language, (files, words) in LANGUAGES.items():
-        font = next((fonts / f for f in files if (fonts / f).is_file()), None)
+    for language, (_, words) in LANGUAGES.items():
+        font = resolve_font(fonts, language)
         if not font:
-            print(f"Skipping {language}: font unavailable")
             continue
         digest = hashlib.sha256(font.read_bytes()).hexdigest()[:16]
+        found[language] = (font, digest)
         for template, theme, scale, n in variants(quick):
             key = f"{language}-{template}-{theme}-{scale}-{n}"
             meta = dict(template=template, language=language, theme=theme, scale=scale)
@@ -366,4 +376,8 @@ def synthesize(out, seed, quick):
                 json.dumps(truth, ensure_ascii=False), encoding="utf8"
             )
             cases.append(dict(meta, id=key, kind="lines", images=[path.name], truth=f"{key}.json"))
+    # Appended so the cases above keep their ids, seeds and images. Each
+    # horizontal page owns Random(seed); that generator is not shared, and
+    # these pages do not draw from it.
+    add_vertical_cases(out, seed, found, cases)
     (out / "cases.json").write_text(json.dumps({"cases": cases}, indent=2), encoding="utf8")

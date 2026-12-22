@@ -100,31 +100,51 @@ def order(lines, pairs, matched):
     )
 
 
-def line_counts(truth, regions, threshold):
+def counted_indices(lines, include_ruby):
+    """Primary scores omit ruby. The vertical reader does not transcribe it."""
+    if include_ruby:
+        return list(range(len(lines)))
+    return [i for i, line in enumerate(lines) if line.get("role") != "ruby"]
+
+
+def ruby_hits(lines, boxes, indices, threshold, used):
+    ruby = [i for i, line in enumerate(lines) if line.get("role") == "ruby"]
+    if not ruby:
+        return set()
+    found = match([lines[i]["box"] for i in ruby], [boxes[j] for j in indices], threshold)
+    return {indices[j] for j in found.values()} - used
+
+
+def line_counts(truth, regions, threshold, *, include_ruby=False):
     lines = truth["lines"]
     boxes = [bounds(r["polygon"]) if r["polygon"] else None for r in regions]
-    targets = [t["box"] for t in lines]
+    keep = counted_indices(lines, include_ruby)
+    targets = [lines[i]["box"] for i in keep]
     # Keep the baseline tie-break even when replay swaps coincident detections.
     indices = sorted(
         (j for j, b in enumerate(boxes) if b is not None),
         key=lambda j: regions[j].get("source_index", j),
     )
-    assignment = match(targets, [boxes[j] for j in indices], threshold)
-    matched = {i: indices[j] for i, j in assignment.items()}
+    detected = [boxes[j] for j in indices]
+    assignment = match(targets, detected, threshold)
+    matched = {keep[i]: indices[j] for i, j in assignment.items()}
+    used = set(matched.values())
+    absorbed = set() if include_ruby else ruby_hits(lines, boxes, indices, threshold, used)
     counts = order(lines, truth["pairs"], matched)
     total = errors = 0
     for i, j in matched.items():
         expected = graphemes(lines[i]["text"])
         total += len(expected)
         errors += distance(expected, graphemes(regions[j]["text"]))[0]
-    page = compact("".join(t["text"] for t in lines))
+    chosen = [lines[i] for i in keep]
+    page = compact("".join(line["text"] for line in chosen))
     actual = compact("".join(r["text"] for r in regions))
     return dict(
         counts,
         matched=len(matched),
-        extra=len(boxes) - len(matched),
-        missed=len(lines) - len(matched),
-        iou_sum=sum(iou(targets[i], boxes[j]) for i, j in matched.items()),
+        extra=len(boxes) - len(matched) - len(absorbed),
+        missed=len(keep) - len(matched),
+        iou_sum=sum(iou(lines[i]["box"], boxes[j]) for i, j in matched.items()),
         line_errors=errors,
         line_length=total,
         page_errors=distance(page, actual)[0],

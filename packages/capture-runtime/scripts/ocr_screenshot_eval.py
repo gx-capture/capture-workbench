@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from ocr_screenshot_report import score_cases
-from ocr_screenshot_runner import CANDIDATES, run
+from ocr_screenshot_runner import CANDIDATES, VERTICAL_READER_DIR_ERROR, run
 from ocr_screenshot_synthesis import synthesize
 from ocr_screenshot_vlm import DEFAULT_URL, endpoint
 
@@ -28,6 +28,11 @@ def main():
     runner.add_argument("--device", required=True, choices=["cpu", "directml"])
     runner.add_argument("--model-dir", type=Path, required=True)
     runner.add_argument("--candidate", choices=CANDIDATES, required=True, action="append")
+    runner.add_argument(
+        "--vertical-model-dir",
+        type=Path,
+        help="Directory of the vertical reader's models; required for that candidate",
+    )
     runner.add_argument("--vlm-url", default=DEFAULT_URL)
     runner.add_argument(
         "--regions-from",
@@ -51,6 +56,12 @@ def main():
     args = parser.parse_args()
     if args.command == "synthesize":
         return synthesize(args.out, args.seed, args.quick)
+    if (
+        args.command == "run"
+        and "vertical-reader" in args.candidate
+        and args.vertical_model_dir is None
+    ):
+        parser.error(VERTICAL_READER_DIR_ERROR)
     cases = json.loads(args.manifest.read_text(encoding="utf-8-sig"))["cases"]
     ids = set()
     for c in cases:
