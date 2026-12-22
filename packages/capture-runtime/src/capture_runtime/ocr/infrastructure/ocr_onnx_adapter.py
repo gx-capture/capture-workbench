@@ -78,6 +78,7 @@ from capture_runtime.ocr.infrastructure.ocr_vertical_routing import (
     PageRoute,
     VerticalLayoutError,
     VerticalReaderAssetError,
+    VerticalReaderDeviceError,
     characters,
     reader_result_reason,
     route_reason,
@@ -409,6 +410,18 @@ class OnnxOcrAdapter:
         self._reset_after_abort()
         return None
 
+    def _pipeline_with_open_profiles(self) -> Any | None:
+        """The held pipeline while its sessions still write execution profiles.
+
+        A DirectML pipeline this run constructed profiles from its construction
+        until its evidence is finalized. A pipeline taken over from an earlier run
+        was finalized there, and a CPU pipeline never profiles.
+        """
+
+        if self._device == "cpu" or self._execution_evidence_finalized:
+            return None
+        return self._pipeline_session.pipeline
+
     def _reset_after_abort(self) -> None:
         self.close()
         self._execution_evidence = None
@@ -494,12 +507,9 @@ class OnnxOcrAdapter:
         """
 
         with self._lock:
-            if (
-                self._pipeline_session.pipeline is not None
-                and self._device != "cpu"
-                and not self._execution_evidence_finalized
-            ):
-                self._abort_provider_evidence(self._pipeline_session.pipeline)
+            pipeline = self._pipeline_with_open_profiles()
+            if pipeline is not None:
+                self._abort_provider_evidence(pipeline)
 
     def _finish_evidence_without_recognition(self) -> None:
         pipeline = self._pipeline_session.pipeline
@@ -507,7 +517,7 @@ class OnnxOcrAdapter:
         try:
             self._finalize_provider_evidence(pipeline, ran_sessions_only=ran_sessions_only)
         except Exception as error:
-            replacement = self._inference_failure(error, pipeline, "provider-evidence")
+            replacement = self._inference_failure(error, "provider-evidence")
             if replacement is error:
                 raise
             raise replacement from error
@@ -543,9 +553,7 @@ class OnnxOcrAdapter:
             )
         )
 
-    def _inference_failure(
-        self, error: Exception, pipeline: Any | None, failure_stage: str
-    ) -> Exception:
+    def _inference_failure(self, error: Exception, failure_stage: str) -> Exception:
         """The exception to raise for a failure before the page result is built.
 
         Returns ``error`` itself when it is raised unchanged.
@@ -554,7 +562,7 @@ class OnnxOcrAdapter:
         self._report_stage(ocr_stage_failure(failure_stage, error))
         if self._device == "cpu":
             return error
-        cleanup_error = self._abort_provider_evidence(pipeline)
+        cleanup_error = self._abort_provider_evidence(self._pipeline_with_open_profiles())
         primary_code = {
             "pipeline-create": "ocr_pipeline_init_failed",
             "predict": "ocr_prediction_failed",
@@ -577,7 +585,6 @@ class OnnxOcrAdapter:
             raise EngineRuntimeUnavailableError(probe.detail)
         self._report_stage("ocr-probe-complete")
         failure_stage = "pipeline-create"
-        pipeline: Any | None = None
         alignment_records: tuple[AlignmentRecord, ...] | None = None
         try:
             self._report_stage("ocr-pipeline-create-start")
@@ -603,7 +610,7 @@ class OnnxOcrAdapter:
                     failure_stage = "provider-evidence"
                     self._finalize_provider_evidence(pipeline)
         except Exception as error:
-            replacement = self._inference_failure(error, pipeline, failure_stage)
+            replacement = self._inference_failure(error, failure_stage)
             if replacement is error:
                 raise
             raise replacement from error
@@ -642,23 +649,30 @@ class OnnxOcrAdapter:
                 evidence_pending,
                 model_digest,
             )
-        except PaddleResultNormalizationError as error:
-            self._report_stage(ocr_stage_failure("normalize", error))
-            cleanup_error = self._abort_provider_evidence(pipeline)
-            if cleanup_error is not None:
-                raise OcrInferenceCleanupError(
-                    primary_code=error.primary_code,
-                    cleanup_error=cleanup_error,
-                ) from error
-            raise
         except Exception as error:
-            cleanup_error = self._abort_provider_evidence(pipeline)
-            if cleanup_error is not None:
-                raise OcrInferenceCleanupError(
-                    primary_code=result_failure_code,
-                    cleanup_error=cleanup_error,
-                ) from error
-            raise
+            replacement = self._page_result_failure(error, result_failure_code)
+            if replacement is error:
+                raise
+            raise replacement from error
+
+    def _page_result_failure(self, error: Exception, failure_code: str) -> Exception:
+        """The exception to raise for a failure while the page result is built.
+
+        Returns ``error`` itself when it is raised unchanged.
+        """
+
+        if isinstance(error, VerticalReaderDeviceError):
+            # The page fails as when the regular pipeline's own evidence fails.
+            return self._inference_failure(
+                EngineRuntimeUnavailableError(str(error)), "provider-evidence"
+            )
+        if isinstance(error, PaddleResultNormalizationError):
+            self._report_stage(ocr_stage_failure("normalize", error))
+            failure_code = error.primary_code
+        cleanup_error = self._abort_provider_evidence(self._pipeline_with_open_profiles())
+        if cleanup_error is not None:
+            return OcrInferenceCleanupError(primary_code=failure_code, cleanup_error=cleanup_error)
+        return error
 
     def _cached_model_digest(self) -> str:
         # An adopted session already has a digest; this page must not replace it.
@@ -831,24 +845,40 @@ class OnnxOcrAdapter:
         directory = self._reader_directory()
         if directory is None:
             raise EngineRuntimeUnavailableError("The vertical reader is not installed.")
-        from capture_runtime.ocr.infrastructure.ocr_vertical_reader import (
-            VerticalPageReader,
-            VerticalReaderDeviceError,
-        )
-
-        # The recognizers follow the regular pipeline: its DirectML device when it runs
-        # on one, and no separate CPU retry when that device refuses them.
-        device_id = None if self._device == "cpu" else self.device_id
         try:
-            return VerticalPageReader(
-                directory, dml_device_id=device_id, cache_root=default_cache_root()
-            )
-        except (VerticalReaderAssetError, VerticalReaderDeviceError) as error:
+            return self._load_vertical_reader(directory)
+        except VerticalReaderDeviceError:
+            raise
+        except VerticalReaderAssetError as error:
             raise EngineRuntimeUnavailableError(str(error)) from error
+        except EngineRuntimeUnavailableError as error:
+            # The adapter map could not be read, or the selected adapter changed.
+            raise VerticalReaderDeviceError(str(error)) from error
         except Exception as error:
             raise EngineRuntimeUnavailableError(
                 f"The vertical reader could not be loaded: {type(error).__name__}."
             ) from error
+
+    def _load_vertical_reader(self, directory: Path) -> VerticalReader:
+        """Create the reader on the regular pipeline's device, with no CPU retry."""
+
+        from capture_runtime.ocr.infrastructure.ocr_vertical_reader import VerticalPageReader
+
+        cache_root = default_cache_root()
+        if self._device == "cpu":
+            return VerticalPageReader(directory, dml_device_id=None, cache_root=cache_root)
+        if self.device_id is None:
+            raise VerticalReaderDeviceError("The OCR compute plan has no DirectML device id.")
+        # The device id names the selected adapter only while the adapter map is
+        # unchanged, so the map is checked around these sessions' creation too.
+        pipelines = self._pipeline_session
+        with pipelines.adapter_map_lease() as lease:
+            before_map = pipelines.check_adapter_map(lease)
+            reader = VerticalPageReader(
+                directory, dml_device_id=self.device_id, cache_root=cache_root
+            )
+            pipelines.check_adapter_map(lease, before_map)
+        return reader
 
     def _providers(self) -> list[str]:
         if self._provider_resolver is not None:

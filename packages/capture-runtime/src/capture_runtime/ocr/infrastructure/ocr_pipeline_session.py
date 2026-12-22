@@ -195,12 +195,10 @@ class AdapterMapCheck:
     factory_current: bool
 
 
-def _verify_detector_limit(pipeline: Any, limit: int | None) -> None:
+def _has_detector_limit(pipeline: Any, limit: int | None) -> bool:
     wrapper = getattr(pipeline, "paddlex_pipeline", None)
     inner = getattr(wrapper, "_pipeline", wrapper)
-    if getattr(inner, "text_det_max_side_limit", limit) != limit:
-        _close_pipeline(pipeline)
-        raise EngineRuntimeUnavailableError("PaddleX OCR detector input limit mismatch.")
+    return bool(getattr(inner, "text_det_max_side_limit", limit) == limit)
 
 
 def _close_pipeline(pipeline: Any | None) -> None:
@@ -441,8 +439,12 @@ class OcrPipelineSession:
         # Paddle predictors can retain native sessions in reference cycles.
         gc.collect()
         pipeline = (factory or _default_paddle_pipeline)(**kwargs)
-        _verify_detector_limit(pipeline, self._detector_input_limit)
         self._pipeline = pipeline
+        if not _has_detector_limit(pipeline, self._detector_input_limit):
+            if not use_dml:
+                # A DirectML pipeline already profiles, so its caller ends that first.
+                self.release()
+            raise EngineRuntimeUnavailableError("PaddleX OCR detector input limit mismatch.")
         return pipeline
 
     def _pipeline_kwargs(

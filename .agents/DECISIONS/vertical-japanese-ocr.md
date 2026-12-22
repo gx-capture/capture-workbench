@@ -113,7 +113,7 @@ asked for the reader to use the GPU where it can. Decisions in candidate 12:
 - The CPU memory arena is off for the reader's sessions.
 - The DirectML execution evidence and proof of the regular pipeline do not cover
   the reader's sessions. That, and the public provenance of a routed page, stay
-  open for the release lane.
+  open for the release lane. (The evidence was added on 2026-12-21, below.)
 
 2026-10-06 — user approved entering the delivery flow, pushing the branch, and
 chose: derived recognizers are produced on the user's machine (not committed to
@@ -173,3 +173,25 @@ strategy is chosen by page evidence, not by a language the host names.
 2026-10-14 - delivered in 0.6.0 (PRs #85, #86). The user dropped the per-page
 record of which reader read a page. The end user decides whether to add the
 reader; otherwise only the default OCR runs.
+
+2026-12-21 - the reader's DirectML sessions get execution evidence (#248). Until
+now only their provider list was checked, which is a request: a recognizer whose
+nodes all ran on the CPU, or one that ONNX Runtime moved to the CPU during a run,
+still gave a result with `directml` provenance. Decisions:
+
+- The evidence is read from the graph assignment ONNX Runtime records when it
+  creates a session, not from a profile after a run. A page may skip a recognizer,
+  so evidence from runs would leave that session unproven, and the reader creates
+  its own sessions, so it can turn the recording on; the regular pipeline's
+  sessions are created by PaddleX, which cannot.
+- The rules and their code are those of the regular pipeline. `onnxruntime-directml`
+  1.24.4 does not expose the device id of a DirectML session, so, as for the
+  regular pipeline, the adapter map checks around the creation bind the device.
+- A session without the proof fails the page with the regular pipeline's evidence
+  failure. No CPU retry, no new contract field, no change of the provenance.
+
+Measured with the real models on a machine with a dedicated and an integrated GPU:
+every node of the three sessions is assigned to DirectML on both (2271, 3491 and
+6541 nodes); reading the proofs takes about 26 ms once per reader, against 2.9 s
+for creating the sessions, and nothing per page. The lines, boxes and scores of 26
+pages equal those without the evidence on both GPUs and on the CPU.

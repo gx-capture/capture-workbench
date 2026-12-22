@@ -3,7 +3,8 @@
 Status: accepted 2026-09-10; first shipped in 0.4.2. The
 [Phase 2 SPEC](../SPECS/capture-runtime-042-p2-hardening.md) owns policy,
 owner paths, the runtime process lifecycle, compute truth, acceptance and
-identity. The open work is [#247](https://github.com/gx-capture/capture-workbench/issues/247); the
+identity. Of [#247](https://github.com/gx-capture/capture-workbench/issues/247) only one
+recognition run on a computer whose dedicated GPU is disabled is still open; the
 [release runbook](../GUIDES/release-runbook.md) owns the release procedure.
 
 ## Decisions
@@ -87,9 +88,10 @@ identity. The open work is [#247](https://github.com/gx-capture/capture-workbenc
    The compute real-proof owner is
    `packages/capture-runtime/src/capture_runtime/ocr/infrastructure/ocr_preflight.py:OcrComputePlan.select`
    with `OcrGpuCapabilitySnapshot`. Its focused regression is
-   `packages/capture-runtime/tests/unit/test_ocr_compute_plan.py:test_positive_unavailable_dgpu_selects_usable_igpu`:
-   a positively unavailable dGPU plus a usable mapped iGPU selects the iGPU
-   DirectML mapping, not CPU; an indeterminate dGPU remains fail-closed. The
+   `packages/capture-runtime/tests/unit/test_ocr_compute_plan.py:test_integrated_adapter_is_selected_when_no_dedicated_one_is_listed`:
+   a usable mapped iGPU without a listed dGPU selects the iGPU DirectML mapping,
+   not CPU; hardware of unknown class remains fail-closed. (A single listed dGPU
+   is never found unavailable, so that case was removed with #247.) The
    existing full verification is
    `corepack pnpm nx run capture-runtime:test-unit --skip-nx-cache`.
 

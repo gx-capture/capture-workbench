@@ -30,7 +30,6 @@ from capture_runtime.gpu_inventory import DxgiAdapterLease, GpuAdapter, GpuAdapt
 from capture_runtime.ocr.application.use_cases import SelectComputePlan
 from capture_runtime.ocr.domain.compute_plan.models import ComputeCandidate
 
-_ASSESSMENTS = frozenset({"positive-usable", "positive-unavailable", "indeterminate"})
 ORT_DIRECTML_MAPPING_CONTRACT = "ort-directml-1.24.4-enumadapters1-v1"
 _PLAN_POLICY_VERSION = "1"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -146,7 +145,7 @@ class OcrGpuAdapter:
 
     ``index`` remains the ordinary ``EnumAdapters1`` ordinal for compatibility
     with the old in-memory adapter.  New native records additionally carry the
-    exact LUID, preference rank, PCI identity, and closed assessment.
+    exact LUID, preference rank, and PCI identity.
     """
 
     index: int
@@ -159,7 +158,6 @@ class OcrGpuAdapter:
     subsystem_id: int | str = 0
     revision: int | str = 0
     description: str = ""
-    assessment: str | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.index, bool) or not isinstance(self.index, int) or self.index < 0:
@@ -178,8 +176,6 @@ class OcrGpuAdapter:
             object.__setattr__(self, "luid", _hex(self.luid, 16, "adapter LUID"))
         if not isinstance(self.description, str):
             raise ValueError("GPU description must be a string")
-        if self.assessment is not None and self.assessment not in _ASSESSMENTS:
-            raise ValueError("GPU assessment is invalid")
 
     @property
     def adapter_luid(self) -> str | None:
@@ -293,11 +289,6 @@ class OcrGpuCapabilitySnapshot:
                 or preference.pci_device_id != ordinary_item.pci_device_id
                 or preference.subsystem_id != ordinary_item.subsystem_id
                 or preference.revision != ordinary_item.revision
-                or (
-                    preference.assessment is not None
-                    and ordinary_item.assessment is not None
-                    and preference.assessment != ordinary_item.assessment
-                )
             ):
                 return None
             joined.append(
@@ -312,7 +303,6 @@ class OcrGpuCapabilitySnapshot:
                     subsystem_id=ordinary_item.subsystem_id,
                     revision=ordinary_item.revision,
                     description=ordinary_item.description or preference.description,
-                    assessment=ordinary_item.assessment or preference.assessment,
                 )
             )
         return tuple(joined)
@@ -656,13 +646,10 @@ class OcrComputePlan:
     ) -> str:
         if adapter.is_software:
             return "positive-unavailable"
-        # Provider discovery is a global prerequisite.  Even a stale or
-        # contradictory per-adapter usable marker cannot turn an unavailable
-        # DML provider into a GPU selection.
+        # Provider discovery is a global prerequisite: without the DML provider
+        # no adapter is usable.
         if not snapshot.dml_provider_available:
             return "positive-unavailable"
-        if adapter.assessment is not None:
-            return adapter.assessment
         if adapter.adapter_class is OcrAdapterClass.UNKNOWN:
             return "indeterminate"
         # A structured record must contain a LUID and both coordinates.  The

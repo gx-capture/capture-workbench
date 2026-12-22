@@ -67,7 +67,6 @@ def _gpu_plan_dict() -> dict[str, object]:
         subsystem_id=1,
         revision=1,
         description="test-gpu",
-        assessment="positive-usable",
     )
     selection = OcrComputePlan(
         runtime_version=RUNTIME_VERSION,

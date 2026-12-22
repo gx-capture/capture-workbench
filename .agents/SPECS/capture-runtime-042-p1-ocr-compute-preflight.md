@@ -54,7 +54,7 @@ The only CPU/GPU selection truth table is the reopened Phase 1 table in
 `.agents/SPECS/capture-runtime-042-p2-hardening.md#canonical-compute-decision-truth-table`.
 This preflight specification must conform to that table and must not define a
 second policy. In summary, it selects a usable dGPU before a usable iGPU,
-allows noticed CPU only for authoritative positive-unavailable/no-hardware or
+allows noticed CPU only for authoritative no-hardware or
 authoritative provider-absent evidence, and never allows CPU for indeterminate
 evidence or a post-selection DML failure.
 
@@ -72,7 +72,7 @@ ordered identity chain for packaged acceptance.
 ## Verification and non-goals
 
 Tests cross the probe/decision seam and the authenticated readiness route:
-dGPU-first then iGPU selection, all-positive-unavailable hardware, authoritative
+dGPU-first then iGPU selection, software-only inventories, authoritative
 provider absence, inventory/provider indeterminate and structurally-invalid
 snapshots, contract identity, and auth. Existing OCR tests continue to
 prove DML session initialization or inference failure has no retry. A

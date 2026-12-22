@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
@@ -61,7 +62,10 @@ from capture_runtime.ocr.infrastructure.ocr_profile import (
     load_profile_spec,
 )
 from capture_runtime.ocr.infrastructure.ocr_projection import OcrBoxInput
-from capture_runtime.ocr.infrastructure.ocr_vertical_routing import VerticalLayoutError
+from capture_runtime.ocr.infrastructure.ocr_vertical_routing import (
+    VerticalLayoutError,
+    VerticalReaderDeviceError,
+)
 from capture_runtime.ocr.infrastructure.ocr_worker_result import (
     OcrWorkerFailure,
     OcrWorkerRunResult,
@@ -135,7 +139,6 @@ def _gpu_plan_kwargs() -> dict[str, object]:
         subsystem_id=0x00000001,
         revision=1,
         description="test-gpu",
-        assessment="positive-usable",
     )
     selection = OcrComputePlan(
         runtime_version=RUNTIME_VERSION,
@@ -774,6 +777,7 @@ def _vertical_page_adapter(
     score: float = 0.9,
     provider_evidence_adapter: object | None = None,
     events: list[str] | None = None,
+    gpu: dict[str, object] | None = None,
 ) -> tuple[OnnxOcrAdapter, bytes, list[str], list[int]]:
     model_dir = tmp_path / "ocr"
     _write_ocr_models(model_dir)
@@ -819,13 +823,16 @@ def _vertical_page_adapter(
 
     image = BytesIO()
     Image.new("RGB", (400, 480), "white").save(image, format="PNG")
+    providers = ["CPUExecutionProvider"]
+    if gpu is not None:
+        providers.insert(0, "DmlExecutionProvider")
     adapter = OnnxOcrAdapter(
         model_dir,
-        execution_plan=_cpu_plan(),
         pipeline_factory=pipeline_factory,
-        provider_resolver=lambda: ["CPUExecutionProvider"],
+        provider_resolver=lambda: providers,
         provider_evidence_adapter=provider_evidence_adapter,
         vertical_reader_factory=None if reader is None else factory,
+        **({"execution_plan": _cpu_plan()} if gpu is None else gpu),
     )
     return adapter, image.getvalue(), texts, created
 
@@ -1068,23 +1075,165 @@ def test_vertical_reader_recognizers_follow_the_regular_pipeline_device(
     assert seen == [(tmp_path / "ocr" / "vertical", expected, tmp_path / "cache")]
 
 
-def test_recognizer_refused_by_directml_fails_the_page(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _directml_reader_page(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    load_reader: Callable[[], object],
+    *,
+    cleanup_fails: bool = False,
+) -> tuple[OnnxOcrAdapter, bytes, SimpleNamespace]:
+    """A vertical page on DirectML whose installed reader is what ``load_reader`` returns."""
+
     reader_module = pytest.importorskip(
         "capture_runtime.ocr.infrastructure.ocr_vertical_reader",
         reason="The vertical reader requires the OCR extras.",
     )
-    adapter, png, _texts, _created = _vertical_page_adapter(tmp_path, None)
+    seen = SimpleNamespace(stages=[], events=[], device_ids=[], adapter_map=None, map_checks=0)
+    options = _gpu_plan_kwargs()
+    resolve_map = options["adapter_map_resolver"]
+    assert callable(resolve_map)
+
+    def adapter_map() -> object:
+        seen.map_checks += 1
+        return seen.adapter_map or resolve_map()
+
+    class Evidence(_StaticOcrEvidenceAdapter):
+        def abort(self, _pipeline: object = None) -> None:
+            seen.events.append("abort")
+            if cleanup_fails:
+                raise execution_evidence.OcrExecutionEvidenceError(
+                    [execution_evidence.OcrExecutionEvidenceFailure("profile_cleanup_failed")],
+                    cleanup_verified=False,
+                )
+
+    def reader(_directory: Path, *, dml_device_id: int | None, cache_root: Path | None) -> object:
+        del cache_root
+        seen.device_ids.append(dml_device_id)
+        return load_reader()
+
+    adapter, png, _texts, _created = _vertical_page_adapter(
+        tmp_path,
+        None,
+        provider_evidence_adapter=Evidence(OcrExecutionEvidence(dml_node_count=2)),
+        events=seen.events,
+        gpu={
+            **options,
+            "adapter_map_resolver": adapter_map,
+            "stage_reporter": seen.stages.append,
+        },
+    )
     (tmp_path / "ocr" / "vertical").mkdir()
+    monkeypatch.setattr(reader_module, "VerticalPageReader", reader)
+    return adapter, png, seen
 
-    def refuse(_directory: Path, **_kwargs: object) -> object:
-        raise reader_module.VerticalReaderDeviceError("not placed on DirectML")
 
-    monkeypatch.setattr(reader_module, "VerticalPageReader", refuse)
+def test_vertical_reader_on_directml_is_created_between_two_adapter_map_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checks_at_load: list[int] = []
 
-    with pytest.raises(EngineRuntimeUnavailableError, match="not placed on DirectML"):
+    def load() -> object:
+        checks_at_load.append(seen.map_checks)
+        return _Reader(_READER_LINES)
+
+    adapter, png, seen = _directml_reader_page(tmp_path, monkeypatch, load)
+
+    result = adapter.extract_png(png)
+    assert adapter.extract_png(png).text == result.text
+
+    assert result.page_route is not None
+    assert result.page_route.reader == "vertical"
+    assert result.provenance is not None
+    assert result.provenance.device == "directml"
+    assert seen.device_ids == [0]
+    # Two checks around the regular pipeline, then one on each side of the reader.
+    assert checks_at_load == [3]
+    assert seen.map_checks == 4
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_vertical_reader_without_directml_evidence_fails_the_page_as_execution_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cleanup_fails: bool
+) -> None:
+    def load() -> object:
+        raise VerticalReaderDeviceError("zero assigned DML nodes")
+
+    adapter, png, seen = _directml_reader_page(
+        tmp_path, monkeypatch, load, cleanup_fails=cleanup_fails
+    )
+
+    with pytest.raises(EngineRuntimeUnavailableError) as raised:
         adapter.extract_png(png)
+
+    if cleanup_fails:
+        assert isinstance(raised.value, execution_evidence.OcrInferenceCleanupError)
+        assert raised.value.primary_code == "ocr_execution_evidence_failed"
+        assert seen.events == ["construct", "abort"]
+    else:
+        assert "a separate CPU-only pipeline retry is disabled" in str(raised.value)
+        assert "zero assigned DML nodes" in str(raised.value)
+        assert seen.events == ["construct", "abort", "close"]
+    assert seen.stages[-1] == "ocr-provider-evidence-failed-engineruntimeunavailableerror"
+    # The reader was not tried again on the CPU, and the pipeline is not kept.
+    assert seen.device_ids == [0]
+    assert adapter.reusable_session() is None
+
+
+def test_vertical_reader_created_while_the_adapter_map_changes_fails_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def load() -> object:
+        seen.adapter_map = ("f" * 64, "00000000000000bb", True)
+        return _Reader(_READER_LINES)
+
+    adapter, png, seen = _directml_reader_page(tmp_path, monkeypatch, load)
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="adapter identity drifted"):
+        adapter.extract_png(png)
+
+    assert seen.stages[-1] == "ocr-provider-evidence-failed-engineruntimeunavailableerror"
+
+
+def test_vertical_reader_whose_adapter_map_lease_fails_fails_the_page_as_execution_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter, png, seen = _directml_reader_page(
+        tmp_path, monkeypatch, lambda: _Reader(_READER_LINES)
+    )
+    pipelines = adapter._pipeline_session
+
+    def no_lease() -> object:
+        raise OSError("DXGI factory unavailable")
+
+    create_pipeline = pipelines.create
+
+    def create(*args: object, **kwargs: object) -> object:
+        # The regular pipeline is constructed; from here on no lease can be made.
+        pipelines._adapter_map = pipeline_session.AdapterMapSource(lease_factory=no_lease)
+        return create_pipeline(*args, **kwargs)
+
+    monkeypatch.setattr(pipelines, "create", create)
+    monkeypatch.setattr(pipelines, "check_adapter_map", lambda _lease, previous=None: previous)
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="native adapter map lease"):
+        adapter.extract_png(png)
+
+    assert seen.stages[-1] == "ocr-provider-evidence-failed-engineruntimeunavailableerror"
+    assert seen.device_ids == []
+
+
+def test_vertical_reader_on_directml_without_a_device_id_is_not_loaded_on_the_cpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter, _png, seen = _directml_reader_page(
+        tmp_path, monkeypatch, lambda: _Reader(_READER_LINES)
+    )
+    adapter.device_id = None
+
+    with pytest.raises(VerticalReaderDeviceError, match="no DirectML device id"):
+        adapter._create_vertical_reader()
+
+    assert seen.device_ids == []
 
 
 def test_vertical_reader_that_cannot_be_loaded_fails_the_page_with_a_runtime_error(
@@ -1169,8 +1318,8 @@ def _evidence_abort_while_pipeline_is_open(
     """Abort records whether the pipeline is still open, then fails the cleanup if asked."""
 
     class Evidence:
-        def abort(self, pipeline: object) -> None:
-            closed_at_abort.append(bool(getattr(pipeline, "closed", True)))
+        def abort(self, _pipeline: object) -> None:
+            closed_at_abort.append("close" in events)
             events.append("abort")
             if cleanup_fails:
                 raise execution_evidence.OcrExecutionEvidenceError(
@@ -1774,6 +1923,7 @@ def test_constructor_cpu_retry_identity_fails_before_predict(tmp_path: Path) -> 
     model_dir = tmp_path / "ocr"
     _write_ocr_models(model_dir)
     predict_calls: list[str] = []
+    profile_prefixes: list[str] = []
 
     class Session:
         def get_providers(self) -> list[str]:
@@ -1781,6 +1931,11 @@ def test_constructor_cpu_retry_identity_fails_before_predict(tmp_path: Path) -> 
 
         def disable_fallback(self) -> None:
             raise AssertionError("run-time fallback must not be disabled on a rejected session")
+
+        def end_profiling(self) -> str:
+            profile = Path(f"{profile_prefixes[-1]}_1.json")
+            profile.write_text("[]", encoding="utf-8")
+            return str(profile)
 
     class Pipeline:
         paddlex_pipeline = SimpleNamespace(
@@ -1793,10 +1948,16 @@ def test_constructor_cpu_retry_identity_fails_before_predict(tmp_path: Path) -> 
             predict_calls.append(_source)
             return []
 
+    def factory(**kwargs: object) -> Pipeline:
+        engine_config = kwargs["engine_config"]
+        assert isinstance(engine_config, dict)
+        profile_prefixes.append(engine_config["session_options"]["profile_file_prefix"])
+        return Pipeline()
+
     adapter = OnnxOcrAdapter(
         model_dir,
         **_gpu_plan_kwargs(),
-        pipeline_factory=lambda **_kwargs: Pipeline(),
+        pipeline_factory=factory,
         provider_resolver=lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
     )
 
@@ -1804,6 +1965,8 @@ def test_constructor_cpu_retry_identity_fails_before_predict(tmp_path: Path) -> 
         adapter.extract_png(b"valid-png-bytes-for-fake-pipeline")
 
     assert predict_calls == []
+    prefix = Path(profile_prefixes[0])
+    assert not list(prefix.parent.glob(f"{prefix.name}*"))
 
 
 def test_onnx_adapter_rejects_registered_dml_with_zero_assigned_nodes(
@@ -3689,6 +3852,277 @@ def test_a_drifted_adopted_pipeline_is_released_once_its_evidence_ends(tmp_path:
     assert events.count("close") == 1
     assert second.reusable_session() is None
     assert len(built) == 1
+
+
+class _ProfiledOrtSession:
+    """As ONNX Runtime: profiling ends once, and ending it again returns no file name."""
+
+    def __init__(self, prefix: str | None, model: str, provider: str) -> None:
+        self._profile = None if prefix is None else Path(f"{prefix}_{model}_1.json")
+        self._provider = provider
+        self.node_provider = "DmlExecutionProvider"
+        self.ended = 0
+        if self._profile is not None:
+            self._profile.touch()
+
+    def get_providers(self) -> list[str]:
+        return [self._provider, "CPUExecutionProvider"]
+
+    def disable_fallback(self) -> None:
+        return None
+
+    def end_profiling(self) -> str:
+        self.ended += 1
+        if self._profile is None or self.ended > 1:
+            return ""
+        self._profile.write_text(
+            json.dumps([{"cat": "Node", "args": {"provider": self.node_provider}}]),
+            encoding="utf-8",
+        )
+        return str(self._profile)
+
+
+class _ProfiledPipeline:
+    """Returns one page of horizontal or vertical lines, or raises, per entry of ``pages``."""
+
+    def __init__(
+        self,
+        prefix: str | None,
+        pages: list[str | Exception],
+        recognition_provider: str = "DmlExecutionProvider",
+    ) -> None:
+        self.prefix = prefix
+        self.sessions = (
+            _ProfiledOrtSession(prefix, "det", "DmlExecutionProvider"),
+            _ProfiledOrtSession(prefix, "rec", recognition_provider),
+        )
+        detection, recognition = self.sessions
+        self.paddlex_pipeline = SimpleNamespace(
+            text_det_model=SimpleNamespace(runner=SimpleNamespace(session=detection)),
+            text_rec_model=SimpleNamespace(runner=SimpleNamespace(session=recognition)),
+        )
+        self.pages = pages
+        self.closed = 0
+
+    def predict(self, _source: str) -> list[dict[str, object]]:
+        page = self.pages.pop(0)
+        if isinstance(page, Exception):
+            raise page
+        rectangles = [
+            (360 - 40 * index, 20, 380 - 40 * index, 300)
+            if page == "vertical"
+            else (20, 20 + 40 * index, 380, 44 + 40 * index)
+            for index in range(5)
+        ]
+        return [
+            {
+                "res": {
+                    "rec_texts": [f"本文の第{index}行です。" for index in range(5)],
+                    "rec_polys": [[list(point) for point in _rectangle(*r)] for r in rectangles],
+                    "rec_scores": [0.9] * 5,
+                }
+            }
+        ]
+
+    def close(self) -> None:
+        self.closed += 1
+
+    def profiles_ended(self) -> list[int]:
+        return [session.ended for session in self.sessions]
+
+    def profile_files(self) -> list[Path]:
+        assert self.prefix is not None
+        prefix = Path(self.prefix)
+        return list(prefix.parent.glob(f"{prefix.name}*"))
+
+
+def _real_evidence_adapters(
+    tmp_path: Path,
+    pages: list[str | Exception],
+    *,
+    gpu: bool,
+    load_reader: Callable[[], object],
+    after_construction: Callable[[_ProfiledPipeline], None] = lambda _pipeline: None,
+    recognition_provider: str = "DmlExecutionProvider",
+    **options: object,
+) -> tuple[Callable[..., OnnxOcrAdapter], list[_ProfiledPipeline], list[str], bytes]:
+    """OCR adapters that use the real evidence adapter over a profiling pipeline double."""
+
+    model_dir = tmp_path / "ocr"
+    _write_ocr_models(model_dir)
+    built: list[_ProfiledPipeline] = []
+    stages: list[str] = []
+
+    def factory(**kwargs: object) -> _ProfiledPipeline:
+        engine_config = kwargs["engine_config"]
+        assert isinstance(engine_config, dict)
+        prefix = engine_config.get("session_options", {}).get("profile_file_prefix")
+        built.append(_ProfiledPipeline(prefix, pages, recognition_provider))
+        after_construction(built[-1])
+        return built[-1]
+
+    providers = (
+        ["DmlExecutionProvider", "CPUExecutionProvider"] if gpu else ["CPUExecutionProvider"]
+    )
+    execution = _gpu_plan_kwargs() if gpu else {"execution_plan": _cpu_plan()}
+
+    def make(reusable: object = None) -> OnnxOcrAdapter:
+        return OnnxOcrAdapter(
+            model_dir,
+            pipeline_factory=factory,
+            provider_resolver=lambda: providers,
+            vertical_reader_factory=load_reader,
+            stage_reporter=stages.append,
+            reusable_session=reusable,
+            **{**execution, **options},
+        )
+
+    image = BytesIO()
+    Image.new("RGB", (400, 480), "white").save(image, format="PNG")
+    return make, built, stages, image.getvalue()
+
+
+def _refused_reader() -> object:
+    raise VerticalReaderDeviceError("zero assigned DML nodes")
+
+
+def _failing_reader() -> object:
+    return _Reader(RuntimeError("session failed"))
+
+
+@pytest.mark.parametrize(
+    ("page", "load_reader", "message", "stage"),
+    [
+        (
+            "vertical",
+            _refused_reader,
+            "CPU-only pipeline retry is disabled.*zero assigned DML nodes",
+            "ocr-provider-evidence-failed-engineruntimeunavailableerror",
+        ),
+        ("vertical", _failing_reader, "^session failed$", None),
+        (
+            RuntimeError("device removed"),
+            _refused_reader,
+            "CPU-only pipeline retry is disabled.*device removed",
+            "ocr-predict-failed-runtimeerror",
+        ),
+    ],
+    ids=["reader-without-evidence", "reader-inference", "regular-prediction"],
+)
+def test_a_failure_on_an_adopted_pipeline_is_reported_and_does_not_end_its_profiles_again(
+    tmp_path: Path,
+    page: str | Exception,
+    load_reader: Callable[[], object],
+    message: str,
+    stage: str | None,
+) -> None:
+    make, built, stages, png = _real_evidence_adapters(
+        tmp_path, ["horizontal", page], gpu=True, load_reader=load_reader
+    )
+    first = make()
+    first.extract_png(png)
+    reusable = first.reusable_session()
+    assert reusable is not None and reusable.vertical_reader is None
+
+    second = make(reusable)
+    with pytest.raises(RuntimeError, match=message) as raised:
+        second.extract_png(png)
+
+    assert not isinstance(raised.value, execution_evidence.OcrInferenceCleanupError)
+    (pipeline,) = built
+    assert pipeline.profiles_ended() == [1, 1]
+    assert pipeline.profile_files() == []
+    assert pipeline.closed == 1
+    assert second.reusable_session() is None
+    if stage is not None:
+        assert stages[-1] == stage
+
+
+def test_a_reader_failure_on_the_cpu_is_reported_without_ending_any_profile(
+    tmp_path: Path,
+) -> None:
+    # A CPU pipeline does not profile, so there is no evidence to end.
+    make, built, _stages, png = _real_evidence_adapters(
+        tmp_path, ["vertical"], gpu=False, load_reader=_failing_reader
+    )
+
+    with pytest.raises(RuntimeError, match="^session failed$"):
+        make().extract_png(png)
+
+    assert built[0].profiles_ended() == [0, 0]
+    assert built[0].closed == 1
+
+
+def test_rejected_evidence_is_reported_and_does_not_end_the_profiles_again(
+    tmp_path: Path,
+) -> None:
+    def runs_on_the_cpu(pipeline: _ProfiledPipeline) -> None:
+        pipeline.sessions[1].node_provider = "CPUExecutionProvider"
+
+    make, built, stages, png = _real_evidence_adapters(
+        tmp_path,
+        ["horizontal"],
+        gpu=True,
+        load_reader=_refused_reader,
+        after_construction=runs_on_the_cpu,
+    )
+
+    with pytest.raises(EngineRuntimeUnavailableError, match="every OCR session") as raised:
+        make().extract_png(png)
+
+    assert not isinstance(raised.value, execution_evidence.OcrInferenceCleanupError)
+    assert built[0].profiles_ended() == [1, 1]
+    assert built[0].profile_files() == []
+    assert built[0].closed == 1
+    assert stages[-1] == "ocr-provider-evidence-failed-engineruntimeunavailableerror"
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("adapter-map", "adapter identity drifted"),
+        ("detector-limit", "detector input limit mismatch"),
+        ("second-session", "provider identity mismatch"),
+    ],
+)
+def test_a_failure_after_construction_ends_every_profile_and_is_reported(
+    tmp_path: Path, failure: str, message: str
+) -> None:
+    # The sessions profile from their construction, before the evidence is prepared.
+    options = _gpu_plan_kwargs()
+    plan = options["execution_plan"]
+    assert isinstance(plan, OcrExecutionPlan) and plan.identity is not None
+    adapter_map = [(plan.adapter_map_sha256, plan.identity.luid, True)]
+
+    def after_construction(pipeline: _ProfiledPipeline) -> None:
+        if failure == "adapter-map":
+            adapter_map[0] = ("0" * 64, plan.identity.luid, True)
+        elif failure == "detector-limit":
+            pipeline.paddlex_pipeline.text_det_max_side_limit = 1
+
+    make, built, stages, png = _real_evidence_adapters(
+        tmp_path,
+        [],
+        gpu=True,
+        load_reader=_refused_reader,
+        after_construction=after_construction,
+        recognition_provider=(
+            "CUDAExecutionProvider" if failure == "second-session" else "DmlExecutionProvider"
+        ),
+        adapter_map_resolver=lambda: adapter_map[0],
+    )
+    adapter = make()
+
+    with pytest.raises(EngineRuntimeUnavailableError, match=message) as raised:
+        adapter.extract_png(png)
+
+    assert not isinstance(raised.value, execution_evidence.OcrInferenceCleanupError)
+    (pipeline,) = built
+    assert pipeline.profiles_ended() == [1, 1]
+    assert pipeline.profile_files() == []
+    assert pipeline.closed == 1
+    assert adapter.reusable_session() is None
+    assert stages[-1] == "ocr-pipeline-create-failed-engineruntimeunavailableerror"
 
 
 def test_the_pipeline_session_holds_at_most_one_pipeline(tmp_path: Path) -> None:

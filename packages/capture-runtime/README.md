@@ -35,8 +35,9 @@ least three boxes are tall (height at least twice the width), at least 80% of
 the recognized characters lie in tall boxes, and the page is Japanese (at least
 5% kana; a first pass without kana and a character-weighted mean score of at
 least 0.85 settles that it is not). A routed page takes the reader's lines,
-order and scores as whole regions. Reader files that are altered, or a reader
-that fails in inference, fail the page; a reader result with no text or under
+order and scores as whole regions. Reader files that are altered, a reader
+that fails in inference, or one whose recognizers are not proven to run on the
+selected DirectML device, fail the page; a reader result with no text or under
 half the first pass's characters keeps the first pass. Provenance (`model`,
 `modelDigest`, `device`) still names the regular pipeline.
 

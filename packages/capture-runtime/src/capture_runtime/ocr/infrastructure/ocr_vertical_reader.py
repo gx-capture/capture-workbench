@@ -8,7 +8,9 @@ upstream's for the same raster, and adds a recognition score per line.
 
 The line detector always runs on the CPU provider: on DirectML its output is
 wrong. The three recognizers run on the DirectML device of the regular pipeline
-when there is one, one line at a time, and otherwise on CPU threads.
+when there is one, one line at a time, and otherwise on CPU threads. On DirectML
+each recognizer's session is proven to run there when it is created, whether or
+not a page then has lines of its length; a session without that proof is refused.
 
 The engine delivers upstream's files unchanged. Creating a session from an
 upstream recognizer takes seconds, so each recognizer is optimized once per
@@ -33,6 +35,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from capture_runtime.ocr.infrastructure.ocr_execution_evidence import (
+    GRAPH_ASSIGNMENT_RECORDING_OPTION,
+    prove_directml_session,
+)
 from capture_runtime.ocr.infrastructure.ocr_vertical_routing import (
     CHARSET,
     CLASSES,
@@ -43,16 +49,14 @@ from capture_runtime.ocr.infrastructure.ocr_vertical_routing import (
     RECOGNIZER_50,
     RECOGNIZER_100,
     VerticalLayoutError,
+    VerticalReaderDeviceError,
     cached_recognizer,
     read_reader_file,
 )
+from capture_runtime.worker_probe import EngineRuntimeUnavailableError
 
 DETECTION_THRESHOLD = 0.25
 _LOGGER = logging.getLogger(__name__)
-
-
-class VerticalReaderDeviceError(RuntimeError):
-    """A recognizer asked to run on DirectML was not placed on it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,12 +188,16 @@ class _Recognizer:
             # The settings DirectML requires, as for the regular pipeline.
             options.enable_mem_pattern = False
             options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+            options.add_session_config_entry(GRAPH_ASSIGNMENT_RECORDING_OPTION, "1")
             providers.insert(0, ("DmlExecutionProvider", {"device_id": dml_device_id}))
         self._session = onnxruntime.InferenceSession(model, options, providers=providers)
-        if dml_device_id is not None and self._session.get_providers()[0] != "DmlExecutionProvider":
-            raise VerticalReaderDeviceError(
-                "A vertical reader recognizer was not placed on DirectML."
-            )
+        if dml_device_id is not None:
+            try:
+                prove_directml_session(self._session, expected_device_id=dml_device_id)
+            except EngineRuntimeUnavailableError as error:
+                raise VerticalReaderDeviceError(
+                    f"A vertical reader recognizer was not proven to run on DirectML: {error}"
+                ) from error
         self._input = self._session.get_inputs()[0].name
         self._outputs = [item.name for item in self._session.get_outputs()]
         self._height, self._width = self._session.get_inputs()[0].shape[2:]

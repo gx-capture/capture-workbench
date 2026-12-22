@@ -4,7 +4,9 @@ A configured provider list is only a request. The evidence adapter disables
 ONNX Runtime's implicit CPU fallback before prediction and, after prediction,
 reads which provider executed each node (graph assignment or session profile).
 ``OcrOwnedProfileFiles`` ends, deletes and proves absent the profile files; this
-module decides what their contents prove.
+module decides what their contents prove. A session the runtime creates itself
+(the vertical reader's recognizers) records its graph assignment, and
+``prove_directml_session`` proves it when it is created, before it runs.
 """
 
 from __future__ import annotations
@@ -135,6 +137,9 @@ def _paddle_onnx_sessions(pipeline: Any) -> tuple[Any, ...]:
     return tuple(sessions)
 
 
+# The session option under which ONNX Runtime records which provider got each node.
+GRAPH_ASSIGNMENT_RECORDING_OPTION = "session.record_ep_graph_assignment_info"
+_DML_FIRST_PROVIDERS = ("DmlExecutionProvider", "CPUExecutionProvider")
 _ALLOWED_ORT_NODE_PROVIDERS = frozenset(
     {
         "DmlExecutionProvider",
@@ -260,6 +265,76 @@ def _canonical_dml_device_id(
     return canonical_id
 
 
+def _dml_first_session_device_id(
+    session: Any,
+    expected_device_id: int | None,
+    report_stage: Callable[[str], None],
+) -> int | None:
+    """Require a DML-first session, and return its device_id when ORT exposes it."""
+
+    get_providers = getattr(session, "get_providers", None)
+    if not callable(get_providers):
+        raise EngineRuntimeUnavailableError(
+            "DML provider identity is unavailable: ONNX Runtime session "
+            "does not expose get_providers()."
+        )
+    try:
+        providers = tuple(get_providers())
+    except Exception as error:
+        raise EngineRuntimeUnavailableError(
+            "DML provider identity could not be read from ONNX Runtime."
+        ) from error
+    if providers != _DML_FIRST_PROVIDERS:
+        raise EngineRuntimeUnavailableError(
+            "DML provider identity mismatch: expected one DML-first session "
+            f"with providers {list(_DML_FIRST_PROVIDERS)!r}, observed {list(providers)!r}."
+        )
+    return _canonical_dml_device_id(session, expected_device_id, report_stage)
+
+
+def _disable_session_fallback(session: Any) -> None:
+    disable_fallback = getattr(session, "disable_fallback", None)
+    if not callable(disable_fallback):
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence is unavailable: ONNX Runtime fallback cannot be disabled."
+        )
+    try:
+        disabled = disable_fallback()
+    except Exception as error:
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence could not disable ONNX Runtime fallback."
+        ) from error
+    if disabled is False:
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence could not disable ONNX Runtime fallback."
+        )
+
+
+def prove_directml_session(session: Any, *, expected_device_id: int) -> OcrSessionDeviceProof:
+    """Prove that a session the runtime just created runs on DirectML, or fail closed.
+
+    The session must have been created with ``GRAPH_ASSIGNMENT_RECORDING_OPTION``.
+    ONNX Runtime assigns every node when it creates a session, so the proof needs no
+    run: a session that no page has used yet is proven like the others. Afterwards the
+    session cannot fall back to the CPU, so a DirectML failure during a run raises.
+    """
+
+    device_id = _dml_first_session_device_id(session, expected_device_id, lambda _stage: None)
+    _disable_session_fallback(session)
+    if not callable(getattr(session, "get_provider_graph_assignment_info", None)):
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence is unavailable: ONNX Runtime does not expose "
+            "its graph assignment."
+        )
+    assignments = _session_graph_assignments(session)
+    if assignments is None:
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence is unavailable: ONNX Runtime did not record "
+            "its graph assignment."
+        )
+    return _graph_session_proof(0, device_id, _assignment_evidence(assignments))
+
+
 class PaddleOcrExecutionEvidenceAdapter:
     """Disable ORT fallback and prove provider assignment after prediction.
 
@@ -293,7 +368,9 @@ class PaddleOcrExecutionEvidenceAdapter:
     def prepare(self, pipeline: Any, *, expected_device_id: int | None = None) -> None:
         sessions = _paddle_onnx_sessions(pipeline)
         self._sessions = sessions
-        self._cleanup_sessions = ()
+        # Every session has profiled since its construction, so abort() must end
+        # all of them, also when a check of the first one already fails.
+        self._cleanup_sessions = sessions
         self._expected_device_id = expected_device_id
         self._session_device_ids = ()
         self._session_proofs = ()
@@ -304,47 +381,10 @@ class PaddleOcrExecutionEvidenceAdapter:
             )
         session_device_ids: list[int | None] = []
         for session in sessions:
-            get_providers = getattr(session, "get_providers", None)
-            if not callable(get_providers):
-                raise EngineRuntimeUnavailableError(
-                    "DML provider identity is unavailable: ONNX Runtime session "
-                    "does not expose get_providers()."
-                )
-            try:
-                providers = tuple(get_providers())
-            except Exception as error:
-                raise EngineRuntimeUnavailableError(
-                    "DML provider identity could not be read from ONNX Runtime."
-                ) from error
-            expected = ("DmlExecutionProvider", "CPUExecutionProvider")
-            if providers != expected:
-                raise EngineRuntimeUnavailableError(
-                    "DML provider identity mismatch: expected one DML-first session "
-                    f"with providers {list(expected)!r}, observed {list(providers)!r}."
-                )
             session_device_ids.append(
-                _canonical_dml_device_id(session, expected_device_id, self._report_stage)
+                _dml_first_session_device_id(session, expected_device_id, self._report_stage)
             )
-            disable_fallback = getattr(session, "disable_fallback", None)
-            if not callable(disable_fallback):
-                raise EngineRuntimeUnavailableError(
-                    "DML execution evidence is unavailable: ONNX Runtime fallback "
-                    "cannot be disabled."
-                )
-            self._cleanup_sessions += (session,)
-            # Register ownership before invoking the mutating ORT call.  A
-            # provider can throw after partially enabling profiling; retaining
-            # it here lets abort() close and prove that session as well.
-            try:
-                disabled = disable_fallback()
-            except Exception as error:
-                raise EngineRuntimeUnavailableError(
-                    "DML execution evidence could not disable ONNX Runtime fallback."
-                ) from error
-            if disabled is False:
-                raise EngineRuntimeUnavailableError(
-                    "DML execution evidence could not disable ONNX Runtime fallback."
-                )
+            _disable_session_fallback(session)
         self._session_device_ids = tuple(session_device_ids)
         return None
 
@@ -416,7 +456,11 @@ class PaddleOcrExecutionEvidenceAdapter:
                 reading.unknown_provider = error
                 continue
             if self._expected_device_id is not None:
-                session_proofs.append(self._graph_session_proof(session_index, session_evidence))
+                session_proofs.append(
+                    _graph_session_proof(
+                        session_index, self._session_device_id(session_index), session_evidence
+                    )
+                )
         try:
             evidence = _assignment_evidence(assignments)
         except _UnknownExecutionProviderError as error:
@@ -430,23 +474,6 @@ class PaddleOcrExecutionEvidenceAdapter:
             cpu_node_count=evidence.cpu_node_count,
             source=evidence.source,
             session_device_proofs=tuple(session_proofs),
-        )
-
-    def _graph_session_proof(
-        self, session_index: int, session_evidence: OcrExecutionEvidence
-    ) -> OcrSessionDeviceProof:
-        if session_evidence.dml_node_count < 1:
-            raise EngineRuntimeUnavailableError(
-                "DML execution evidence contained zero assigned DML nodes."
-            )
-        return OcrSessionDeviceProof(
-            session_index=session_index,
-            providers=("DmlExecutionProvider", "CPUExecutionProvider"),
-            dml_device_id=self._session_device_id(session_index),
-            fallback_disabled=True,
-            dml_node_count=session_evidence.dml_node_count,
-            evidence_source=session_evidence.source,
-            cpu_node_count=session_evidence.cpu_node_count,
         )
 
     def _session_device_id(self, session_index: int) -> int | None:
@@ -482,6 +509,10 @@ class PaddleOcrExecutionEvidenceAdapter:
         known sessions, discovers stale files for this prefix, deletes each
         owned file, and requires a successful absence probe.  A failure leaves
         the session set retained so the caller can retry idempotently.
+
+        The caller names a pipeline only when its profiles are still open.  Ending
+        a session again returns no file, which would hide the run's own failure
+        behind a cleanup failure.
         """
 
         if self._lifecycle in {"aborted", "finalized"} and not self._sessions:
@@ -532,6 +563,9 @@ class PaddleOcrExecutionEvidenceAdapter:
                 owned.failures,
                 cleanup_verified=cleanup_verified,
             )
+        # No profile is open any more, so an abort after rejected evidence must
+        # not end the sessions again.
+        self._mark_finalized()
         return profile_counts
 
     def _profile_evidence(
@@ -649,6 +683,24 @@ def _assignment_evidence(assignments: list[Any]) -> OcrExecutionEvidence:
     )
 
 
+def _graph_session_proof(
+    session_index: int, device_id: int | None, session_evidence: OcrExecutionEvidence
+) -> OcrSessionDeviceProof:
+    if session_evidence.dml_node_count < 1:
+        raise EngineRuntimeUnavailableError(
+            "DML execution evidence contained zero assigned DML nodes."
+        )
+    return OcrSessionDeviceProof(
+        session_index=session_index,
+        providers=_DML_FIRST_PROVIDERS,
+        dml_device_id=device_id,
+        fallback_disabled=True,
+        dml_node_count=session_evidence.dml_node_count,
+        evidence_source=session_evidence.source,
+        cpu_node_count=session_evidence.cpu_node_count,
+    )
+
+
 def _is_ort_graph_assignment_unavailable(error: Exception) -> bool:
     """Recognize ORT's public signal that graph assignment recording is off.
 
@@ -660,10 +712,11 @@ def _is_ort_graph_assignment_unavailable(error: Exception) -> bool:
     unrelated graph API errors must remain fail-closed.
     """
 
-    return "session.record_ep_graph_assignment_info" in str(error)
+    return GRAPH_ASSIGNMENT_RECORDING_OPTION in str(error)
 
 
 __all__ = [
+    "GRAPH_ASSIGNMENT_RECORDING_OPTION",
     "OcrExecutionEvidence",
     "OcrExecutionEvidenceAdapter",
     "OcrExecutionEvidenceError",
@@ -671,4 +724,5 @@ __all__ = [
     "OcrInferenceCleanupError",
     "OcrSessionDeviceProof",
     "PaddleOcrExecutionEvidenceAdapter",
+    "prove_directml_session",
 ]
