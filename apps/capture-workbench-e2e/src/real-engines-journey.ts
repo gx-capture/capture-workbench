@@ -78,6 +78,8 @@ const ACTION_TIMEOUT_MS = 15_000;
 // The application itself waits three minutes (DESKTOP_RUNTIME_READY_TIMEOUT_MS):
 // with the features installed, readiness includes probing their workers.
 const RUNTIME_READY_TIMEOUT_MS = 200_000;
+/** How long the first-run card is watched for a download nobody asked for. */
+const UNTOUCHED_FIRST_RUN_MS = 10_000;
 
 const ALL_RECOGNITION_UNITS = [
   'text-recognition',
@@ -1352,6 +1354,25 @@ async function assertInstalledRequirements(page: Page, expectedSpeech: ExpectedS
   }
 }
 
+/**
+ * On fresh app data nothing may be downloaded before the user chooses it
+ * (#251). A download starts with an installation job, stored before its work
+ * begins. The runtime lists the jobs of engines; it has no list for
+ * structuring models, so their job folder is read, one entry per job.
+ */
+async function assertNothingInstallsBeforeTheChoice(page: Page, appDataDir: string): Promise<void> {
+  const modelJobs = join(appDataDir, 'runtime', 'jobs', 'model-installations');
+  // The runtime creates this folder when it starts: absent means it has moved.
+  assert.ok(existsSync(modelJobs), 'The runtime has no job folder for structuring models.');
+  const observeUntil = Date.now() + UNTOUCHED_FIRST_RUN_MS;
+  do {
+    const installations = await invokeHost<RuntimeInstallationsResponse>(page, 'runtime_list_installations');
+    assert.deepEqual(installations.items, [], 'An installation started before the user chose one.');
+    assert.deepEqual(readdirSync(modelJobs), [], 'A model installation started before the user chose one.');
+    await page.waitForTimeout(1_000);
+  } while (Date.now() < observeUntil);
+}
+
 function assertInstalledSpeechPack(appDataDir: string, expectedPack: SpeechPack): SpeechPack {
   const activeStatePath = join(appDataDir, 'runtime', 'engines', 'speech-recognition', 'active.json');
   const state = existsSync(activeStatePath)
@@ -1523,6 +1544,7 @@ export async function runJourney(page: Page, journey: Journey): Promise<void> {
         const firstRunCard = page.getByTestId('first-run-card');
         await expect(firstRunCard).toBeVisible({ timeout: 15_000 });
         await expect(page.getByTestId('first-run-checkbox-ocr')).toBeChecked();
+        await assertNothingInstallsBeforeTheChoice(page, config.appDataDir);
         await page.getByTestId('first-run-install').click();
 
         let reloadReattachVerified = false;
