@@ -23,7 +23,7 @@ import {
   PdfPageRenderer,
   type PdfDocumentHandle,
 } from './pdf-page-renderer.service';
-import { playbackUnavailable as isPlaybackOverLimit } from './recording-playback';
+import { RecordingPlayback } from './recording-playback';
 import {
   applyResultEdit,
   sameResultEdits,
@@ -435,7 +435,9 @@ export class ResultReviewStore {
     readonly url: string;
   } | null>(null);
   private readonly sourceErrorState = signal<string | null>(null);
-  private readonly mediaErrorForIdState = signal<string | null>(null);
+  private readonly playback = new RecordingPlayback(
+    computed(() => (this.kind() === 'asr' ? this.detail() : null)),
+  );
   private readonly mediaCanPlay = signal(false);
   private readonly pendingSeekMsState = signal<number | null>(null);
   private readonly activeSeekState = signal<ResultSeekRequest | null>(null);
@@ -447,45 +449,22 @@ export class ResultReviewStore {
   private seekSeq = 0;
   private destroyed = false;
 
-  readonly imageUrl = computed<string | null>(() => {
-    const d = this.detail();
-    if (!d || this.kind() !== 'ocr' || this.isPdf()) return null;
+  private readonly blobUrl = computed(() => {
     const state = this.blobUrlState();
-    return state?.documentId === d.documentId ? state.url : null;
+    return state && state.documentId === this.detail()?.documentId ? state.url : null;
   });
 
-  private readonly playbackOverLimit = computed(() => {
-    const d = this.detail();
-    return d !== null && this.kind() === 'asr' && isPlaybackOverLimit(d.byteLength);
-  });
-
-  private readonly mediaPlaybackFailed = computed(() => {
-    const d = this.detail();
-    return d !== null && this.kind() === 'asr' && this.mediaErrorForIdState() === d.documentId;
-  });
-
-  readonly playbackUnavailable = computed(() =>
-    this.playbackOverLimit() || this.mediaPlaybackFailed(),
+  readonly imageUrl = computed(() =>
+    this.kind() === 'ocr' && !this.isPdf() ? this.blobUrl() : null,
   );
 
-  readonly playbackUnavailableMessage = computed<string | null>(() => {
-    if (this.playbackOverLimit()) return desktopMessages().largeRecordingPlaybackUnavailable;
-    if (this.mediaPlaybackFailed()) return desktopMessages().unplayableRecordingPlaybackUnavailable;
-    return null;
-  });
+  readonly playbackUnavailable = this.playback.unavailable;
+  readonly playbackUnavailableMessage = this.playback.unavailableMessage;
+  readonly isVideo = this.playback.isVideo;
 
-  readonly recordingUrl = computed<string | null>(() => {
-    const d = this.detail();
-    if (!d || this.kind() !== 'asr' || this.playbackUnavailable()) return null;
-    const state = this.blobUrlState();
-    return state?.documentId === d.documentId ? state.url : null;
-  });
-
-  readonly isVideo = computed(() => {
-    const d = this.detail();
-    if (!d || !d.mediaType.startsWith('video/')) return false;
-    return !/\.wma$/iu.test(d.fileName);
-  });
+  readonly recordingUrl = computed(() =>
+    this.kind() === 'asr' && !this.playbackUnavailable() ? this.blobUrl() : null,
+  );
 
   readonly sourceError = this.sourceErrorState.asReadonly();
   readonly pendingSeekMs = this.pendingSeekMsState.asReadonly();
@@ -530,7 +509,7 @@ export class ResultReviewStore {
       this.renderedPdfPageState.set(null);
       this.selectedPageNumber.set(null);
       this.sourceErrorState.set(null);
-      this.mediaErrorForIdState.set(null);
+      this.playback.reset();
       this.mediaCanPlay.set(false);
       this.pendingSeekMsState.set(null);
       this.activeSeekState.set(null);
@@ -691,7 +670,6 @@ export class ResultReviewStore {
 
   /** Called by the media element when it can play; flushes any deferred seek. */
   onMediaCanPlay(): void {
-    if (this.playbackUnavailable()) return;
     this.mediaCanPlay.set(true);
     const pending = this.pendingSeekMsState();
     if (pending !== null) {
@@ -702,9 +680,8 @@ export class ResultReviewStore {
 
   /** Called by the media element when playback fails; ignores late events from other documents. */
   onMediaError(documentId: string): void {
-    const currentId = this.documentId();
-    if (documentId !== currentId) return;
-    this.mediaErrorForIdState.set(documentId);
+    if (documentId !== this.documentId()) return;
+    this.playback.reportFailure(documentId);
     this.mediaCanPlay.set(false);
     this.pendingSeekMsState.set(null);
     this.activeSeekState.set(null);
