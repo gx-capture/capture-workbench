@@ -191,7 +191,7 @@ function exceptionReason(relativePath) {
   }
   if (
     relativePath ===
-      'apps/capture-workbench-desktop/scripts/real-desktop-ocr-smoke.ts' ||
+      'apps/capture-workbench-desktop/scripts/real-desktop-ocr-journey.ts' ||
     // The real-engine journeys on the packaged Desktop App and the modules
     // they share: Playwright page steps, the owned app process, the loopback
     // worker mirror, the run's files and the deadlines of their waits.

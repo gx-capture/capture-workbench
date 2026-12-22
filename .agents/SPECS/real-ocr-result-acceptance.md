@@ -15,7 +15,7 @@ residue.
 
 - Input: `CAPTURE_REAL_DESKTOP_OCR_INPUT` (image) or `CAPTURE_REAL_DESKTOP_OCR_PDF`.
 - Target: `capture-workbench-desktop:diagnostic-desktop-ocr`; the steps are in the
-  header of `apps/capture-workbench-desktop/scripts/real-desktop-ocr-smoke.ts`.
+  header of `apps/capture-workbench-desktop/scripts/real-desktop-ocr-journey.ts`.
 - Oracle: `CAPTURE_REAL_DESKTOP_OCR_EXPECTATIONS`, or
   `<input-path>.expected.json`.
 - Oracle schema: `{ schemaVersion: 1, sourceFileName?: string,

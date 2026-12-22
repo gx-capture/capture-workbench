@@ -48,5 +48,6 @@ requires DirectML to be the only ORT distribution and namespace owner, with both
 prepare/verify dependency and also uses `--no-sync`, so it cannot race an ordinary environment
 sync against production packaging.
 
-The local smoke `capture-workbench-desktop:smoke-real-desktop-ocr-directml` requires
-`directml` provenance; CPU provenance fails it.
+`capture-workbench-e2e:smoke-real-engines-execution` with
+`CAPTURE_REAL_ENGINES_EXPECTED_OCR_DEVICE=directml` checks `directml` provenance.
+`capture-workbench-desktop:check-real-engine-devices` checks the observed device.

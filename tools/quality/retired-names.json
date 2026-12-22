@@ -2532,5 +2532,29 @@
     "match": "substring",
     "replacement": "smoke-real-media",
     "allowed": []
+  },
+  {
+    "name": "real-desktop-ocr-smoke",
+    "match": "word",
+    "replacement": "real-desktop-ocr-journey",
+    "allowed": []
+  },
+  {
+    "name": "smoke-real-desktop-ocr",
+    "match": "word",
+    "replacement": "capture-workbench-e2e:smoke-real-engines-execution",
+    "allowed": []
+  },
+  {
+    "name": "smoke-real-desktop-ocr-directml",
+    "match": "word",
+    "replacement": "capture-workbench-e2e:smoke-real-engines-execution",
+    "allowed": []
+  },
+  {
+    "name": "CAPTURE_REAL_DESKTOP_APP_DATA",
+    "match": "word",
+    "replacement": "CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT",
+    "allowed": []
   }
 ]

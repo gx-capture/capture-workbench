@@ -71,7 +71,7 @@ import {
   waitForDesktopOcrCompletion,
   waitForImportedDocumentId,
   waitForPackagedRuntimeReadySignal,
-} from './real-desktop-ocr-smoke.ts';
+} from './real-desktop-ocr-journey.ts';
 import {
   closePackagedBrowser,
   connectToPackagedPage,
@@ -448,7 +448,6 @@ export async function runPracticalInstalledOcr(args: PracticalRunArguments): Pro
     await queueRow.waitFor({ state: 'visible', timeout: 60_000 });
     const completed = await waitForDesktopOcrCompletion(activePage(), queueRow, ocrTimeoutMs, {
       documentId,
-      durableCompletion: 'ocr-checkpoint',
       observeLiveness: async () => ({
         appAlive: app?.exitCode === null && app?.signalCode === null,
         runtimeAlive: (await sampler.sample()).some(

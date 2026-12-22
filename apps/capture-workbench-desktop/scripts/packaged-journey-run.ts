@@ -14,8 +14,7 @@
 //                    candidate; it never counts as release acceptance, and
 //                    it never updates a baseline.
 //
-// The two run IDs exclude each other. Without either, only the OCR journey
-// runs, as the local smoke without screenshots.
+// The two run IDs exclude each other. Both packaged journeys require one of them.
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';

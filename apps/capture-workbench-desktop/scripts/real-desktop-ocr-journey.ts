@@ -12,11 +12,10 @@ import { RELEASE_VERSION } from '../../../tools/release/release-intent.ts';
 //
 // then proves the app, the runtime sidecar, the CDP port, and temporary app data are gone.
 //
-// It runs in one of three modes (packaged-journey-run.ts): acceptance
+// It runs in one of two modes (packaged-journey-run.ts): acceptance
 // (E2E_ACCEPTANCE_RUN_ID, bound to a runtime candidate, writes the acceptance
-// manifest), baseline review (E2E_BASELINE_REVIEW_RUN_ID, the local release
-// runtime, writes ocr-journey-evidence.json), or, with neither, the local
-// smoke without screenshots. Acceptance and review take the checkpoint
+// manifest) or baseline review (E2E_BASELINE_REVIEW_RUN_ID, the local release
+// runtime, writes ocr-journey-evidence.json). Both modes take the checkpoint
 // screenshots (DESKTOP_OCR_CHECKPOINTS) and keep the app's data in the run's
 // own short data root.
 //
@@ -24,14 +23,12 @@ import { RELEASE_VERSION } from '../../../tools/release/release-intent.ts';
 //   CAPTURE_REAL_DESKTOP_OCR_INPUT: required image source path unless CAPTURE_REAL_DESKTOP_OCR_PDF is set.
 //   CAPTURE_REAL_DESKTOP_OCR_PDF: required PDF source path unless CAPTURE_REAL_DESKTOP_OCR_INPUT is set.
 //   CAPTURE_REAL_DESKTOP_OCR_EXPECTATIONS: optional expectations JSON path (defaults to `<input>.expected.json` beside the input).
-//   CAPTURE_REAL_DESKTOP_APP_DATA: required for the local smoke; host-owned app-data directory under %APPDATA%.
-//   APPDATA: required for the local smoke to verify CAPTURE_REAL_DESKTOP_APP_DATA.
-//   CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT: required in acceptance and review; a short parent like C:\short-run-root.
+//   CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT: required; a short parent like C:\short-run-root.
 //     The app's unique data directory below it must fit in 40 characters and is removed after the run.
 //   CAPTURE_REAL_DESKTOP_RELEASE_DIR: optional in review; the local release whose worker archives the run serves
 //     (defaults to packages/capture-runtime/dist/release).
 //   CAPTURE_REAL_DESKTOP_EXECUTABLE: optional path to capture-workbench-desktop.exe (defaults to the release target binary).
-//   CAPTURE_REAL_DESKTOP_EXPECTED_OCR_DEVICE: optional expected OCR device (`directml` or `cpu`; also `--expected-ocr-device`).
+//   CAPTURE_REAL_DESKTOP_EXPECTED_OCR_DEVICE: optional expected OCR device (`directml` or `cpu`).
 //   CAPTURE_REAL_DESKTOP_TEARDOWN: optional teardown mode (`window-close` default, or `terminate-process`).
 //   E2E_ACCEPTANCE_RUN_ID: optional; when set, enables installed OCR-only acceptance mode with privacy-safe evidence.
 //   E2E_BASELINE_REVIEW_RUN_ID: optional; when set, enables the baseline review mode (excludes E2E_ACCEPTANCE_RUN_ID).
@@ -48,7 +45,7 @@ import { RELEASE_VERSION } from '../../../tools/release/release-intent.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { appendFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -78,7 +75,6 @@ import {
   expectedVisibleOcrPagesForRaw,
   type ExpectedVisibleOcrPage,
 } from './installed-document-assertions.ts';
-import { assertRedactedEvidence } from './hash-qa-installer.ts';
 import {
   assertDurableOcrSegmentsEqual,
   assertRealOcrOnlyResult,
@@ -128,7 +124,6 @@ import {
   isLoopbackPortOpen,
   isProcessAlive,
   isTauriBridgeClosedError,
-  navigateToHistoryPage,
   readDurableLibraryDetail,
   pinViewportToWindow,
   prepareRunDataRoot,
@@ -185,8 +180,7 @@ import {
 } from './release-worker-mirror.ts';
 
 const workspaceRoot = resolve(appRoot, '..', '..');
-const outputDirectory = join(workspaceRoot, 'tmp', 'capture-workbench-desktop', 'real-desktop-ocr-smoke');
-const evidencePath = join(outputDirectory, 'real-desktop-ocr-smoke.json');
+const outputDirectory = join(workspaceRoot, 'tmp', 'capture-workbench-desktop', 'real-desktop-ocr-journey');
 const defaultDesktopExecutable = join(
   appRoot,
   'src-tauri',
@@ -195,10 +189,7 @@ const defaultDesktopExecutable = join(
   'release',
   'capture-workbench-desktop.exe',
 );
-const productIdentifier = 'io.github.gx-capture.capture-workbench';
 const maxSourceBytes = 50 * 1024 * 1024;
-const ownedSmokeDocumentPattern =
-  /^standalone-real-ocr-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[a-z0-9]+$/iu;
 
 function acceptanceStage(stage: string): void {
   if (process.env.E2E_ACCEPTANCE_DIAGNOSTICS === '1') {
@@ -295,7 +286,7 @@ export class DesktopOcrTerminalFailure extends Error {
     super(
       message
         ?? safeTerminalDesktopOcrFailure(observation.status, observation.errorCode)
-        ?? 'Standalone desktop OCR terminated with an unknown terminal status.',
+        ?? 'Packaged desktop OCR terminated with an unknown terminal status.',
     );
     this.name = 'DesktopOcrTerminalFailure';
     this.observation = observation;
@@ -318,7 +309,6 @@ export interface DesktopOcrPollingLiveness {
 
 export interface DesktopOcrPollingRecoveryOptions {
   readonly documentId: string;
-  readonly durableCompletion: 'ocr-checkpoint' | 'ocr-checkpoint-or-completed';
   readonly observeLiveness: () => Promise<DesktopOcrPollingLiveness>;
   readonly reattach: () => Promise<{ readonly browser: Browser; readonly page: Page }>;
   readonly exactOcrQueueRow: (page: Page, documentId: string) => Locator;
@@ -340,7 +330,7 @@ export class DesktopOcrLifecycleFailure extends Error {
       : kind === 'runtime-root-exit'
         ? 'runtime root exited during OCR polling'
         : 'WebView2 target was lost during OCR polling';
-    super(`Standalone desktop OCR ${reason}.`);
+    super(`Packaged desktop OCR ${reason}.`);
     this.name = 'DesktopOcrLifecycleFailure';
     this.kind = kind;
     this.liveness = liveness;
@@ -355,7 +345,7 @@ export function safeTerminalDesktopOcrFailure(
   const safeErrorCode = errorCode !== null && safeDesktopDocumentErrorCodePattern.test(errorCode)
     ? errorCode
     : 'unknown';
-  return `Standalone desktop OCR terminated. status=${status}; errorCode=${safeErrorCode}.`;
+  return `Packaged desktop OCR terminated. status=${status}; errorCode=${safeErrorCode}.`;
 }
 
 export function isRealOcrWorkerFailure(error: unknown): boolean {
@@ -366,25 +356,6 @@ export function isRealOcrWorkerFailure(error: unknown): boolean {
 
 type OcrDevice = 'directml' | 'cpu';
 type SourceKind = 'pdf' | 'image' | 'recording' | 'unknown';
-type DesktopOcrAcceptanceMode = 'ocr-only';
-interface RealDesktopSmokeEvidence {
-  readonly evidenceKind: 'real-standalone-tauri-ui-ocr';
-  readonly acceptanceMode: DesktopOcrAcceptanceMode;
-  readonly releaseGateSatisfied: false;
-  readonly realEnginesExercised: true;
-  readonly sourceKind: SourceKind;
-  readonly rawOcrVisible: true;
-  readonly ocrResultVerified: true;
-  readonly ocrProjectionVerified: true;
-  readonly rawOcrSegmentCount: number;
-  readonly structuredBlockCount: 0;
-  readonly expectedAnchorCount: number;
-  readonly matchedAnchorCount: number;
-  readonly ocrDevice: OcrDevice;
-  readonly documentDeletedAfterVerification: true;
-  readonly sourceSha256?: string;
-  readonly ocrExecutionProof?: AcceptanceOcrExecutionProofSummary;
-}
 
 export interface AuthenticatedOcrPreflightObservation {
   readonly contractSetSha256: string;
@@ -496,8 +467,6 @@ export interface DesktopRuntimeStageObservation {
 }
 
 export interface DesktopRuntimePreflightOptions {
-  readonly acceptance: boolean;
-  readonly readStrictStagedRuntime: () => Promise<DesktopRuntimeStageObservation>;
   readonly readOptionalStagedRuntime: () => Promise<DesktopRuntimeStageObservation | undefined>;
   readonly resolveInstalledRuntime: (
     sourceStagedRuntimeSha256?: string,
@@ -511,23 +480,14 @@ export interface DesktopRuntimePreflightResult {
 }
 
 /**
- * Selects the identity expected by the OCR proof channel for one lane.  The
- * release lane has a strict staged-runtime preflight.  Local installed-app
- * acceptance authenticates the installed candidate independently and treats a
- * source-stage observation as optional diagnostics only.
+ * Selects the identity expected by the OCR proof channel for local
+ * installed-app acceptance. It authenticates the installed candidate
+ * independently and treats a source-stage observation as optional diagnostics
+ * only.
  */
 export async function resolveDesktopRuntimePreflight(
   options: DesktopRuntimePreflightOptions,
 ): Promise<DesktopRuntimePreflightResult> {
-  if (!options.acceptance) {
-    const staged = await options.readStrictStagedRuntime();
-    const digest = requireDigest(staged.digest, 'staged runtime');
-    return {
-      expectedRuntimeSha256: digest,
-      sourceStagedRuntimeSha256: digest,
-    };
-  }
-
   let sourceStagedRuntimeSha256: string | undefined;
   try {
     const staged = await options.readOptionalStagedRuntime();
@@ -851,60 +811,19 @@ function isDescendantOrSelf(parent: string, child: string): boolean {
   return childRelative === '' || (!childRelative.startsWith(`..${sep}`) && childRelative !== '..' && !childRelative.includes(`..${sep}`));
 }
 
-export function assertRealDesktopSmokeEvidence(
-  value: unknown,
-  options: { readonly acceptance: boolean },
-): asserts value is RealDesktopSmokeEvidence {
-  const report = value as Partial<RealDesktopSmokeEvidence> & {
-    readonly structuringEngine?: unknown;
-    readonly model?: unknown;
-  } | undefined;
-  assert.equal(report?.evidenceKind, 'real-standalone-tauri-ui-ocr');
-  // An OCR checkpoint is a completed extraction journey, not a structuring
-  // or release success.  Keep those terminal claims explicitly separate.
-  assert.equal(report?.acceptanceMode, 'ocr-only');
-  assert.equal(report?.releaseGateSatisfied, false);
-  assert.equal(report?.ocrProjectionVerified, true);
-  assert.equal(report?.structuredBlockCount, 0);
-  assert.equal(report?.structuringEngine, undefined);
-  assert.equal(report?.model, undefined);
-  if (options.acceptance) {
-    assert.ok(report?.ocrExecutionProof);
-    assert.equal(report.ocrExecutionProof.dmlNodeCount >= 1, true);
-  } else {
-    assert.equal(report?.ocrExecutionProof, undefined);
-  }
-  assert.equal(report?.realEnginesExercised, true);
-  assert.ok(report?.sourceKind === 'pdf' || report?.sourceKind === 'image' || report?.sourceKind === 'recording' || report?.sourceKind === 'unknown');
-  assert.equal(report?.rawOcrVisible, true);
-  assert.equal(report?.ocrResultVerified, true);
-  assert.ok(Number.isInteger(report?.rawOcrSegmentCount) && Number(report?.rawOcrSegmentCount) > 0);
-  assert.ok(Number.isInteger(report?.expectedAnchorCount) && Number(report?.expectedAnchorCount) > 0);
-  assert.equal(report?.matchedAnchorCount, report?.expectedAnchorCount);
-  assert.ok(report?.ocrDevice === 'directml' || report?.ocrDevice === 'cpu');
-  assert.equal(report?.documentDeletedAfterVerification, true);
-  if (report?.sourceSha256 !== undefined) {
-    assert.match(report.sourceSha256, /^[a-f0-9]{64}$/u);
-  }
-
-  const serialized = JSON.stringify(report);
-  assert.doesNotMatch(serialized, /[A-Za-z]:[\\/]/u);
-  assertRedactedEvidence(report);
-}
-
 export async function main(options: {
   readonly comparison?: JourneyCheckpointComparison;
 } = {}): Promise<void> {
   const journeyRun = resolvePackagedJourneyRun(process.env, workspaceRoot);
-  const acceptance: AcceptanceRun | undefined = journeyRun?.mode === 'acceptance'
+  if (!journeyRun) {
+    throw new Error('The packaged OCR journey runs in acceptance (E2E_ACCEPTANCE_RUN_ID) or baseline review (E2E_BASELINE_REVIEW_RUN_ID) mode.');
+  }
+  const acceptance: AcceptanceRun | undefined = journeyRun.mode === 'acceptance'
     ? createAcceptanceRun(process.env, 'capture-workbench', workspaceRoot)
     : undefined;
-  const review = journeyRun?.mode === 'baseline-review' ? journeyRun : undefined;
-  // Acceptance and baseline review keep the app's data in the run's own
-  // short root and take checkpoint screenshots; the local smoke does neither.
-  const isolated = journeyRun !== undefined;
+  const review = journeyRun.mode === 'baseline-review' ? journeyRun : undefined;
   const runDataVariable = 'CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT';
-  const runDataParent = isolated ? requireRunDataParent(process.env[runDataVariable], runDataVariable) : undefined;
+  const runDataParent = requireRunDataParent(process.env[runDataVariable], runDataVariable);
   const checkpointScreenshots: string[] = [];
   const comparisons = options.comparison?.outcomes ?? [];
   const expectedComparisons = comparedCheckpointNames(DESKTOP_OCR_CHECKPOINTS);
@@ -941,7 +860,6 @@ export async function main(options: {
   let runData: RunDataRoot | undefined;
 
   const observeOwnedSidecar = async (): Promise<void> => {
-    if (!isolated) return;
     const pid = launchedApp?.pid;
     const known = new Set(earlierInventories.flatMap((inventory) => inventory?.descendants.map((child) => child.pid) ?? []));
     if (pid !== undefined) known.add(pid);
@@ -953,7 +871,7 @@ export async function main(options: {
   };
 
   const observeOwnedSidecarFromExecutableSignal = async (runtimePage: Page): Promise<void> => {
-    if (!isolated || sidecarObserved) return;
+    if (sidecarObserved) return;
     const processId = await readRuntimeSidecarPid(runtimePage);
     if (processId === undefined) return;
     runtimeSidecarPid = processId;
@@ -961,7 +879,7 @@ export async function main(options: {
   };
 
   if (process.platform !== 'win32') {
-    throw new Error('Real standalone desktop OCR smoke requires Windows x64.');
+    throw new Error('Packaged desktop OCR journey requires Windows x64.');
   }
 
   const teardownMode = resolveDesktopTeardownMode(
@@ -969,7 +887,6 @@ export async function main(options: {
   );
 
   const expectedOcrDevice = resolveExpectedOcrDevice(
-    process.argv.slice(2),
     process.env.CAPTURE_REAL_DESKTOP_EXPECTED_OCR_DEVICE,
   );
   const sourceVariable = process.env.CAPTURE_REAL_DESKTOP_OCR_INPUT?.trim()
@@ -998,11 +915,6 @@ export async function main(options: {
     localModelRoot = requiredPath('CAPTURE_PDF_OCR_E2E_LOCAL_MODEL_ROOT');
   }
   await requireRegularFile(sourcePath, sourceVariable);
-  if (!isolated) {
-    const appData = requiredPath('CAPTURE_REAL_DESKTOP_APP_DATA');
-    await requireDirectory(appData, 'CAPTURE_REAL_DESKTOP_APP_DATA');
-    assertHostOwnedAppData(appData);
-  }
   await requireRegularFile(desktopExecutable, 'CAPTURE_REAL_DESKTOP_EXECUTABLE');
 
   const sourceBytes = await readFile(sourcePath);
@@ -1027,8 +939,6 @@ export async function main(options: {
   const runtimePreflight = review
     ? undefined
     : await resolveDesktopRuntimePreflight({
-        acceptance: acceptance !== undefined,
-        readStrictStagedRuntime: async () => await observe(assertStagedRuntime('release')) as { digest: string },
         readOptionalStagedRuntime: async () => await observe(assertStagedRuntime('release')) as { digest: string },
         resolveInstalledRuntime: async (sourceStagedRuntimeSha256) => {
           if (!candidateRoot || !candidateId) {
@@ -1048,13 +958,10 @@ export async function main(options: {
   const localInstalledRuntime = runtimePreflight?.localInstalledRuntime;
   const expectedRuntimeSha256 = reviewRelease?.runtimeSha256 ?? runtimePreflight?.expectedRuntimeSha256 ?? '';
   await mkdir(outputDirectory, { recursive: true });
-  if (journeyRun) {
-    await mkdir(journeyRun.artifactRoot, { recursive: true });
-  }
+  await mkdir(journeyRun.artifactRoot, { recursive: true });
 
   let cdpPort = 0;
   let webViewData: string | undefined;
-  let pickerSourcePathForCleanup = '';
   try {
     cdpPort = await reservePort();
   if (acceptance) {
@@ -1083,12 +990,10 @@ export async function main(options: {
     });
   }
   const mirrorBaseUrl = workerMirror?.baseUrl ?? reviewMirror?.baseUrl;
-  if (isolated) {
-    runData = await prepareRunDataRoot(runDataParent, runDataVariable);
-  }
+  runData = await prepareRunDataRoot(runDataParent, runDataVariable);
   const runId = randomUUID();
   webViewData = join(outputDirectory, `webview2-${runId}`);
-  if (acceptance && runData) {
+  if (acceptance) {
     const scopePath = process.env.E2E_ACCEPTANCE_SCOPE_PATH?.trim();
     const scopePaths: AcceptanceScopePaths = {
       modelPaths: [join(acceptance.artifactRoot, 'model-staging')],
@@ -1106,17 +1011,6 @@ export async function main(options: {
       await localScopeOwner.setPaths(scopePaths);
     }
   }
-  // Acceptance and baseline review exercise the user-provided file itself.
-  // The local smoke keeps its isolated copy so it cannot accidentally import
-  // or delete a user's existing library source.
-  const sourceName = isolated
-    ? sourceFixtureName
-    : `standalone-real-ocr-${runId}${extname(sourcePath) || '.bin'}`;
-  const pickerSourcePath = isolated
-    ? sourcePath
-    : join(outputDirectory, sourceName);
-  pickerSourcePathForCleanup = pickerSourcePath;
-  if (!isolated) await writeFile(pickerSourcePath, sourceBytes);
   launchedApp = await establishOwnedDesktopLaunch({
     scopeOwner: localScopeOwner,
     checkpointJournal,
@@ -1128,7 +1022,7 @@ export async function main(options: {
       env: {
         ...scrubLocalModelEnvironment(process.env),
         WEBVIEW2_USER_DATA_FOLDER: webViewData,
-        ...(runData ? runDataEnvironment(runData) : {}),
+        ...runDataEnvironment(runData),
         ...(mirrorBaseUrl ? {
           CAPTURE_SMOKE_WORKER_MIRROR_OPT_IN: '1',
           CAPTURE_SMOKE_WORKER_MIRROR_URL: mirrorBaseUrl,
@@ -1142,7 +1036,7 @@ export async function main(options: {
         } : {}),
         // A review shows the same pages acceptance does, so its screenshots
         // are the ones acceptance compares.
-        ...(isolated && sourceKind === 'pdf'
+        ...(sourceKind === 'pdf'
           ? { CAPTURE_ACCEPTANCE_PDF_PAGE_SCOPE: 'page-1' }
           : {}),
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: desktopCdpArguments(cdpPort),
@@ -1168,12 +1062,12 @@ export async function main(options: {
     observeOcrPageLifecycle(page, browser, app);
     await page.waitForLoadState('domcontentloaded');
     const viewport = await pinViewportToWindow(page);
-    await injectCheckpointPrivacyStyle(page, isolated);
+    await injectCheckpointPrivacyStyle(page);
     page.on('console', (message) => {
       if (message.type() === 'error') consoleErrors.push(message.text());
     });
     page.on('pageerror', (error) => pageErrors.push(error.message));
-    if (journeyRun?.recordVideo) {
+    if (journeyRun.recordVideo) {
       videoPath = join(journeyRun.artifactRoot, 'capture-workbench-golden-journey.webm');
       await startPackagedScreencast(page, {
         path: videoPath,
@@ -1218,7 +1112,7 @@ export async function main(options: {
         if (message.type() === 'error') consoleErrors.push(message.text());
       });
       page.on('pageerror', (error) => pageErrors.push(error.message));
-      await injectCheckpointPrivacyStyle(page, isolated);
+      await injectCheckpointPrivacyStyle(page);
     } catch (error) {
       const state = await queryPackagedUiState(cdpPort).then((value) => value?.runtimeState).catch(() => undefined);
       throw new Error(
@@ -1279,14 +1173,13 @@ export async function main(options: {
     acceptanceStage('before-runtime-ready-screenshot');
     await ocrCheckpoint(page, '01-runtime-ready');
     acceptanceStage('after-runtime-ready-screenshot');
-    await assertViewportDoesNotOverflow(page, isolated);
+    await assertViewportDoesNotOverflow(page);
     acceptanceStage('after-responsive-layout');
-    await deleteCompletedOwnedSmokeDocuments(page);
     const intake = page.getByTestId('ocr-choose-files');
     await intake.waitFor({ state: 'visible', timeout: 15_000 });
     acceptanceStage('before-native-picker');
     await nativeOpenDialogUiAutomation(
-      pickerSourcePath,
+      sourcePath,
       app.pid ?? 0,
       () => nativeClickWebViewElement(intake, app.pid ?? 0),
     );
@@ -1306,9 +1199,9 @@ export async function main(options: {
       if (message.type() === 'error') consoleErrors.push(message.text());
     });
     page.on('pageerror', (error) => pageErrors.push(error.message));
-    await injectCheckpointPrivacyStyle(page, isolated);
+    await injectCheckpointPrivacyStyle(page);
     acceptanceStage('after-picker-page-reattach');
-    const libraryProbe = await waitForImportedDocumentId(page, sourceName, 30_000);
+    const libraryProbe = await waitForImportedDocumentId(page, sourceFixtureName, 30_000);
     importedDocumentId = libraryProbe.documentId;
     acceptanceStage(`after-picker-library-exact-count-${libraryProbe.count}`);
     const queueRow = exactOcrQueueRow(page, importedDocumentId);
@@ -1323,12 +1216,11 @@ export async function main(options: {
     assert.equal(
       await uiProbe(queueRow.count(), 'OCR queue row count'),
       1,
-      'Standalone desktop smoke document row must identify exactly one document.',
+      'Packaged desktop OCR document row must identify exactly one document.',
     );
     await checkpointJournal?.begin('ocr_semantic', 'ocr-result');
     const completed = await waitForDesktopOcrCompletion(page, queueRow, 10 * 60_000, {
       documentId: importedDocumentId,
-      durableCompletion: isolated ? 'ocr-checkpoint' : 'ocr-checkpoint-or-completed',
       observeLiveness: async () => ({
         appAlive: app.exitCode === null && app.signalCode === null && app.pid !== undefined && await isProcessAlive(app.pid),
         runtimeAlive: runtimeSidecarPid !== undefined && await isProcessAlive(runtimeSidecarPid),
@@ -1347,7 +1239,7 @@ export async function main(options: {
           if (message.type() === 'error') consoleErrors.push(message.text());
         });
         page.on('pageerror', (error) => pageErrors.push(error.message));
-        await injectCheckpointPrivacyStyle(page, isolated);
+        await injectCheckpointPrivacyStyle(page);
         return attachedAgain;
       },
       exactOcrQueueRow,
@@ -1374,13 +1266,11 @@ export async function main(options: {
       if (pdfPageScope === undefined) {
         throw new Error('Packaged PDF raw capture omitted page-scope evidence.');
       }
-      if (isolated) {
-        assert.deepEqual(
-          pdfPageScope.processedPageNumbers,
-          [1],
-          'Packaged PDF acceptance run must process only page one.',
-        );
-      }
+      assert.deepEqual(
+        pdfPageScope.processedPageNumbers,
+        [1],
+        'Packaged PDF acceptance run must process only page one.',
+      );
       const visibleRawPages = uiResult.rawSegments
         .map((segment) => segment.locator.kind === 'page' ? segment.locator.page : undefined)
         .filter((pageNumber): pageNumber is number => pageNumber !== undefined);
@@ -1396,28 +1286,26 @@ export async function main(options: {
       );
     }
     const ocrVerification = assertRealOcrOnlyResult(uiResult, ocrExpectation, sourceFixtureName);
-    if (isolated) {
-      importedSourceSha256 = readImportedSourceSha256(durableLibraryDetail);
-      assert.equal(
+    importedSourceSha256 = readImportedSourceSha256(durableLibraryDetail);
+    assert.equal(
+      importedSourceSha256,
+      sourceSha256,
+      'Packaged desktop runtime imported bytes must match the supplied source digest.',
+    );
+    if (acceptance) {
+      acceptanceEvidence = {
+        ...acceptanceEvidence,
         importedSourceSha256,
-        sourceSha256,
-        'Packaged desktop runtime imported bytes must match the supplied source digest.',
-      );
-      if (acceptance) {
-        acceptanceEvidence = {
-          ...acceptanceEvidence,
-          importedSourceSha256,
-        };
-      }
-      if (sourceKind !== 'pdf' && sourceKind !== 'image') {
-        throw new Error('Installed OCR semantic evidence requires an image or PDF fixture.');
-      }
-      assertDurableOcrCheckpoint(durableLibraryDetail, {
-        sourceKind,
-        sourceSha256,
-        rawSegments: uiResult.rawSegments,
-      });
+      };
     }
+    if (sourceKind !== 'pdf' && sourceKind !== 'image') {
+      throw new Error('Installed OCR semantic evidence requires an image or PDF fixture.');
+    }
+    assertDurableOcrCheckpoint(durableLibraryDetail, {
+      sourceKind,
+      sourceSha256,
+      rawSegments: uiResult.rawSegments,
+    });
     await ocrCheckpoint(page, '03-ocr-checkpoint');
 
     const ocr = await assertDiagnosticsMatchesDurableOcr(page, durableLibraryDetail, importedDocumentId);
@@ -1481,35 +1369,16 @@ export async function main(options: {
 
     if (!(await deleteCompletedDocument(
       page,
-      sourceName,
+      sourceFixtureName,
       importedDocumentId,
       ['done'],
     ))) {
-      throw new Error('Standalone desktop smoke document was not deleted after verification.');
+      throw new Error('Packaged desktop OCR document was not deleted after verification.');
     }
     if (acceptance && !ocrExecutionProof) {
       throw new Error('OCR-only acceptance completed without an authenticated execution proof.');
     }
 
-    const report: RealDesktopSmokeEvidence = {
-      evidenceKind: 'real-standalone-tauri-ui-ocr',
-      acceptanceMode: 'ocr-only',
-      releaseGateSatisfied: false,
-      realEnginesExercised: true,
-      sourceKind,
-      rawOcrVisible: true,
-      ocrResultVerified: true,
-      ocrProjectionVerified: true,
-      rawOcrSegmentCount: ocrVerification.rawSegmentCount,
-      structuredBlockCount: 0,
-      expectedAnchorCount: ocrVerification.expectedAnchorCount,
-      matchedAnchorCount: ocrVerification.matchedAnchorCount,
-      ocrDevice: ocr.device,
-      documentDeletedAfterVerification: true,
-      sourceSha256,
-      ...(ocrExecutionProof === undefined ? {} : { ocrExecutionProof }),
-    };
-    assertRealDesktopSmokeEvidence(report, { acceptance: acceptance !== undefined });
     acceptanceEvidence = {
       acceptanceMode: 'ocr-only',
       ocrProofSucceeded: true,
@@ -1526,7 +1395,6 @@ export async function main(options: {
       },
       ...(pdfPageScope === undefined ? {} : { pdfPageScope }),
     };
-    await writeFile(evidencePath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     await ocrCheckpoint(page, '04-review-complete');
     acceptanceStatus = 'completed';
   } catch (error) {
@@ -1563,19 +1431,19 @@ export async function main(options: {
     if (page) {
       await deleteCompletedDocument(
         page,
-        sourceName,
+        sourceFixtureName,
         importedDocumentId,
         ['done', 'needs-attention', 'cancelled'],
       ).catch((error: unknown) => {
         void error;
-        process.stderr.write('Standalone desktop smoke cleanup warning.\n');
+        process.stderr.write('Packaged desktop OCR cleanup warning.\n');
       });
     }
     if (videoStarted && page) {
       const stopFailure = await stopPackagedScreencast(page);
       if (stopFailure !== undefined) acceptanceErrors.push(stopFailure);
     }
-    if (journeyRun && videoPath && videoStarted) {
+    if (videoPath && videoStarted) {
       try {
         await assertWebmArtifact(videoPath);
       } catch (error) {
@@ -1602,11 +1470,8 @@ export async function main(options: {
       webViewData,
       workerMirror: workerMirror ?? reviewMirror,
       removeRunData: async () => {
-        if (!runData) {
-          return rm(pickerSourcePath, { force: true }).then(() => true, () => false);
-        }
         // Keeping the run's data is a diagnostic: its cleanup stays unproven.
-        return keepRunData ? false : removeRunDataRoot(runData);
+        return keepRunData || !runData ? false : removeRunDataRoot(runData);
       },
       // A baseline review writes no acceptance manifest, so the reason a
       // cleanup check failed is printed as well (as the ASR journey does).
@@ -1616,13 +1481,11 @@ export async function main(options: {
       },
     });
     browser = undefined;
-    if (journeyRun) {
-      const verdict = packagedJourneyVerdict(acceptanceStatus, expectedComparisons, comparisons, packagedCleanup());
-      if (acceptanceStatus === 'completed' && verdict === 'failed') {
-        acceptanceArtifactFailure = new Error('The packaged OCR journey did not prove all screenshot comparisons and cleanup.');
-      }
-      acceptanceStatus = verdict;
+    const verdict = packagedJourneyVerdict(acceptanceStatus, expectedComparisons, comparisons, packagedCleanup());
+    if (acceptanceStatus === 'completed' && verdict === 'failed') {
+      acceptanceArtifactFailure = new Error('The packaged OCR journey did not prove all screenshot comparisons and cleanup.');
     }
+    acceptanceStatus = verdict;
     if (acceptance) {
       const artifacts = [
         ...checkpointScreenshots.map((path) => ({ path, kind: 'screenshot' as const })),
@@ -1719,37 +1582,34 @@ export async function main(options: {
     }
     if (webViewData) await rm(webViewData, { recursive: true, force: true }).catch(() => undefined);
     if (cdpPort) await waitForPortClosed(cdpPort).catch(() => undefined);
-    if (!isolated && pickerSourcePathForCleanup) await rm(pickerSourcePathForCleanup, { force: true }).catch(() => undefined);
     // A run that failed before its session started still leaves nothing behind.
     if (runData && !sessionCleanup && process.env.E2E_ACCEPTANCE_KEEP_APP_DATA !== '1') {
       await removeRunDataRoot(runData).catch(() => false);
     }
-    if (journeyRun) {
-      const cleanup = { ...packagedCleanup(), app: appClosed && sessionCleanup?.app === true };
-      const verdict = packagedJourneyVerdict(acceptanceStatus, expectedComparisons, comparisons, cleanup);
-      await writePackagedJourneyEvidence(journeyRun.artifactRoot, {
-        evidenceKind: 'packaged-real-engine-journey',
-        journey: 'ocr',
-        mode: journeyRun.mode,
-        runId: journeyRun.runId,
-        status: verdict,
-        runtimeSha256: expectedRuntimeSha256,
-        ...(candidateId === undefined ? {} : { candidateId }),
-        sourceSha256,
-        screenshots: checkpointScreenshots.map((path) => checkpointNameOf(journeyRun.artifactRoot, path)),
-        comparisons,
-        ...(observedProvenance === undefined ? {} : { provenance: observedProvenance }),
-        cleanup,
-      });
-      if (verdict === 'failed' && acceptanceStatus === 'completed') {
-        journeyVerdictFailure = new Error(
-          'The packaged OCR journey did not prove all screenshot comparisons and cleanup.',
-        );
-      }
+    const cleanup = { ...packagedCleanup(), app: appClosed && sessionCleanup?.app === true };
+    const verdict = packagedJourneyVerdict(acceptanceStatus, expectedComparisons, comparisons, cleanup);
+    await writePackagedJourneyEvidence(journeyRun.artifactRoot, {
+      evidenceKind: 'packaged-real-engine-journey',
+      journey: 'ocr',
+      mode: journeyRun.mode,
+      runId: journeyRun.runId,
+      status: verdict,
+      runtimeSha256: expectedRuntimeSha256,
+      ...(candidateId === undefined ? {} : { candidateId }),
+      sourceSha256,
+      screenshots: checkpointScreenshots.map((path) => checkpointNameOf(journeyRun.artifactRoot, path)),
+      comparisons,
+      ...(observedProvenance === undefined ? {} : { provenance: observedProvenance }),
+      cleanup,
+    });
+    if (verdict === 'failed' && acceptanceStatus === 'completed') {
+      journeyVerdictFailure = new Error(
+        'The packaged OCR journey did not prove all screenshot comparisons and cleanup.',
+      );
     }
   }
   if (journeyVerdictFailure) throw journeyVerdictFailure;
-  process.stdout.write('Real standalone desktop OCR smoke completed.\n');
+  process.stdout.write('Packaged desktop OCR journey completed.\n');
 
   function packagedCleanup() {
     return {
@@ -1764,7 +1624,7 @@ export async function main(options: {
   }
 
   async function ocrCheckpoint(checkpointPage: Page, name: DesktopOcrCheckpointName): Promise<void> {
-    await checkpointScreenshot(checkpointPage, journeyRun?.artifactRoot, checkpointScreenshots, name, options.comparison?.capture);
+    await checkpointScreenshot(checkpointPage, journeyRun.artifactRoot, checkpointScreenshots, name, options.comparison?.capture);
   }
 }
 
@@ -1788,10 +1648,8 @@ export type DesktopOcrCheckpointName =
 
 export async function assertViewportDoesNotOverflow(
   page: Page,
-  enabled: boolean,
   timeoutMs?: number,
 ): Promise<void> {
-  if (!enabled) return;
   // A packaged Tauri WebView is not a Playwright-owned browser context:
   // setViewportSize() emulates a CSS viewport and can block WebView2 instead
   // of resizing the native window. Keep the acceptance proof programmatic and
@@ -2222,23 +2080,12 @@ export function parseAuthenticatedOcrPreflight(value: unknown): AuthenticatedOcr
 }
 
 export function resolveExpectedOcrDevice(
-  arguments_: readonly string[],
   environmentValue?: string,
 ): OcrDevice | undefined {
-  const option = '--expected-ocr-device';
-  const optionIndexes = arguments_
-    .map((argument, index) => (argument === option ? index : -1))
-    .filter((index) => index >= 0);
-  if (optionIndexes.length > 1) {
-    throw new Error(`${option} may be supplied only once.`);
-  }
-  const value =
-    optionIndexes.length === 1
-      ? arguments_[optionIndexes[0] + 1]?.trim()
-      : environmentValue?.trim();
+  const value = environmentValue?.trim();
   if (value === undefined || value === '') return undefined;
   if (value !== 'directml' && value !== 'cpu') {
-    throw new Error(`${option} must be directml or cpu.`);
+    throw new Error('CAPTURE_REAL_DESKTOP_EXPECTED_OCR_DEVICE must be directml or cpu.');
   }
   return value;
 }
@@ -2248,12 +2095,8 @@ export function assertExpectedOcrDevice(
   expected: OcrDevice | undefined,
 ): void {
   if (expected !== undefined && actual !== expected) {
-    throw new Error(`Standalone desktop OCR used ${actual}; expected ${expected}.`);
+    throw new Error(`Packaged desktop OCR used ${actual}; expected ${expected}.`);
   }
-}
-
-export function isOwnedSmokeDocumentName(value: string): boolean {
-  return ownedSmokeDocumentPattern.test(value);
 }
 
 async function navigateToOcrPage(page: Page): Promise<void> {
@@ -2263,20 +2106,6 @@ async function navigateToOcrPage(page: Page): Promise<void> {
   }
   const chooseFiles = page.getByTestId('ocr-choose-files');
   await chooseFiles.waitFor({ state: 'visible', timeout: 15_000 });
-}
-
-async function deleteCompletedOwnedSmokeDocuments(page: Page): Promise<void> {
-  await navigateToHistoryPage(page);
-  const owned = await withDomEvaluation(page.getByTestId('history-row').evaluateAll((elements) => elements.map((element) => ({
-    documentId: element.getAttribute('data-document-id') ?? undefined,
-    fileName: element.querySelector('td:nth-child(2) a')?.textContent?.trim() ?? '',
-  }))), 'History cleanup row evaluation');
-  for (const entry of owned) {
-    if (isOwnedSmokeDocumentName(entry.fileName)) {
-      await deleteCompletedDocument(page, entry.fileName, entry.documentId);
-    }
-  }
-  await navigateToOcrPage(page);
 }
 
 export function exactOcrQueueRow(page: Page, documentId: string): Locator {
@@ -2311,7 +2140,7 @@ export async function waitForDesktopOcrCompletion(
       const userStatus = await withTimeout(
         currentRow.getAttribute('data-user-status'),
         probeBudget,
-        'Standalone desktop OCR status probe timed out.',
+        'Packaged desktop OCR status probe timed out.',
       );
       if (userStatus === 'done') {
         const detail = await readBoundedDetail();
@@ -2321,20 +2150,8 @@ export async function waitForDesktopOcrCompletion(
           const isOcrCheckpoint =
             detail.status === 'awaiting_confirmation'
             && detail.stage === 'awaiting_structuring';
-          const hasRaw =
-            detail.raw !== undefined
-            && detail.raw !== null
-            && typeof detail.raw === 'object'
-            && !Array.isArray(detail.raw);
-          if (recovery.durableCompletion === 'ocr-checkpoint') {
-            if (isOcrCheckpoint) return { page: currentPage, row: currentRow };
-            throw new Error('Standalone desktop OCR checkpoint did not expose awaiting_confirmation / awaiting_structuring durable state.');
-          }
-          const isCompletedWithRaw = detail.status === 'completed' && hasRaw;
-          if ((isOcrCheckpoint && hasRaw) || isCompletedWithRaw) {
-            return { page: currentPage, row: currentRow };
-          }
-          throw new Error('Standalone desktop OCR did not reach an OCR checkpoint or completed state with durable raw capture.');
+          if (isOcrCheckpoint) return { page: currentPage, row: currentRow };
+          throw new Error('Packaged desktop OCR checkpoint did not expose awaiting_confirmation / awaiting_structuring durable state.');
         }
       } else if (userStatus === 'needs-attention' || userStatus === 'cancelled') {
         const detail = await readBoundedDetail().catch((detailError: unknown) => {
@@ -2413,23 +2230,13 @@ export async function waitForDesktopOcrCompletion(
     const remaining = deadline - Date.now();
     if (remaining > 0) await delay(Math.min(250, remaining));
   }
-  throw new Error('Standalone desktop OCR did not reach completion.');
-}
-
-function assertHostOwnedAppData(appData: string): void {
-  const roaming = process.env.APPDATA;
-  if (!roaming) {
-    throw new Error('APPDATA is required to verify the Tauri host-owned app-data location.');
-  }
-  if (resolve(appData).toLowerCase() !== resolve(roaming, productIdentifier).toLowerCase()) {
-    throw new Error('CAPTURE_REAL_DESKTOP_APP_DATA must be the Tauri host-owned Capture Workbench app-data directory.');
-  }
+  throw new Error('Packaged desktop OCR did not reach completion.');
 }
 
 function requiredPath(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) {
-    throw new Error(`${name} must be set explicitly for real standalone desktop OCR smoke.`);
+    throw new Error(`${name} must be set explicitly for the packaged desktop OCR journey.`);
   }
   return resolve(value);
 }
@@ -2446,13 +2253,6 @@ async function requireRegularFile(path: string, name: string): Promise<void> {
   const metadata = await stat(path).catch(() => undefined);
   if (!metadata?.isFile()) {
     throw new Error(`${name} must be an existing regular file.`);
-  }
-}
-
-async function requireDirectory(path: string, name: string): Promise<void> {
-  const metadata = await stat(path).catch(() => undefined);
-  if (!metadata?.isDirectory()) {
-    throw new Error(`${name} must be an existing directory.`);
   }
 }
 
@@ -2628,7 +2428,7 @@ async function waitForOcrInstallOnEnginesPage(
         const errorCode = installation?.errorCode && safeDesktopDocumentErrorCodePattern.test(installation.errorCode)
           ? installation.errorCode
           : 'unknown';
-        // Both codes replace the former filesystem failure, which the smoke
+        // Both codes replace the former filesystem failure, which the journey
         // retried once; a timeout is as transient as a disk error.
         if (status === 'failed' && RETRIED_INSTALLATION_CODES.has(errorCode) && transientRetryCount < 1) {
           transientRetryCount += 1;
@@ -2809,11 +2609,11 @@ export async function waitForImportedDocumentId(
       ));
       if (matches.length === 0) return undefined;
       if (matches.length !== 1) {
-        throw new Error('Standalone desktop smoke filename must identify exactly one document.');
+        throw new Error('Packaged desktop OCR filename must identify exactly one document.');
       }
       const documentId = matches[0].documentId;
       if (typeof documentId !== 'string' || !documentId.trim()) {
-        throw new Error('Standalone desktop smoke document omitted its document identity.');
+        throw new Error('Packaged desktop OCR document omitted its document identity.');
       }
       return { count: records.length, documentId };
     },

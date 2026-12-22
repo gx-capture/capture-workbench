@@ -71,7 +71,7 @@ import {
 import {
   readLocalInstalledRuntimeProvenance,
   resolveLocalInstalledRuntimeIdentity,
-} from './real-desktop-ocr-smoke.ts';
+} from './real-desktop-ocr-journey.ts';
 import {
   attachToLaunchedDesktop,
   checkpointScreenshot,
@@ -364,7 +364,7 @@ export async function main(options: {
     const attach = async (attached: { readonly browser: CdpBrowser; readonly page: Page }): Promise<Page> => {
       browserClients.push(attached.browser);
       page = attached.page;
-      await injectCheckpointPrivacyStyle(page, true);
+      await injectCheckpointPrivacyStyle(page);
       return page;
     };
     try {
