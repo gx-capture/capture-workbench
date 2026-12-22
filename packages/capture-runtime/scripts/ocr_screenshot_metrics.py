@@ -1,7 +1,7 @@
 """Count first, then pool denominators across images. Undefined rates are null."""
 
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import pairwise
 
 from ocr_screenshot_geometry import bounds, iou, match
@@ -152,6 +152,25 @@ def line_counts(truth, regions, threshold, *, include_ruby=False):
     )
 
 
+def page_counts(expected_texts, images):
+    page_errors = page_length = multiset_errors = 0
+    for text, image in zip(expected_texts, images, strict=True):
+        expected = graphemes(compact(text))
+        actual = graphemes(compact("".join(r["text"] for r in image["regions"])))
+        page_length += len(expected)
+        page_errors += distance(expected, actual)[0]
+        expected_counts = Counter(expected)
+        actual_counts = Counter(actual)
+        multiset_errors += sum((expected_counts - actual_counts).values()) + sum(
+            (actual_counts - expected_counts).values()
+        )
+    return dict(
+        page_errors=page_errors,
+        page_length=page_length,
+        multiset_errors=multiset_errors,
+    )
+
+
 def ratio(a, b):
     return a / b if b else None
 
@@ -162,6 +181,12 @@ def metrics(c):
             c,
             mean_accuracy=ratio(c["accuracy_sum"], c["scored"]),
             concordance=ratio(c["concordant"], c["eligible"]),
+        )
+    if "matched" not in c:
+        return dict(
+            c,
+            page_cer=ratio(c["page_errors"], c["page_length"]),
+            multiset_cer=ratio(c["multiset_errors"], c["page_length"]),
         )
     m = c["matched"]
     return dict(

@@ -6,7 +6,7 @@ from math import ceil
 from statistics import median
 
 from ocr_screenshot_geometry import replay
-from ocr_screenshot_metrics import line_counts, metrics, spans
+from ocr_screenshot_metrics import line_counts, metrics, page_counts, spans
 from ocr_screenshot_runner import CANDIDATES
 from ocr_screenshot_synthesis import SIZES
 from ocr_screenshot_vertical import TEMPLATES as VERTICAL_TEMPLATES
@@ -16,9 +16,9 @@ DIMENSIONS = {
     "template": (*SIZES, *VERTICAL_TEMPLATES),
     "theme": ("light", "dark", "dim"),
     "scale": (1, 2),
-    # Vertical cases only. Horizontal cases have no writing field, so this
-    # group is the place a vertical regression stays visible.
-    "writing": ("vertical",),
+    # Vertical and handwritten cases only. Horizontal printed cases have no
+    # writing field, so these groups keep regressions in those scripts visible.
+    "writing": ("vertical", "handwritten"),
 }
 
 
@@ -52,6 +52,8 @@ def score_text(case, truth, images):
         text = "".join(r["text"] for im in images for r in im["regions"])
         counts, hits = spans(case["spans"], text)
         return {"spans": counts}, hits
+    if case["kind"] == "page":
+        return {"page": page_counts(case["text"], images)}, []
     if len(images) != 1 or images[0]["sha256"] != truth["sha256"]:
         raise ValueError("Truth mismatch")
     regions = images[0]["regions"]
@@ -76,6 +78,9 @@ def rank(row):
     if "spans" in row:
         value = row["spans"]["mean_accuracy"]
         return None if value is None else (value, row["spans"]["concordance"] or 0)
+    if "page" in row:
+        value = row["page"]["page_cer"]
+        return None if value is None else -value
     m = row["0.5"]
     return (1 if m["f1"] is None else m["f1"], -(m["page_cer"] or 0))
 
@@ -188,10 +193,10 @@ def markdown(report):
     lines = [
         "# OCR evaluation",
         "",
-        "| Candidate | Group | Truth / IoU | F1 | Page CER | Coverage | Inverted |"
+        "| Candidate | Group | Truth / IoU | F1 | Page CER | Multiset CER | Coverage | Inverted |"
         " Interruptions | Extra switches | Span accuracy | Concordance |"
         " Replaced | Unboxed | Parse failures |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for name, groups_data in report["summary"].items():
         for group, data in groups_data.items():
@@ -201,6 +206,7 @@ def markdown(report):
                     for f in (
                         "f1",
                         "page_cer",
+                        "multiset_cer",
                         "coverage",
                         "inversion_rate",
                         "interruptions",
