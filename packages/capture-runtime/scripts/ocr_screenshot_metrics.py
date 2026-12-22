@@ -6,6 +6,9 @@ from itertools import pairwise
 
 from ocr_screenshot_geometry import bounds, iou, match
 
+# A recognised edge can sit a couple of pixels outside the painted graphic.
+GRAPHIC_EDGE_SLOP = 2
+
 
 def graphemes(text):
     text = unicodedata.normalize("NFC", text)
@@ -101,18 +104,54 @@ def order(lines, pairs, matched):
 
 
 def counted_indices(lines, include_ruby):
-    """Primary scores omit ruby. The vertical reader does not transcribe it."""
-    if include_ruby:
-        return list(range(len(lines)))
-    return [i for i, line in enumerate(lines) if line.get("role") != "ruby"]
+    """Omit ruby unless asked, and always omit monograms (avatar letters)."""
+    skip = {"monogram"} if include_ruby else {"ruby", "monogram"}
+    return [i for i, line in enumerate(lines) if line.get("role") not in skip]
 
 
-def ruby_hits(lines, boxes, indices, threshold, used):
-    ruby = [i for i, line in enumerate(lines) if line.get("role") == "ruby"]
-    if not ruby:
+def _role_hits(lines, detected, threshold, used, role):
+    chosen = [line["box"] for line in lines if line.get("role") == role]
+    if not chosen:
         return set()
-    found = match([lines[i]["box"] for i in ruby], [boxes[j] for j in indices], threshold)
-    return {indices[j] for j in found.values()} - used
+    found = match(chosen, [box for _index, box in detected], threshold)
+    return {detected[j][0] for j in found.values()} - used
+
+
+def _absorbed(lines, detected, threshold, used, include_ruby):
+    """Readings of text nobody needs: neither found nor extra, and not a graphic."""
+    ruby = set() if include_ruby else _role_hits(lines, detected, threshold, used, "ruby")
+    letters = [line for line in lines if line.get("role") == "monogram"]
+    # One small letter: a box a few pixels larger already misses the overlap
+    # threshold, so where the reading stands decides.
+    on_letter = {index for index, box in detected if _in_boxes(_center(box), letters)}
+    return ruby | (on_letter - used)
+
+
+def _center(box):
+    return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+
+
+def _in_boxes(center, items):
+    x, y = center
+    slop = GRAPHIC_EDGE_SLOP
+    for item in items:
+        left, top, right, bottom = item["box"]
+        wide = left - slop <= x < right + slop
+        high = top - slop <= y < bottom + slop
+        if wide and high:
+            return True
+    return False
+
+
+def _graphic_counts(boxes, regions, skip, graphics):
+    """Unmatched lines whose centre sits in a graphic. They stay in ``extra``."""
+    lines = characters = 0
+    for index, box in enumerate(boxes):
+        if box is None or index in skip or not _in_boxes(_center(box), graphics):
+            continue
+        lines += 1
+        characters += len(graphemes(regions[index]["text"]))
+    return lines, characters
 
 
 def line_counts(truth, regions, threshold, *, include_ruby=False):
@@ -125,11 +164,11 @@ def line_counts(truth, regions, threshold, *, include_ruby=False):
         (j for j, b in enumerate(boxes) if b is not None),
         key=lambda j: regions[j].get("source_index", j),
     )
-    detected = [boxes[j] for j in indices]
-    assignment = match(targets, detected, threshold)
+    detected = [(j, boxes[j]) for j in indices]
+    assignment = match(targets, [box for _index, box in detected], threshold)
     matched = {keep[i]: indices[j] for i, j in assignment.items()}
     used = set(matched.values())
-    absorbed = set() if include_ruby else ruby_hits(lines, boxes, indices, threshold, used)
+    absorbed = _absorbed(lines, detected, threshold, used, include_ruby)
     counts = order(lines, truth["pairs"], matched)
     total = errors = 0
     for i, j in matched.items():
@@ -139,7 +178,7 @@ def line_counts(truth, regions, threshold, *, include_ruby=False):
     chosen = [lines[i] for i in keep]
     page = compact("".join(line["text"] for line in chosen))
     actual = compact("".join(r["text"] for r in regions))
-    return dict(
+    result = dict(
         counts,
         matched=len(matched),
         extra=len(boxes) - len(matched) - len(absorbed),
@@ -150,6 +189,14 @@ def line_counts(truth, regions, threshold, *, include_ruby=False):
         page_errors=distance(page, actual)[0],
         page_length=len(page),
     )
+    if "graphics" in truth:
+        graphic_lines, graphic_characters = _graphic_counts(
+            boxes, regions, used | absorbed, truth["graphics"]
+        )
+        result["graphic_lines"] = graphic_lines
+        result["graphic_characters"] = graphic_characters
+        result["graphic_boxes"] = len(truth["graphics"])
+    return result
 
 
 def page_counts(expected_texts, images):
@@ -189,7 +236,7 @@ def metrics(c):
             multiset_cer=ratio(c["multiset_errors"], c["page_length"]),
         )
     m = c["matched"]
-    return dict(
+    result = dict(
         c,
         precision=ratio(m, m + c["extra"]),
         recall=ratio(m, m + c["missed"]),
@@ -200,3 +247,6 @@ def metrics(c):
         coverage=ratio(c["covered"], c["required"]),
         inversion_rate=ratio(c["inverted"], c["covered"]),
     )
+    if "graphic_lines" in c:
+        result["graphic_line_share"] = ratio(c["graphic_lines"], c["graphic_boxes"])
+    return result

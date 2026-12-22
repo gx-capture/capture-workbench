@@ -8,6 +8,7 @@ from itertools import pairwise, product
 from pathlib import Path
 
 from ocr_screenshot_vertical import add_vertical_cases
+from ocr_screenshot_whole_screen import add_whole_screen_cases
 from PIL import Image, ImageDraw, ImageFont
 
 LANGUAGES = {
@@ -380,4 +381,5 @@ def synthesize(out, seed, quick):
     # horizontal page owns Random(seed); that generator is not shared, and
     # these pages do not draw from it.
     add_vertical_cases(out, seed, found, cases)
+    add_whole_screen_cases(out, seed, found, cases, quick)
     (out / "cases.json").write_text(json.dumps({"cases": cases}, indent=2), encoding="utf8")
