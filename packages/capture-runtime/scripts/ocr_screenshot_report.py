@@ -10,10 +10,11 @@ from ocr_screenshot_metrics import line_counts, metrics, page_counts, spans
 from ocr_screenshot_runner import CANDIDATES
 from ocr_screenshot_synthesis import SIZES
 from ocr_screenshot_vertical import TEMPLATES as VERTICAL_TEMPLATES
+from ocr_screenshot_whole_screen import TEMPLATES as WHOLE_SCREEN_TEMPLATES
 
 DIMENSIONS = {
     "language": ("zh-Hant", "en", "ja"),
-    "template": (*SIZES, *VERTICAL_TEMPLATES),
+    "template": (*SIZES, *VERTICAL_TEMPLATES, *WHOLE_SCREEN_TEMPLATES),
     "theme": ("light", "dark", "dim"),
     "scale": (1, 2),
     # Vertical and handwritten cases only. Horizontal printed cases have no
@@ -264,7 +265,44 @@ def markdown(report):
         ]
     )
     lines.extend(f"| {name} | {count} |" for name, count in block["read"].items())
+    lines.extend(graphic_section(report))
     return "\n".join(lines) + "\n"
+
+
+def _graphic_cells(name, label, block):
+    rows = []
+    for key, counts in block.items():
+        if not isinstance(counts, dict) or "graphic_lines" not in counts:
+            continue
+        share = counts["graphic_line_share"]
+        shown = "n/a" if share is None else f"{share:.4g}"
+        rows.append(
+            f"| {name} | {label} | {key} | {counts['graphic_lines']} | "
+            f"{counts['graphic_characters']} | {shown} |"
+        )
+    return rows
+
+
+def graphic_section(report):
+    """Per case and per summary group. Pages without graphics add no row."""
+    lines = [
+        "",
+        "## Lines from graphics",
+        "",
+        "| Candidate | Case or group | Truth / IoU | Graphic lines | Graphic characters |"
+        " Share of graphics |",
+        "|---|---|---|---|---|---|",
+    ]
+    body = []
+    for case_id, candidates in report["cases"].items():
+        for name, row in candidates.items():
+            body.extend(_graphic_cells(name, case_id, row))
+    for name, groups_data in report["summary"].items():
+        for group, data in groups_data.items():
+            body.extend(_graphic_cells(name, group, data))
+    if not body:
+        body.append("| — | — | — | n/a | n/a | n/a |")
+    return lines + body
 
 
 def score_cases(args, cases):

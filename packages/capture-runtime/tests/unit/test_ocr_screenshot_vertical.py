@@ -147,7 +147,8 @@ def test_vertical_pages_keep_existing_cases_and_score_order(tmp_path, monkeypatc
     _fonts(tmp_path, ("arial.ttf", "msjh.ttc", "YuGothR.ttc"), monkeypatch)
     synthesis.synthesize(tmp_path, 578, True)
     cases = report.read(tmp_path / "cases.json")["cases"]
-    assert [case["id"] for case in cases] == [*_horizontal_ids(), *_IDS]
+    ids = [case["id"] for case in cases]
+    assert ids[: len(_horizontal_ids()) + len(_IDS)] == [*_horizontal_ids(), *_IDS]
     document = next(case for case in cases if case["id"] == "en-document-light-1-1")
     assert "writing" not in document
     document_truth = report.read(tmp_path / document["truth"])
