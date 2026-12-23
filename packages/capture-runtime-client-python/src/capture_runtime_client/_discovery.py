@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -97,6 +98,64 @@ def discover(
         contract_index=index,
         contract_bundle=bundle,
     )
+
+
+class _DiscoveryAttempt:
+    def __init__(self) -> None:
+        self._thread_id = threading.get_ident()
+        self.finished = threading.Event()
+        self.error: Exception | None = None
+
+    def wait(self) -> None:
+        """Wait for the thread that runs this attempt; raise the error it ended with."""
+        if self._thread_id == threading.get_ident():
+            raise CaptureRuntimeProtocolError("Capture Runtime contract discovery re-entered.")
+        self.finished.wait()
+        if self.error is not None:
+            raise self.error
+
+
+class SharedDiscovery:
+    """Keep one client's discovery and run it once for all threads that need it.
+
+    Calls that find a discovery running wait for it and share its result or its
+    failure: were each of them to try again, a runtime that is still starting
+    would get the failed requests once more per waiting call. A call made after
+    the failure tries again. The lock is never held during a request.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._discovery: RuntimeDiscovery | None = None
+        self._running: _DiscoveryAttempt | None = None
+
+    def get(self, run: Callable[[], RuntimeDiscovery]) -> RuntimeDiscovery:
+        """Return the kept discovery, the one another thread is running, or that of ``run``."""
+        while self._discovery is None:
+            attempt = _DiscoveryAttempt()
+            try:
+                running = self._join_or_start(attempt)
+                # Another thread may have finished just before this attempt started.
+                if running is attempt and self._discovery is None:
+                    self._discovery = run()
+            except Exception as error:
+                attempt.error = error
+                raise
+            finally:
+                # An interrupt leaves no error to share, so a waiting call takes over.
+                with self._lock:
+                    if self._running is attempt:
+                        self._running = None
+                attempt.finished.set()
+            if running is not attempt:
+                running.wait()
+        return self._discovery
+
+    def _join_or_start(self, attempt: _DiscoveryAttempt) -> _DiscoveryAttempt:
+        with self._lock:
+            if self._running is None:
+                self._running = attempt
+            return self._running
 
 
 _RUNTIME_VERSION_RE = re.compile(r"([0-9]+)\.([0-9]+)\.[0-9]+")
@@ -368,6 +427,7 @@ def validate_contract_bundle(bundle: Any, digest: str) -> str:
 
 __all__ = [
     "RuntimeDiscovery",
+    "SharedDiscovery",
     "assert_compatible",
     "assert_compatible_payload",
     "discover",
