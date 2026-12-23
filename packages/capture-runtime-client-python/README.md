@@ -15,6 +15,26 @@ out. A recording whose speech recognition ran out of memory fails with
 again can succeed. A failure the same input repeats, or whose cause the runtime cannot tell,
 reports false, so a host that resends on `retryable` does not loop.
 
+## Sharing one client between threads
+
+Several threads may share one `CaptureRuntimeClient`. Before its first request
+below `/v2/` other than readiness, the client discovers and checks the
+runtime's contract:
+
+- threads that need it at the same time wait for one discovery and share its
+  result, and none of their requests goes out before the check succeeded;
+- if the discovery fails, every waiting call raises that same error, without
+  trying again on its own; the next call starts a new discovery. An interrupt
+  is not shared: a waiting call takes the discovery over;
+- only the discovery makes other calls wait. `handshake()`, uploads, event
+  streams and slow requests hold up no other thread;
+- `close()` does not wait either: calls still running in other threads fail,
+  so close the client when they are done.
+
+A custom transport must accept requests from several threads, and must not call
+the client from inside a discovery request; that is reported as `re-entered`.
+Read one `capture_events` iterator from one thread at a time.
+
 ## Speech recognition on the GPU
 
 A recording upload may set `require_speech_recognition_gpu=True` (on

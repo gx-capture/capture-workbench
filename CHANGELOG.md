@@ -40,6 +40,15 @@ runtime, package lock, Python host, desktop host, and browser host versions.
 - The OCR worker archive changes, so an update from 0.15.0 downloads it again.
   The OCR model files and the vertical reader's files stay the same.
 
+### Python client
+
+- One `CaptureRuntimeClient` can be shared by several threads (#653). Threads
+  that need the contract discovery at the same time wait for one discovery and
+  share its result or its failure. Before, one call failed with "contract
+  discovery re-entered", or sent its request before the contract was checked.
+  A custom transport that calls a `/v2/` method of the client from inside a
+  discovery request now gets the `re-entered` error too.
+
 ## 0.15.0
 
 A minor release that changes the contract: an application update reuses

@@ -23,6 +23,7 @@ from ._capture_recovery import (
 )
 from ._discovery import (
     RuntimeDiscovery,
+    SharedDiscovery,
     assert_compatible,
     assert_compatible_payload,
     validate_contract_bundle,
@@ -154,28 +155,24 @@ class CaptureRuntimeClient:
         )
         self._max_retries = max_retries
         self._retry_backoff_seconds = retry_backoff_seconds
-        self._discovery: RuntimeDiscovery | None = None
-        self._discovering = False
+        self._shared_discovery = SharedDiscovery()
 
     def handshake(self) -> RuntimeReady:
         """Read ``/v2/health/ready`` and check the runtime's API and contract identity."""
         return handshake_runtime(self._request)
 
     def discover(self) -> RuntimeDiscovery:
-        """Discover and verify the runtime contract set once, then reuse the cached result."""
-        if self._discovery is not None:
-            return self._discovery
-        if self._discovering:
-            raise CaptureRuntimeProtocolError("Capture Runtime contract discovery re-entered.")
-        self._discovering = True
-        try:
-            self._discovery = discover_runtime(
+        """Discover and verify the runtime contract set once, then reuse the cached result.
+
+        Threads that need it at the same time wait for one discovery and share its
+        result or its failure; the next call after a failure tries again.
+        """
+        return self._shared_discovery.get(
+            lambda: discover_runtime(
                 self._request,
                 allowed_contract_set_sha256=self._allowed_contract_set_sha256,
             )
-            return self._discovery
-        finally:
-            self._discovering = False
+        )
 
     def get_requirements(self) -> RuntimeRequirements:
         """List the runtime requirements (OCR, Whisper, Ollama) and their install status."""
@@ -364,7 +361,7 @@ class CaptureRuntimeClient:
 
     def _send_chunks(self, ingestion: Ingestion, content: bytes) -> Ingestion:
         """Send ``content`` from the ingestion's next offset in readiness-sized chunks."""
-        capabilities = self._ensure_discovered().ready.capabilities
+        capabilities = self.discover().ready.capabilities
         chunk_size = min(1024 * 1024, capabilities.max_chunk_bytes)
         for offset in range(ingestion.next_offset, len(content), chunk_size):
             chunk = content[offset : offset + chunk_size]
@@ -580,7 +577,7 @@ class CaptureRuntimeClient:
         """
         if max_reconnects < 0:
             raise ValueError("max_reconnects must be non-negative")
-        self._ensure_discovered()
+        self.discover()
         previous = int(last_event_id) if last_event_id is not None else -1
         reconnects = 0
         while True:
@@ -731,16 +728,9 @@ class CaptureRuntimeClient:
         self.close()
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        if path.startswith("/v2/") and path != "/v2/health/ready" and not self._discovering:
-            self._ensure_discovered()
+        if path.startswith("/v2/") and path != "/v2/health/ready":
+            self.discover()
         return self._retry_policy.request(self._transport, method, path, **kwargs)
-
-    def _ensure_discovered(self) -> RuntimeDiscovery:
-        if self._discovery is not None:
-            return self._discovery
-        if self._discovering:
-            raise CaptureRuntimeProtocolError("Capture Runtime contract discovery re-entered.")
-        return self.discover()
 
     @staticmethod
     def _decode_capture_operation(
