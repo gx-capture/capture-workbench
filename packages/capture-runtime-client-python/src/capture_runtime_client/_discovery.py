@@ -143,10 +143,7 @@ class SharedDiscovery:
                 raise
             finally:
                 # An interrupt leaves no error to share, so a waiting call takes over.
-                with self._lock:
-                    if self._running is attempt:
-                        self._running = None
-                attempt.finished.set()
+                self._end(attempt)
             if running is not attempt:
                 running.wait()
         return self._discovery
@@ -156,6 +153,12 @@ class SharedDiscovery:
             if self._running is None:
                 self._running = attempt
             return self._running
+
+    def _end(self, attempt: _DiscoveryAttempt) -> None:
+        with self._lock:
+            if self._running is attempt:
+                self._running = None
+        attempt.finished.set()
 
 
 _RUNTIME_VERSION_RE = re.compile(r"([0-9]+)\.([0-9]+)\.[0-9]+")
