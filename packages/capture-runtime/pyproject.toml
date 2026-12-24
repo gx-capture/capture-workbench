@@ -22,8 +22,8 @@ dependencies = [
 [project.optional-dependencies]
 ocr = [
   "onnxruntime-directml==1.24.4; sys_platform == 'win32'",
-  "paddleocr==3.7.0",
-  "paddlex[ocr-core]==3.7.1",
+  "paddleocr==3.8.0",
+  "paddlex[ocr-core]==3.8.0",
   "pillow>=11.0.0,<13.0.0",
   "pypdfium2>=5.0.0,<6.0.0",
   "pyyaml>=6.0.0,<7.0.0",

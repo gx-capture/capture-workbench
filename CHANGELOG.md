@@ -37,6 +37,9 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   another check of the new pipeline fails, or when its DirectML evidence is
   rejected, the execution profiles are ended once and deleted, and the worker
   reports that failure instead of a failed cleanup.
+- PaddleOCR and PaddleX move from 3.7.0 and 3.7.1 to 3.8.0 (#656). The models
+  stay the same, and so do the recognized text, positions, confidence and reading
+  order.
 - The OCR worker archive changes, so an update from 0.15.0 downloads it again.
   The OCR model files and the vertical reader's files stay the same.
 

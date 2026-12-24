@@ -120,7 +120,7 @@ def _png_dimensions(image_png: bytes) -> tuple[int, int] | tuple[None, None]:
 
 
 class OnnxOcrAdapter:
-    """PaddleOCR 3.7 DML-first session with no separate CPU-only retry."""
+    """PaddleOCR DML-first session with no separate CPU-only retry."""
 
     def __init__(
         self,

@@ -34,7 +34,7 @@ from capture_runtime.worker_probe import EngineRuntimeUnavailableError
 def _default_paddle_pipeline(**kwargs: Any) -> Any:
     """Create PaddleOCR without mutating ONNX Runtime's process-global module.
 
-    PaddleX 3.7 constructs ``InferenceSession`` internally and does not expose
+    PaddleX constructs ``InferenceSession`` internally and does not expose
     ORT's constructor fallback kwarg through ``engine_config``.  The factory
     therefore leaves the vendor modules untouched; the evidence adapter
     validates every returned session's provider identity before inference and

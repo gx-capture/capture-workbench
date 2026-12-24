@@ -171,7 +171,7 @@ def _session_graph_assignments(session: Any) -> list[Any] | None:
         session_assignments = get_assignments()
     except Exception as error:
         if _is_ort_graph_assignment_unavailable(error):
-            # PaddleX 3.7 cannot set ORT's internal graph assignment recording
+            # PaddleX cannot set ORT's internal graph assignment recording
             # option through its public engine_config.  In that supported case,
             # use the already-configured execution profile.  This is
             # deliberately a selection fallback only: the profile parser
