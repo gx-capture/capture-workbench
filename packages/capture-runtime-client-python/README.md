@@ -7,6 +7,8 @@ redacted common errors. Generated Pydantic models are private SDK build input;
 consumers import them from `capture_runtime_client`, never from a generated
 contracts package.
 
+Supported Python versions: 3.12 to 3.15.
+
 A failed capture's `error.retryable` is true only when trying the same capture
 again, without changing its input or the environment, may succeed: the cause
 is transient by nature, such as an interrupted capture or a worker that timed

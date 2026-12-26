@@ -568,7 +568,7 @@ export async function runPythonCandidateIndexHttpSmoke(input: {
       'authors = ["Capture Workbench <capture@example.invalid>"]',
       '',
       '[tool.poetry.dependencies]',
-      'python = ">=3.12,<3.15"',
+      'python = ">=3.12,<3.16"',
       `${PROJECT} = { version = "${input.version}", source = "capture-candidate" }`,
       '',
       '[[tool.poetry.source]]',

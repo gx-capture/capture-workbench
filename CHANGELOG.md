@@ -48,6 +48,8 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   discovery re-entered", or sent its request before the contract was checked.
   A custom transport that calls a `/v2/` method of the client from inside a
   discovery request now gets the `re-entered` error too.
+- The client supports Python 3.15 (#658): the package accepts Python 3.12 up to
+  3.15, and its tests also run on 3.15. The runtime itself stays on 3.13.
 
 ## 0.15.0
 
