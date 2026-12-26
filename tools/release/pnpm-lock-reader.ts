@@ -6,6 +6,23 @@ interface LockEntry {
   dependencies: readonly [string, string][];
 }
 
+/**
+ * The workspace's own lock file. When packageManager names pnpm 12 or later,
+ * pnpm writes a first document about its own version before it, with importers,
+ * packages and snapshots sections of the same names.
+ */
+function workspaceDocument(lock: string): string {
+  const documents = lock.split(/^---\r?\n/mu);
+  if (documents.length === 1) return lock;
+  const [beforeFirst, , workspace] = documents;
+  if (beforeFirst !== '' || documents.length !== 3) {
+    throw new Error(
+      'Expected at most one package-manager document before the workspace document in pnpm-lock.yaml.',
+    );
+  }
+  return workspace;
+}
+
 function unquoteYamlKey(value: string): string {
   const trimmed = value.trim();
   if (
@@ -184,7 +201,9 @@ export function readPnpmLock(
   root: string,
   sourcePath: string,
 ): { specifiers: string[]; resolved: string[] } {
-  const lock = readFileSync(resolve(root, sourcePath), 'utf8');
+  const lock = workspaceDocument(
+    readFileSync(resolve(root, sourcePath), 'utf8'),
+  );
   assertPnpmLockGraphClosed(lock, sourcePath);
   const specifiers = [
     ...lock.matchAll(

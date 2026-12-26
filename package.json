@@ -3,10 +3,10 @@
   "version": "0.0.0",
   "type": "module",
   "license": "MIT",
-  "packageManager": "pnpm@12.8.2",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=26.15.1",
-    "pnpm": "12.8.2"
+    "pnpm": "12.31.0"
   },
   "scripts": {
     "dev": "pnpm nx run capture-workbench-desktop:dev-product",
