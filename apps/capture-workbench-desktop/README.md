@@ -107,7 +107,7 @@ staging and the worker mirror:
 $env:CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT = 'C:\short-run-root'
 $env:CAPTURE_REAL_DESKTOP_OCR_PDF = 'C:\private\scan.pdf'
 $env:CAPTURE_REAL_DESKTOP_ASR_RECORDING = 'C:\private\excerpt.m4a'
-corepack pnpm nx run capture-workbench-desktop:review-packaged-real-screenshots
+pnpm nx run capture-workbench-desktop:review-packaged-real-screenshots
 ```
 
 `--journey ocr` or `--journey asr` after the target runs one journey. Its run ID is
@@ -150,8 +150,8 @@ node apps/capture-workbench-desktop/scripts/stage-runtime.ts `
   --artifact <candidate>\runtime\capture-runtime-x86_64-pc-windows-msvc.exe `
   --manifest <candidate>\runtime\capture-runtime-manifest.json `
   --schema <candidate>\runtime\capture-document-v2.schema.json --source release
-corepack pnpm nx run capture-workbench-desktop:build-nsis-acceptance
-corepack pnpm nx run capture-workbench-desktop:build-acceptance
+pnpm nx run capture-workbench-desktop:build-nsis-acceptance
+pnpm nx run capture-workbench-desktop:build-acceptance
 $env:CAPTURE_RUNTIME_CANDIDATE_ROOT = '<candidate>'
 $env:CAPTURE_RUNTIME_CANDIDATE_ID = '<candidate id>'
 $env:CAPTURE_REAL_DESKTOP_INSTALLER_PROVENANCE = '<folder build-nsis-acceptance printed>\capture-workbench-acceptance-nsis.provenance.json'
@@ -162,7 +162,7 @@ $env:CAPTURE_REAL_DESKTOP_EXPECTED_OCR_DEVICE = 'directml'
 $env:CAPTURE_REAL_DESKTOP_OCR_PDF = 'C:\private\scan.pdf'
 node apps/capture-workbench-desktop/scripts/diagnostic-desktop-ocr.ts
 $env:CAPTURE_REAL_DESKTOP_ASR_RECORDING = 'C:\private\excerpt.m4a'
-corepack pnpm nx run capture-workbench-desktop:acceptance-packaged-real-asr
+pnpm nx run capture-workbench-desktop:acceptance-packaged-real-asr
 ```
 
 The OCR run uses the script, not the `diagnostic-desktop-ocr` target, whose
@@ -173,18 +173,18 @@ authenticates the packaged runtime against it. Each journey writes
 under `output/playwright/capture-workbench/<run>`. OCR also writes the
 acceptance manifest there.
 
-Run `corepack pnpm dev` for the product lane. It generates and stages release
-runtime assets before Tauri starts. `corepack pnpm dev:deterministic` remains a
+Run `pnpm dev` for the product lane. It generates and stages release
+runtime assets before Tauri starts. `pnpm dev:deterministic` remains a
 diagnostic-only test lane and never proves real engines or Ollama.
 
 ## Native checks
 
 ```powershell
-corepack pnpm nx run capture-workbench-desktop:cargo-fmt-check
-corepack pnpm nx run capture-workbench-desktop:cargo-check
-corepack pnpm nx run capture-workbench-desktop:cargo-test
-corepack pnpm nx run capture-workbench-desktop:test-deterministic-runtime
-corepack pnpm nx run capture-workbench-desktop:test-scripts
+pnpm nx run capture-workbench-desktop:cargo-fmt-check
+pnpm nx run capture-workbench-desktop:cargo-check
+pnpm nx run capture-workbench-desktop:cargo-test
+pnpm nx run capture-workbench-desktop:test-deterministic-runtime
+pnpm nx run capture-workbench-desktop:test-scripts
 ```
 
 `cargo-check` and `cargo-test` first run `stage-deterministic-runtime` and point
@@ -204,7 +204,7 @@ node apps/capture-workbench-desktop/scripts/stage-runtime.ts `
   --manifest <capture-runtime-manifest.json> `
   --schema <capture-document-v2.schema.json> `
   --source release
-corepack pnpm nx run capture-workbench-desktop:build-nsis
+pnpm nx run capture-workbench-desktop:build-nsis
 ```
 
 The ordinary `build` target compiles the Tauri app with `--no-bundle`.
@@ -252,7 +252,7 @@ installs `structuring-runtime` system-wide with `winget`:
 ```powershell
 $env:CAPTURE_REAL_SMOKE_PDF = 'C:\path\to\user-provided.pdf'
 $env:CAPTURE_REAL_SMOKE_APP_DATA = 'C:\prepared\Capture Workbench app-data'
-corepack pnpm nx run capture-workbench-desktop:smoke-real-ollama
+pnpm nx run capture-workbench-desktop:smoke-real-ollama
 ```
 
 For a build that is not published yet, set
@@ -278,7 +278,7 @@ $env:CAPTURE_REAL_MEDIA_PDF = 'C:\path\to\scanned.pdf'
 $env:CAPTURE_REAL_MEDIA_IMAGE = 'C:\path\to\scan.png'
 $env:CAPTURE_REAL_MEDIA_AUDIO = 'C:\path\to\listening.mp3'
 $env:CAPTURE_REAL_MEDIA_APP_DATA = 'C:\prepared\Capture Workbench app-data'
-corepack pnpm nx run capture-workbench-desktop:smoke-real-media
+pnpm nx run capture-workbench-desktop:smoke-real-media
 ```
 
 For a build that is not published yet, set
@@ -310,8 +310,8 @@ structuring, edit/export/restore, and restart persistence), run the dev-server
 smoke (`apps/capture-workbench-e2e/src/real-engines.spec.ts`):
 
 ```powershell
-corepack pnpm nx run capture-workbench-e2e:smoke-real-engines-installation
-corepack pnpm nx run capture-workbench-e2e:smoke-real-engines-execution
+pnpm nx run capture-workbench-e2e:smoke-real-engines-installation
+pnpm nx run capture-workbench-e2e:smoke-real-engines-execution
 ```
 
 `smoke-real-media` forces the `cuda` pack and checks TEA-ASR 1.1 on CUDA;
@@ -349,7 +349,7 @@ resolve outside the workspace.
 The oracle installs the speech worker and model into a fresh kept run tree
 (`.kept-run-trees/audio-oracle-<time>` beside the checkout) and leaves it there;
 remove it when the machine is idle with
-`corepack pnpm run kept-run-trees -- --remove <path>` (`-- --list` shows them).
+`pnpm run kept-run-trees -- --remove <path>` (`-- --list` shows them).
 
 ## Installed QA fixture smoke
 
@@ -357,7 +357,7 @@ The installed QA fixture smoke (`smoke-installed-deterministic`) is intentionall
 silent, current-user NSIS install and uninstall:
 
 ```powershell
-corepack pnpm nx run capture-workbench-desktop:smoke-installed-deterministic --skip-nx-cache
+pnpm nx run capture-workbench-desktop:smoke-installed-deterministic --skip-nx-cache
 ```
 
 Every installed QA check (this smoke and the capture-lifecycle check below) holds one
@@ -410,7 +410,7 @@ The capture lifecycle's Desktop-only behaviour is checked on the installed QA bu
 not part of verify or CI:
 
 ```powershell
-corepack pnpm nx run capture-workbench-desktop:diagnostic-installed-deterministic-capture-lifecycle
+pnpm nx run capture-workbench-desktop:diagnostic-installed-deterministic-capture-lifecycle
 ```
 
 It builds the QA installer first (`build-nsis-deterministic`). The check opens the

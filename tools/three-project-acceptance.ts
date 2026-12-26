@@ -17,6 +17,7 @@ import {
   type AcceptanceCleanup,
   type AcceptanceEvidenceSummary,
 } from './acceptance-contract.ts';
+import { resolveNx } from './nx-entry.ts';
 import {
   resolveWindowsBuiltInPowerShell,
   type WindowsBuiltInProcessFileAdapter,
@@ -934,9 +935,16 @@ async function main(): Promise<void> {
 async function spawnAcceptanceChild(
   item: AcceptanceProjectPlan,
 ): Promise<number> {
+  let nx: string;
+  try {
+    nx = resolveNx(item.cwd);
+  } catch {
+    // Without installed dependencies in that checkout, its acceptance cannot start.
+    return 1;
+  }
   const result = spawnSyncProcess(
-    'corepack',
-    ['pnpm', 'nx', 'run', item.target],
+    process.execPath,
+    [nx, 'run', item.target],
     // Child output is intentionally discarded.  Acceptance child logs may
     // contain OCR/truth text, tokens, stack traces, or absolute paths; the
     // aggregate reports only the stable project/artifact/error-code tuple.
@@ -944,7 +952,6 @@ async function spawnAcceptanceChild(
       cwd: item.cwd,
       env: item.environment,
       stdio: 'ignore',
-      shell: true,
       windowsHide: false,
     },
   );

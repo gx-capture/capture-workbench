@@ -525,7 +525,7 @@ test('real-media target preflights before product runtime staging', async () => 
   assert.equal(target.executor, 'nx:run-commands');
   assert.deepEqual(target.options.commands, [
     'node apps/capture-workbench-desktop/scripts/real-media-smoke.ts --preflight',
-    'corepack pnpm nx run capture-workbench-desktop:stage-product-runtime',
+    'pnpm nx run capture-workbench-desktop:stage-product-runtime',
     'node apps/capture-workbench-desktop/scripts/real-media-smoke.ts',
   ]);
   assert.equal(target.options.parallel, false);

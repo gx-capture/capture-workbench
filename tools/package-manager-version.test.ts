@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { resolveNode24Corepack } from './node24-corepack.ts';
 import {
   packageManagerPolicy,
+  pnpmVersionIn,
   readPackageManagerPolicy,
 } from './package-manager.ts';
 
@@ -92,15 +91,5 @@ test('isolated consumers inherit tooling fields and reject mismatched or floatin
 });
 
 test('workspace pnpm command resolves to its exact declared version', () => {
-  const corepackCli = resolveNode24Corepack();
-  assert.ok(corepackCli, 'Node 24 Corepack must be available');
-  const actualVersion = execFileSync(
-    process.execPath,
-    [corepackCli, 'pnpm', '--version'],
-    {
-      cwd: root,
-      encoding: 'utf8',
-    },
-  ).trim();
-  assert.equal(actualVersion, expectedVersion);
+  assert.equal(pnpmVersionIn(root), expectedVersion);
 });

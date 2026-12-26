@@ -11,6 +11,7 @@ import {
   stagedManifest,
 } from './stage-runtime.ts';
 import { assertStagedRuntime } from './assert-staged-runtime.ts';
+import { workspaceCli } from './workspace-cli.ts';
 
 const workspaceRoot = resolve(appRoot, '..', '..');
 const formalBundleRoot = join(
@@ -46,11 +47,9 @@ process.stdout.write(`Acceptance NSIS bundle created at ${result.outputDirectory
 function runTauriBuild(cargoTargetDir: string): Promise<void> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(
-      'corepack',
+      process.execPath,
       [
-        'pnpm',
-        'exec',
-        'tauri',
+        workspaceCli('tauri'),
         'build',
         '--target',
         'x86_64-pc-windows-msvc',
@@ -65,7 +64,6 @@ function runTauriBuild(cargoTargetDir: string): Promise<void> {
       {
         cwd: workspaceRoot,
         env: { ...process.env, CARGO_TARGET_DIR: cargoTargetDir },
-        shell: true,
         windowsHide: false,
         stdio: 'inherit',
       },

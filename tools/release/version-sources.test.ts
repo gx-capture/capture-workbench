@@ -29,6 +29,7 @@ import {
 
 const INVENTORY_FILES = [
   ...NATIVE_RELEASE_LOCKS.map(([path]) => path),
+  '.node-version',
   'package.json',
   'pnpm-lock.yaml',
   'release/version.json',

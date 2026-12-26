@@ -120,8 +120,8 @@ function recordCommands(job: WorkflowJob): readonly Array<{ step: WorkflowStep; 
   );
 }
 
-function isNode24(step: WorkflowStep): boolean {
-  return step.uses?.startsWith('actions/setup-node@') === true && step.with['node-version'] === '24';
+function isNodeSetup(step: WorkflowStep): boolean {
+  return step.uses?.startsWith('actions/setup-node@') === true;
 }
 
 function isStageCopy(step: WorkflowStep): boolean {
@@ -200,14 +200,14 @@ function pypiTrustedPublishViolations(job: WorkflowJob, expected: PypiIdentity):
   }
 
   const order = [
-    job.steps.findIndex(isNode24),
+    job.steps.findIndex(isNodeSetup),
     job.steps.findIndex((step) => stepMode(step) === 'preflight'),
     job.steps.findIndex(isStageCopy),
     job.steps.findIndex((step) => step.uses?.startsWith(PYPI_ACTION_PREFIX) === true),
     job.steps.findIndex((step) => stepMode(step) === 'record'),
   ];
   if (!increases(order)) {
-    violations.push('order: Node 24, preflight, staging copy, Trusted Publishing, then record');
+    violations.push('order: Node.js, preflight, staging copy, Trusted Publishing, then record');
   }
 
   for (const step of job.steps) {
@@ -568,7 +568,7 @@ test('PyPI uploads run only inline in the top-level workflows registered as Trus
   assert.equal(runtimePypi.steps.length, 0);
 });
 
-test('all PyPI uploaders preflight before Trusted Publishing and consume the binding after upload on Node24', async () => {
+test('all PyPI uploaders preflight before Trusted Publishing and consume the binding after upload', async () => {
   const packageJob = requireJob(await load('package-promote.yml'), 'publish-pypi');
   const releaseJob = requireJob(await load('release-promote.yml'), 'publish-pypi');
   assert.deepEqual(pypiTrustedPublishViolations(packageJob, packagePypiIdentity), []);

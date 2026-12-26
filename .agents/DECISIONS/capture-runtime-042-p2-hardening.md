@@ -93,7 +93,7 @@ recognition run on a computer whose dedicated GPU is disabled is still open; the
    not CPU; hardware of unknown class remains fail-closed. (A single listed dGPU
    is never found unavailable, so that case was removed with #247.) The
    existing full verification is
-   `corepack pnpm nx run capture-runtime:test-unit --skip-nx-cache`.
+   `pnpm nx run capture-runtime:test-unit --skip-nx-cache`.
 
 ## Rejected framings
 

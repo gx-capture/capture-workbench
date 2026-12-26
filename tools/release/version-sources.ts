@@ -1355,7 +1355,7 @@ export function collectReleaseInventory(
   assertExpected(
     'workspace.node-engine',
     entries[entries.length - 2].value,
-    '>=24.0.0',
+    `>=${text(root, '.node-version').trim()}`,
     'package.json',
   );
   assertExpected(

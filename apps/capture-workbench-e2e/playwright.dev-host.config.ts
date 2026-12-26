@@ -22,7 +22,7 @@ export default defineConfig({
   workers: 1,
   webServer: [
     {
-      command: 'corepack pnpm nx run capture-workbench:serve',
+      command: 'pnpm nx run capture-workbench:serve',
       env: run.devServerEnvironment,
       url: upstreamURL,
       reuseExistingServer: !process.env['CI'],

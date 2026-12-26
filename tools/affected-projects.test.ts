@@ -1,24 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import test from 'node:test';
 
+import { resolveNx } from './nx-entry.ts';
 import { commandsIn, flagValue, parseWorkflow, requireJob, type ShellCommand } from './workflow-structure.ts';
 
 const root = join(import.meta.dirname, '..');
 
-// The path of Nx's CLI script has moved between releases; its package.json names it.
-function nxBinPath(): string {
-  const manifestPath = createRequire(import.meta.url).resolve('nx/package.json');
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
-    bin: { nx: string };
-  };
-  return join(dirname(manifestPath), manifest.bin.nx);
-}
-
-const nxBin = nxBinPath();
+const nxBin = resolveNx(root);
 
 // Nx 24 has no affected.legacy, so `nx show projects --affected` uses the
 // project graph plus `{workspaceRoot}` inputs on targets. `--files` supplies

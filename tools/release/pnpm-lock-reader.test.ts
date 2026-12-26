@@ -56,10 +56,9 @@ async function withLockFixture(
         'junction',
       );
     }
-    await copyFile(
-      join(workspaceRoot, 'package.json'),
-      join(root, 'package.json'),
-    );
+    for (const file of ['.node-version', 'package.json']) {
+      await copyFile(join(workspaceRoot, file), join(root, file));
+    }
     await writeFile(join(root, 'pnpm-lock.yaml'), lock, 'utf8');
     callback(root);
   } finally {

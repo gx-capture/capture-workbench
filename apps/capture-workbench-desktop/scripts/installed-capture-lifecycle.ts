@@ -26,7 +26,7 @@
 // with recovery steps.
 //
 // Run by hand, on Windows, with nothing else using the mouse and keyboard:
-//   corepack pnpm nx run capture-workbench-desktop:diagnostic-installed-deterministic-capture-lifecycle
+//   pnpm nx run capture-workbench-desktop:diagnostic-installed-deterministic-capture-lifecycle
 // The target builds the QA installer first. The check refuses to run over an
 // existing QA installation. It installs silently into
 // tmp/capture-workbench-desktop/installed-capture-lifecycle/run, opens the

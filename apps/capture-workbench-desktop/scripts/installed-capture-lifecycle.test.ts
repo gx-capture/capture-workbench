@@ -3,7 +3,6 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -104,6 +103,7 @@ import {
 } from './installed-product-lock.ts';
 import { assertInstalledIntoOwnedDirectory, uninstallOwnedInstallation } from './installed-smoke-lifecycle.ts';
 import { appRoot } from './stage-runtime.ts';
+import { workspaceCli } from './workspace-cli.ts';
 
 const workspaceRoot = resolve(appRoot, '..', '..');
 const targetName = 'diagnostic-installed-deterministic-capture-lifecycle';
@@ -1721,13 +1721,11 @@ test('the verify scripts do not run the target, and no target depends on it', as
 
   // No target depends on it: the resolved targets of its own project, and the
   // configured targets of every other project and the workspace defaults.
-  const nxManifest = createRequire(import.meta.url).resolve('nx/package.json');
-  const nxBin = join(dirname(nxManifest), (JSON.parse(await readFile(nxManifest, 'utf8')) as { bin: { nx: string } }).bin.nx);
   // Plugins load in the Nx process itself: isolated plugin workers outlive it
   // for a moment and keep files in the test's temp root from being removed.
   const environment: NodeJS.ProcessEnv = { ...process.env, NX_DAEMON: 'false', NX_ISOLATE_PLUGINS: 'false' };
   delete environment.NX_WORKSPACE_ROOT_PATH;
-  const shown = spawnSync(process.execPath, [nxBin, 'show', 'project', 'capture-workbench-desktop', '--json'], {
+  const shown = spawnSync(process.execPath, [workspaceCli('nx'), 'show', 'project', 'capture-workbench-desktop', '--json'], {
     cwd: workspaceRoot, encoding: 'utf8', env: environment, timeout: 180_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true,
   });
   assert.equal(shown.error, undefined, `nx show project could not run: ${shown.error?.message}`);

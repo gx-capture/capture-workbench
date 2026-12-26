@@ -16,7 +16,7 @@
         "{workspaceRoot}/tools/release/release-intent.ts"
       ],
       "options": {
-        "command": "corepack pnpm exec tsc -p apps/capture-workbench-e2e/tsconfig.json --noEmit"
+        "command": "pnpm exec tsc -p apps/capture-workbench-e2e/tsconfig.json --noEmit"
       }
     },
     "test": {
@@ -95,7 +95,7 @@
         { "projects": ["capture-workbench-desktop"], "target": "stage-product-runtime" }
       ],
       "options": {
-        "command": "corepack pnpm exec playwright test --config apps/capture-workbench-e2e/playwright.real-engines.config.ts --project chromium-real-engines-installation"
+        "command": "node node_modules/@playwright/test/cli.js test --config apps/capture-workbench-e2e/playwright.real-engines.config.ts --project chromium-real-engines-installation"
       }
     },
     "smoke-real-engines-execution": {
@@ -109,7 +109,7 @@
         { "projects": ["capture-workbench-desktop"], "target": "stage-product-runtime" }
       ],
       "options": {
-        "command": "corepack pnpm exec playwright test --config apps/capture-workbench-e2e/playwright.real-engines.config.ts --project chromium-real-engines-execution"
+        "command": "node node_modules/@playwright/test/cli.js test --config apps/capture-workbench-e2e/playwright.real-engines.config.ts --project chromium-real-engines-execution"
       }
     }
   }

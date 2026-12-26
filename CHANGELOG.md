@@ -54,6 +54,12 @@ runtime, package lock, Python host, desktop host, and browser host versions.
 - The client supports Python 3.15 (#658): the package accepts Python 3.12 up to
   3.15, and its tests also run on 3.15. The runtime itself stays on 3.13.
 
+### Release resolver action
+
+- The shared action `resolve-capture-release` sets up Node.js 26.15.1 instead of
+  24 (#660), also for the later steps of the job that uses it. The npm packages
+  state no Node.js range, before and after.
+
 ## 0.15.0
 
 A minor release that changes the contract: an application update reuses

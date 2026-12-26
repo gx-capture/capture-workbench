@@ -56,6 +56,7 @@ import {
   checkRatchet,
   readHookPayload,
 } from './dead-code-gate.ts';
+import { resolveNx } from './nx-entry.ts';
 
 const ts = createRequire(import.meta.url)(
   'typescript',
@@ -1453,20 +1454,6 @@ function loadConfig(file: string): ArchitectureConfig {
   return parseArchitectureConfig(json);
 }
 
-function nxBinary(root: string): string {
-  // Resolve the bin from nx's own package.json: its location moved between majors.
-  const nxPackage = join(root, 'node_modules', 'nx', 'package.json');
-  if (!existsSync(nxPackage)) {
-    throw new Error(
-      `nx is not installed (${nxPackage} is missing). Run \`pnpm install\` first.`,
-    );
-  }
-  return join(
-    dirname(nxPackage),
-    JSON.parse(readFileSync(nxPackage, 'utf8')).bin.nx,
-  );
-}
-
 /**
  * A daemon that nx starts here inherits our output pipes on Windows, so a
  * piped run or the Stop hook would wait for it to exit (never). Without the
@@ -1475,7 +1462,7 @@ function nxBinary(root: string): string {
 const NX_ENV = { ...process.env, NX_DAEMON: 'false' };
 
 function collectProjects(root: string, level: NxLevelConfig): GraphLevel {
-  const nxBin = nxBinary(root);
+  const nxBin = resolveNx(root);
   const directory = mkdtempSync(join(tmpdir(), 'architecture-graph-'));
   try {
     const file = join(directory, 'graph.json');

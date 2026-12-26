@@ -94,7 +94,7 @@ Install the exact coordinated package version selected by your release:
 
 ```powershell
 $env:GITHUB_PACKAGES_TOKEN = '<token with read:packages>'
-corepack pnpm add @gx-capture/capture-workbench-ui@<release> --save-exact
+pnpm add @gx-capture/capture-workbench-ui@<release> --save-exact
 ```
 
 An Angular application supplies a `CaptureClient` backed by its own backend:
@@ -191,13 +191,16 @@ host adapter, not runtime credentials.
 
 ## Develop from source
 
-The workspace uses Nx and requires Node.js 24 and pnpm 12.8.2 via Corepack,
-Python 3.13 with `uv` for the runtime, and Rust for Tauri/native targets.
+The workspace uses Nx and requires Node.js in the version that
+[`.node-version`](.node-version) names, pnpm, Python 3.13 with `uv` for the
+runtime, and Rust for Tauri/native targets. Node.js no longer ships Corepack:
+install pnpm once with `npm install --global pnpm@12` or another way from
+[pnpm.io/installation](https://pnpm.io/installation). In this repository it
+downloads and runs the version that `package.json#packageManager` names.
 
 ```powershell
-corepack install
-corepack pnpm install
-corepack pnpm dev
+pnpm install
+pnpm dev
 ```
 
 `dev` runs the Windows desktop product lane and stages the runtime it uses.
@@ -205,8 +208,8 @@ For a browser renderer or deterministic fixture work, use the corresponding
 explicit targets:
 
 ```powershell
-corepack pnpm nx serve capture-workbench
-corepack pnpm dev:deterministic
+pnpm nx serve capture-workbench
+pnpm dev:deterministic
 ```
 
 The deterministic lane is for repeatable development and diagnostics. It does
@@ -217,7 +220,7 @@ To run the runtime directly for backend development, set a private
 
 ```powershell
 $env:CAPTURE_API_TOKEN = '<private development token>'
-corepack pnpm nx run capture-runtime:serve
+pnpm nx run capture-runtime:serve
 ```
 
 Do not share that token with browser code or commit it to a file.
@@ -227,16 +230,16 @@ Do not share that token with browser code or commit it to a file.
 Run the workspace gate from the repository root:
 
 ```powershell
-corepack pnpm verify
+pnpm verify
 ```
 
 Useful focused checks are:
 
 ```powershell
-corepack pnpm nx run capture-runtime:check-contracts
-corepack pnpm nx run capture-workbench-ui:clean-consumer-smoke
-corepack pnpm nx run capture-workbench-desktop:test-scripts
-corepack pnpm nx run capture-workbench-e2e:e2e
+pnpm nx run capture-runtime:check-contracts
+pnpm nx run capture-workbench-ui:clean-consumer-smoke
+pnpm nx run capture-workbench-desktop:test-scripts
+pnpm nx run capture-workbench-e2e:e2e
 ```
 
 The browser journeys run only through their Nx targets:
@@ -256,7 +259,7 @@ To calibrate screens or review screen behaviour in an ordinary browser,
 without the Desktop App, start the dev server and the preview server:
 
 ```powershell
-corepack pnpm nx run capture-workbench-e2e:preview
+pnpm nx run capture-workbench-e2e:preview
 ```
 
 Open `http://localhost:4300/__preview` and pick a scenario. The preview server

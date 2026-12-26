@@ -25,6 +25,7 @@ import {
 } from './packaged-journey-run.ts';
 import { resolveReviewReleaseDirectory } from './release-worker-mirror.ts';
 import { stageRuntime } from './stage-runtime.ts';
+import { workspaceCli } from './workspace-cli.ts';
 
 const workspaceRoot = resolve(import.meta.dirname, '../../..');
 const configPath = 'apps/capture-workbench-desktop/playwright.acceptance.config.ts';
@@ -137,11 +138,15 @@ export function planReviewRelease(environment: NodeJS.ProcessEnv) {
   };
 }
 
-function runCorepack(args: string[], environment: NodeJS.ProcessEnv): Promise<number> {
+function runWorkspaceCli(
+  command: Parameters<typeof workspaceCli>[0],
+  args: readonly string[],
+  environment: NodeJS.ProcessEnv,
+): Promise<number> {
   const child = spawn(
-    'corepack',
-    args,
-    { cwd: workspaceRoot, env: environment, stdio: 'inherit', shell: true, windowsHide: false },
+    process.execPath,
+    [workspaceCli(command), ...args],
+    { cwd: workspaceRoot, env: environment, stdio: 'inherit', windowsHide: false },
   );
   return new Promise((resolveStatus) => {
     child.once('error', () => resolveStatus(1));
@@ -166,12 +171,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const release = planReviewRelease(environment);
     await firstValueFrom(stageRuntime(release.stage));
     environment = release.environment;
-    const buildStatus = await runCorepack(['pnpm', 'nx', 'run', 'capture-workbench-desktop:build-acceptance'], environment);
+    const buildStatus = await runWorkspaceCli('nx', ['run', 'capture-workbench-desktop:build-acceptance'], environment);
     if (buildStatus !== 0) throw new Error('The packaged baseline review build failed.');
   }
   const artifactRoot = String(environment.E2E_ARTIFACT_ROOT);
-  const status = await runCorepack(
-    ['pnpm', 'exec', 'playwright', 'test', '--config', configPath, ...request.journeys.map((journey) => specs[journey]), '--project=chromium'],
+  const status = await runWorkspaceCli(
+    'playwright',
+    ['test', '--config', configPath, ...request.journeys.map((journey) => specs[journey]), '--project=chromium'],
     environment,
   );
   const review = await checkpointsToReview(join(artifactRoot, 'test-results'));
