@@ -16,7 +16,13 @@
         "{workspaceRoot}/packages/capture-runtime/tests/fixtures/ocr-projection-v3-referenced-invalid-corpus.json",
         "{workspaceRoot}/packages/capture-runtime/tests/fixtures/speaker-wire-samples.json"
       ],
-      "options": { "command": "uv run --project packages/capture-runtime-client-python pytest packages/capture-runtime-client-python/tests" }
+      "options": {
+        "commands": [
+          "uv run --project packages/capture-runtime-client-python pytest packages/capture-runtime-client-python/tests",
+          "uv run --isolated --python 3.15 --project packages/capture-runtime-client-python pytest packages/capture-runtime-client-python/tests"
+        ],
+        "parallel": false
+      }
     },
     "lint": {
       "executor": "nx:run-commands",
