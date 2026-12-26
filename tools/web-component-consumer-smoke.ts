@@ -85,7 +85,7 @@ function runPnpm(args, relativeCwd = '') {
     });
     return () => {
       child.off('error', onError);
-      if (child.exitCode === null && child.signalCode === null) child.kill();
+      stopProcessTree(child);
     };
   });
 }

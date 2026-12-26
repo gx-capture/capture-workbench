@@ -129,16 +129,30 @@ test('pnpm lock reads the workspace document behind the package-manager document
   });
 });
 
-test('pnpm lock rejects a document it does not know', async () => {
+test('pnpm lock accepts white space behind a document separator', async () => {
   await withLockFixture(
-    PACKAGE_MANAGER_DOCUMENT + PACKAGE_MANAGER_DOCUMENT + LOCK,
-    (root) => {
+    PACKAGE_MANAGER_DOCUMENT.replaceAll('---\n', '--- \t\n') + LOCK,
+    assertClosed,
+  );
+});
+
+test('pnpm lock rejects documents it does not know', async () => {
+  const unknown = {
+    'two package-manager documents':
+      PACKAGE_MANAGER_DOCUMENT + PACKAGE_MANAGER_DOCUMENT + LOCK,
+    'a first document about something else': `---\n${LOCK}---\n${LOCK}`,
+    'only the package-manager document': PACKAGE_MANAGER_DOCUMENT,
+    'a separator with a comment': `${LOCK}--- # next\n${LOCK}`,
+  };
+  for (const [name, lock] of Object.entries(unknown)) {
+    await withLockFixture(lock, (root) => {
       assert.throws(
         () => collectReleaseInventory(root),
         /at most one package-manager document/u,
+        name,
       );
-    },
-  );
+    });
+  }
 });
 
 test('pnpm lock accepts an importer with no dependency entries', async () => {

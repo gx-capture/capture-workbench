@@ -21,11 +21,17 @@ function isNodeSetup(step: WorkflowStep): boolean {
   return step.uses?.startsWith('actions/setup-node@') === true;
 }
 
-/** A command that runs Node.js, also inside a substitution such as `$(node ...`. */
+/** A command that runs Node.js, also inside a substitution such as `"$(node ...)"` or `(node ...)`. */
 function runsNode(step: WorkflowStep): boolean {
   return commandsIn(step.run ?? '').some((command) =>
-    command.tokens.some((token) => /(?:^|\$\()(?:node|npm|npx|pnpm)$/u.test(token)),
+    command.tokens.some((token) => /(?:^|\()(?:node|npm|npx|pnpm)(?=\s|$)/u.test(token)),
   );
+}
+
+for (const run of ['node a.ts', 'a=$(node a.ts)', 'a="$(node a.ts)"', '$a = (node a.ts)', 'x && pnpm install']) {
+  test(`the workflow check sees Node.js in: ${run}`, () => {
+    assert.ok(runsNode({ run, with: {} } as WorkflowStep));
+  });
 }
 
 test('.node-version names one exact version and package.json requires at least it', () => {
