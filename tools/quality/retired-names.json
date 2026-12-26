@@ -2556,5 +2556,16 @@
     "match": "word",
     "replacement": "CAPTURE_REAL_DESKTOP_RUN_DATA_ROOT",
     "allowed": []
+  },
+  {
+    "name": "corepack",
+    "match": "substring-ignore-case",
+    "replacement": "pnpm",
+    "allowed": [
+      {
+        "glob": "README.md",
+        "reason": "Says how to install pnpm now that Node.js no longer ships it."
+      }
+    ]
   }
 ]

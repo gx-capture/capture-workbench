@@ -16,7 +16,7 @@
       "{workspaceRoot}/nx.json",
       "{workspaceRoot}/tsconfig.base.json",
       "{workspaceRoot}/eslint.config.mjs",
-      "{workspaceRoot}/.nvmrc",
+      "{workspaceRoot}/.node-version",
       "{workspaceRoot}/.npmrc.example",
       "{workspaceRoot}/.github/workflows/ci.yml",
       "{workspaceRoot}/**/uv.lock",
@@ -74,7 +74,7 @@
   },
   "release": {
     "version": {
-      "preVersionCommand": "corepack pnpm dlx nx run-many -t build"
+      "preVersionCommand": "pnpm dlx nx run-many -t build"
     }
   }
 }

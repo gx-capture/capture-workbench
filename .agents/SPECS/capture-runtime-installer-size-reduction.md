@@ -367,4 +367,4 @@ retired.
 - Windows-unsafe archive paths and an oversized inner files manifest are
   rejected before extraction or manifest allocation.
 - Catalog/manifests/assets agree exactly and size/boundary gates pass.
-- `corepack pnpm verify` passes.
+- `pnpm verify` passes.

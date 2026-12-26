@@ -42,7 +42,7 @@
         "cwd": "dist/packages/capture-workbench-ui",
         "commands": [
           "node ../../../tools/finalize-packed-package.ts .",
-          "corepack pnpm pack --pack-destination ../../packs",
+          "pnpm pack --pack-destination ../../packs",
           "node ../../../tools/verify-packed-package.ts . ../../packs"
         ],
         "parallel": false

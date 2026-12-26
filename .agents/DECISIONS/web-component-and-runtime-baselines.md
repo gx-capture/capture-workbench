@@ -29,9 +29,9 @@ The npm scope changes to `@gx-capture` only. GitHub URLs retain their real owner
 `WodenWang820118`; changing them would point releases and schema identifiers at
 a repository that does not exist. The same distinction applies to copyright.
 
-Node 24 provides native type stripping for the converted root tool scripts, so
+Node.js provides native type stripping for the converted root tool scripts, so
 no runtime transpiler or new tool dependency is introduced. `packageManager`
-and `engines.pnpm` pin pnpm 12.8.2. CI and generated consumers read those
+and `engines.pnpm` pin the exact pnpm version. CI and generated consumers read those
 workspace-owned values. pnpm 12's explicit `allowBuilds` map keeps
 the reviewed Angular/Nx native helpers enabled while denying the unused `less`
 lifecycle script; it is not a blanket approval for future dependencies.

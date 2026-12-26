@@ -31,7 +31,7 @@ export default defineConfig({
   reporter: [['list']],
   webServer: [
     {
-      command: 'corepack pnpm nx run capture-workbench:serve',
+      command: 'pnpm nx run capture-workbench:serve',
       url: upstreamURL,
       reuseExistingServer: !process.env['CI'],
       timeout: 120_000,

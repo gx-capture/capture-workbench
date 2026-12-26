@@ -55,7 +55,7 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Verify commit reachability and exact CI
@@ -105,7 +105,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          corepack pnpm nx run capture-runtime:classify-release-model-mode
+          pnpm nx run capture-runtime:classify-release-model-mode
           $actual = (Get-Content packages/capture-runtime/dist/metadata/release-model-mode.json -Raw | ConvertFrom-Json).releaseMode
           if ($actual -ne $env:RELEASE_MODE) { throw "Requested release mode $env:RELEASE_MODE differs from source-lock mode $actual." }
 
@@ -114,8 +114,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          corepack pnpm nx run capture-runtime:build-release-artifacts
-          corepack pnpm nx run capture-sidecar-launcher:cargo-package-dry-run
+          pnpm nx run capture-runtime:build-release-artifacts
+          pnpm nx run capture-sidecar-launcher:cargo-package-dry-run
 
       - name: Verify standalone runtime consumer flow
         shell: pwsh

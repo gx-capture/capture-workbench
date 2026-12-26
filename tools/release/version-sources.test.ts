@@ -29,6 +29,7 @@ import {
 
 const INVENTORY_FILES = [
   ...NATIVE_RELEASE_LOCKS.map(([path]) => path),
+  '.node-version',
   'package.json',
   'pnpm-lock.yaml',
   'release/version.json',
@@ -114,7 +115,8 @@ function snapshotDependencyReference(
   lock: string,
   peerSuffixed: boolean,
 ): string {
-  const snapshots = lock.slice(lock.indexOf('\nsnapshots:\n'));
+  // The last one: the package-manager document before it has its own.
+  const snapshots = lock.slice(lock.lastIndexOf('\nsnapshots:\n'));
   const pattern = peerSuffixed
     ? /^ {6}([a-z][\w.-]*: \d+\.\d+\.\d+)\(/mu
     : /^ {6}([a-z][\w.-]*: \d+\.\d+\.\d+)$/mu;

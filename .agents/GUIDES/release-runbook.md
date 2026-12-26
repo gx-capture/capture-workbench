@@ -1280,7 +1280,7 @@ Check a new release like this:
     recording) as a fresh `model-candidate-<time>` / `model-preflight-<time>`
     tree under `.kept-run-trees` beside the checkout and print its path;
     remove it when the machine is idle with
-    `corepack pnpm run kept-run-trees -- --remove <path>`. On a GitHub runner
+    `pnpm run kept-run-trees -- --remove <path>`. On a GitHub runner
     it is a temporary directory, deleted at the end.
   - Smokes whose oracle is `tea-asr-1.1` / `cuda` install the optional unit: the real-media smoke installs
     `speech-recognition-high-accuracy` after `speech-recognition`, and the
@@ -1500,6 +1500,10 @@ candidate with `node tools/install-capture-workbench-dependencies.mts
   installs a broken pnpm v11 shim. Gate check steps need GitHub Packages auth
   because pnpm 12 re-verifies `@gx-capture` lockfile entries.
 - pnpm 12 rejects `pnpm install --lockfile=false`.
+- Workflows read the Node.js version from `.node-version` of the commit they
+  check out. A candidate cut before that file existed (#660) can no longer be
+  promoted: its source commit has none, and the Node.js setup fails. Cut a new
+  candidate.
 - GitHub Packages npm needs a token even for public packages.
 - Launcher `cargo test` runs through `tools/cargo-test-retry-failed.ts`.
 - Local practical OCR runs: keep `CAPTURE_APP_DATA_DIR` short (installed OCR

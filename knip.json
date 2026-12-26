@@ -3,6 +3,7 @@
   "entry": [
     "apps/capture-workbench/src/main.ts!",
     "apps/*/eslint.config.mjs",
+    "apps/*/vitest-base.config.mts",
     "apps/*/playwright*.config.ts",
     "apps/capture-workbench-e2e/desktop-csp-server.ts",
     "apps/capture-workbench-e2e/preview-server.ts",

@@ -110,6 +110,7 @@
         "{workspaceRoot}/test-fixtures/ocr-evidence-v1-golden.json"
       ],
       "options": {
+        "runnerConfig": "apps/capture-workbench/vitest-base.config.mts",
         "watch": false
       }
     },

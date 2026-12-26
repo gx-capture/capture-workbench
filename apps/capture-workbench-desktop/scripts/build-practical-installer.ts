@@ -22,6 +22,7 @@ import {
   type PracticalMode,
 } from './practical-installed.ts';
 import { appRoot, sha256File, stageRuntime } from './stage-runtime.ts';
+import { workspaceCli } from './workspace-cli.ts';
 
 const workspaceRoot = resolve(appRoot, '..', '..');
 export const practicalRoot = join(workspaceRoot, 'tmp', 'capture-workbench-desktop', 'practical-installed');
@@ -70,11 +71,9 @@ function git(args: readonly string[]): string {
 function runTauriBuild(overlayPath: string): Promise<void> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(
-      'corepack',
+      process.execPath,
       [
-        'pnpm',
-        'exec',
-        'tauri',
+        workspaceCli('tauri'),
         'build',
         '--target',
         'x86_64-pc-windows-msvc',
@@ -84,12 +83,11 @@ function runTauriBuild(overlayPath: string): Promise<void> {
         '--config',
         'apps/capture-workbench-desktop/src-tauri/tauri.conf.json',
         '--config',
-        `"${overlayPath}"`,
+        overlayPath,
       ],
       {
         cwd: workspaceRoot,
         env: { ...process.env, CARGO_TARGET_DIR: cargoTargetDir },
-        shell: true,
         windowsHide: false,
         stdio: 'inherit',
       },

@@ -38,7 +38,7 @@
       "outputs": ["{workspaceRoot}/dist/packs"],
       "options": {
         "cwd": "dist/packages/capture-runtime-client",
-        "command": "corepack pnpm pack --pack-destination ../../packs"
+        "command": "pnpm pack --pack-destination ../../packs"
       }
     },
     "test": {

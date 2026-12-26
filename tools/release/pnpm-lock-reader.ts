@@ -6,6 +6,36 @@ interface LockEntry {
   dependencies: readonly [string, string][];
 }
 
+function isPackageManagerDocument(document: string): boolean {
+  return /^\s+packageManagerDependencies:/mu.test(document);
+}
+
+/**
+ * The workspace's own lock file. When packageManager names pnpm 12 or later,
+ * pnpm writes a first document about its own version before it, with importers,
+ * packages and snapshots sections of the same names.
+ */
+function workspaceDocument(lock: string): string {
+  const documents = lock
+    .split(/^---[ \t]*\r?\n/mu)
+    .filter((document) => document.trim() !== '');
+  const workspace = documents.pop() ?? '';
+  // Every document states its lockfileVersion once: a separator this split
+  // does not know would leave two of them in one part.
+  const versions = workspace.match(/^lockfileVersion:/gmu)?.length ?? 0;
+  if (
+    versions !== 1 ||
+    documents.length > 1 ||
+    documents.some((document) => !isPackageManagerDocument(document)) ||
+    isPackageManagerDocument(workspace)
+  ) {
+    throw new Error(
+      'Expected the workspace document, after at most one package-manager document, in pnpm-lock.yaml.',
+    );
+  }
+  return workspace;
+}
+
 function unquoteYamlKey(value: string): string {
   const trimmed = value.trim();
   if (
@@ -184,7 +214,9 @@ export function readPnpmLock(
   root: string,
   sourcePath: string,
 ): { specifiers: string[]; resolved: string[] } {
-  const lock = readFileSync(resolve(root, sourcePath), 'utf8');
+  const lock = workspaceDocument(
+    readFileSync(resolve(root, sourcePath), 'utf8'),
+  );
   assertPnpmLockGraphClosed(lock, sourcePath);
   const specifiers = [
     ...lock.matchAll(

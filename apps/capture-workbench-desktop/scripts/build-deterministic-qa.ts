@@ -5,6 +5,7 @@ import { tap } from 'rxjs';
 import { appRoot } from './stage-runtime.ts';
 import { assertStagedRuntime } from './assert-staged-runtime.ts';
 import { deterministicQaPaths, deterministicQaProductName, deterministicQaTarget } from './deterministic-qa.ts';
+import { workspaceCli } from './workspace-cli.ts';
 
 const dev = process.argv[2] === '--dev';
 if (process.argv.length > (dev ? 3 : 2)) throw new Error('Use no arguments or --dev.');
@@ -20,8 +21,8 @@ function build(): void {
   const artifactRoot = join(deterministicQaTarget, 'dev', 'artifacts');
   const appDataRoot = join(artifactRoot, 'appdata');
   if (dev) mkdirSync(appDataRoot, { recursive: true });
-  const result = spawnSync('corepack', [
-    'pnpm', 'exec', 'tauri', dev ? 'dev' : 'build',
+  const result = spawnSync(process.execPath, [
+    workspaceCli('tauri'), dev ? 'dev' : 'build',
     '--target', 'x86_64-pc-windows-msvc',
     ...(dev ? [] : ['--bundles', 'nsis', '--ci']),
     '--features', 'acceptance-harness',
@@ -39,7 +40,6 @@ function build(): void {
         CAPTURE_WORKBENCH_RUNTIME_EXECUTABLE: deterministicQaPaths.stagedExecutable,
       } : {}),
     },
-    shell: true,
     windowsHide: true,
     stdio: 'inherit',
   });

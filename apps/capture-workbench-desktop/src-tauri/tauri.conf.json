@@ -4,9 +4,9 @@
   "version": "0.15.0",
   "identifier": "io.github.gx-capture.capture-workbench",
   "build": {
-    "beforeDevCommand": "corepack pnpm nx run capture-workbench:serve",
+    "beforeDevCommand": "pnpm nx run capture-workbench:serve",
     "devUrl": "http://localhost:4200",
-    "beforeBuildCommand": "corepack pnpm nx run capture-workbench:production-bundle-check",
+    "beforeBuildCommand": "pnpm nx run capture-workbench:production-bundle-check",
     "frontendDist": "../../../dist/apps/capture-workbench/browser"
   },
   "app": {

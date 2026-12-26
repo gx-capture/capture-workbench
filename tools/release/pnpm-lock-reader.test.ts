@@ -36,6 +36,29 @@ snapshots:
   "peer@4.5.6": {}
 `;
 
+const PACKAGE_MANAGER_DOCUMENT = `---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    configDependencies: {}
+    packageManagerDependencies:
+      pnpm:
+        specifier: 12.0.1
+        version: 12.0.1
+
+packages:
+
+  pnpm@12.0.1: {}
+
+snapshots:
+
+  pnpm@12.0.1: {}
+
+---
+`;
+
 async function withLockFixture(
   lock: string,
   callback: (root: string) => void,
@@ -56,10 +79,9 @@ async function withLockFixture(
         'junction',
       );
     }
-    await copyFile(
-      join(workspaceRoot, 'package.json'),
-      join(root, 'package.json'),
-    );
+    for (const file of ['.node-version', 'package.json']) {
+      await copyFile(join(workspaceRoot, file), join(root, file));
+    }
     await writeFile(join(root, 'pnpm-lock.yaml'), lock, 'utf8');
     callback(root);
   } finally {
@@ -86,6 +108,51 @@ test('pnpm lock accepts single and double quoted importer, package and dependenc
 
 test('pnpm lock resolves peer-suffixed importer and snapshot references to a base package', async () => {
   await withLockFixture(LOCK, assertClosed);
+});
+
+test('pnpm lock reads the workspace document behind the package-manager document', async () => {
+  await withLockFixture(PACKAGE_MANAGER_DOCUMENT + LOCK, (root) => {
+    assertClosed(root);
+    const entries = collectReleaseInventory(root).entries;
+    assert.ok(entries.some((entry) => entry.id === 'workspace.nx.lock.specifier.1'));
+  });
+  const broken = LOCK.replace(
+    "version: '1.2.3(peer@4.5.6)'",
+    "version: '9.9.9(peer@4.5.6)'",
+  );
+  assert.notEqual(broken, LOCK);
+  await withLockFixture(PACKAGE_MANAGER_DOCUMENT + broken, (root) => {
+    assert.throws(() => collectReleaseInventory(root), {
+      message:
+        'Missing pnpm package/snapshot for @scope/pkg@9.9.9(peer@4.5.6) referenced by importer in pnpm-lock.yaml.',
+    });
+  });
+});
+
+test('pnpm lock accepts white space behind a document separator', async () => {
+  await withLockFixture(
+    PACKAGE_MANAGER_DOCUMENT.replaceAll('---\n', '--- \t\n') + LOCK,
+    assertClosed,
+  );
+});
+
+test('pnpm lock rejects documents it does not know', async () => {
+  const unknown = {
+    'two package-manager documents':
+      PACKAGE_MANAGER_DOCUMENT + PACKAGE_MANAGER_DOCUMENT + LOCK,
+    'a first document about something else': `---\n${LOCK}---\n${LOCK}`,
+    'only the package-manager document': PACKAGE_MANAGER_DOCUMENT,
+    'a separator with a comment': `${LOCK}--- # next\n${LOCK}`,
+  };
+  for (const [name, lock] of Object.entries(unknown)) {
+    await withLockFixture(lock, (root) => {
+      assert.throws(
+        () => collectReleaseInventory(root),
+        /at most one package-manager document/u,
+        name,
+      );
+    });
+  }
 });
 
 test('pnpm lock accepts an importer with no dependency entries', async () => {

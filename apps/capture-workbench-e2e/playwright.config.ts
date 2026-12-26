@@ -44,7 +44,7 @@ export default defineConfig({
     ? undefined
     : [
         {
-          command: 'corepack pnpm nx run capture-workbench:serve',
+          command: 'pnpm nx run capture-workbench:serve',
           env: run?.devServerEnvironment ?? {},
           url: baseURL,
           reuseExistingServer: !process.env['CI'],

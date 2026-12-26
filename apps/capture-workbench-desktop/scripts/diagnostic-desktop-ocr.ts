@@ -13,11 +13,12 @@ import { createAcceptanceRun } from '../../../tools/acceptance-contract.ts';
 // eslint-disable-next-line @nx/enforce-module-boundaries -- cleanup policy remains the existing owner.
 import type { AcceptanceProjectPlan } from '../../../tools/three-project-acceptance.ts';
 import { runCaptureWorkbenchAcceptanceOrchestration } from './acceptance-orchestration.ts';
+import { workspaceCli } from './workspace-cli.ts';
 const workspaceRoot = resolve(import.meta.dirname, '../../..');
 
 export function waitForChildClose(child: ChildProcess): Promise<{ status: number; error: boolean }> { return new Promise((done) => { let error = false; child.once('error', () => { error = true; }); child.once('close', (status) => done({ status: status ?? 1, error })); }); }
 
-async function runPlaywrightChild(cwd: string, environment: NodeJS.ProcessEnv): Promise<{ status: number; error: boolean }> { const child = spawn('corepack', ['pnpm', 'exec', 'playwright', 'test', '--config', 'apps/capture-workbench-desktop/playwright.acceptance.config.ts', 'apps/capture-workbench-desktop/scripts/real-desktop-ocr-acceptance.spec.ts', '--project=chromium'], { cwd, env: environment, stdio: 'ignore', shell: true, windowsHide: false }); return waitForChildClose(child); }
+async function runPlaywrightChild(cwd: string, environment: NodeJS.ProcessEnv): Promise<{ status: number; error: boolean }> { const child = spawn(process.execPath, [workspaceCli('playwright'), 'test', '--config', 'apps/capture-workbench-desktop/playwright.acceptance.config.ts', 'apps/capture-workbench-desktop/scripts/real-desktop-ocr-acceptance.spec.ts', '--project=chromium'], { cwd, env: environment, stdio: 'ignore', windowsHide: false }); return waitForChildClose(child); }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const recorded = process.argv.includes('--recorded'); process.env.E2E_ACCEPTANCE_RUN_ID ||= `local-${new Date().toISOString().replace(/[:.]/gu, '-')}-${process.pid}`; process.env.E2E_RECORD_VIDEO = recorded ? '1' : process.env.E2E_RECORD_VIDEO || '0'; process.env.E2E_ARTIFACT_ROOT ||= join(workspaceRoot, 'output', 'playwright', 'capture-workbench', process.env.E2E_ACCEPTANCE_RUN_ID);

@@ -13,8 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 import { chromium } from '@playwright/test';
 import { Observable, concatMap, defer, finalize, from, map, of } from 'rxjs';
-import { resolveNode24Corepack } from './node24-corepack.ts';
-import { readPackageManagerPolicy } from './package-manager.ts';
+import { pnpmVersionIn, readPackageManagerPolicy } from './package-manager.ts';
 import { createKeptRunTree, keepsRunTrees } from './kept-run-trees.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -52,19 +51,22 @@ function createDeletedFixtureRoot() {
   mkdirSync(fixtureBase, { recursive: true });
   return mkdtempSync(join(fixtureBase, 'c-'));
 }
-const corepackCli = resolveNode24Corepack();
+const packageManager = readPackageManagerPolicy(repoRoot);
 function write(relativePath, contents) {
   const target = join(fixtureRoot, relativePath);
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, contents, 'utf8');
 }
 
-function run(command, args, cwd = fixtureRoot) {
+function runPnpm(args, relativeCwd = '') {
   return new Observable((subscriber) => {
-    const child = spawn(command, args, {
-      cwd,
+    // pnpm is a .cmd shim on Windows, which only a shell can start. The
+    // arguments are fixed literals of this file, so joining them is safe.
+    const command = ['pnpm', ...args].join(' ');
+    const child = spawn(command, {
+      cwd: join(fixtureRoot, relativeCwd),
       env: { ...process.env, CI: 'true' },
-      shell: false,
+      shell: true,
       stdio: 'inherit',
     });
     const onError = (error) => subscriber.error(error);
@@ -77,30 +79,25 @@ function run(command, args, cwd = fixtureRoot) {
       }
       subscriber.error(
         new Error(
-          `${command} ${args.join(' ')} failed with ${signal ? `signal ${signal}` : `exit code ${code}`}`,
+          `${command} failed with ${signal ? `signal ${signal}` : `exit code ${code}`}`,
         ),
       );
     });
     return () => {
       child.off('error', onError);
-      if (child.exitCode === null && child.signalCode === null) child.kill();
+      stopProcessTree(child);
     };
   });
 }
 
-function runPnpm(args, relativeCwd = '') {
-  return defer(() => {
-    if (!corepackCli) {
-      throw new Error(
-        'Node 24 Corepack is required to run the pnpm 12 fixture.',
-      );
-    }
-    return run(
-      process.execPath,
-      [corepackCli, 'pnpm', ...args],
-      join(fixtureRoot, relativeCwd),
+/** The consumer is installed and built by the exact pnpm this workspace pins. */
+function assertPinnedPnpm() {
+  const version = pnpmVersionIn(fixtureRoot);
+  if (version !== packageManager.engines.pnpm) {
+    throw new Error(
+      `The isolated consumer runs pnpm ${version}, not ${packageManager.packageManager}.`,
     );
-  });
+  }
 }
 
 function cleanup() {
@@ -354,7 +351,7 @@ try {
         name: 'capture-workbench-clean-consumer',
         version: '0.0.0',
         private: true,
-        ...readPackageManagerPolicy(repoRoot),
+        ...packageManager,
         scripts: { build: 'ng build', test: 'ng test --watch=false' },
         dependencies: {
           '@angular/common': '22.2.4',
@@ -593,6 +590,7 @@ overrides:
     `import { defineConfig } from 'vite';\nimport vue from '@vitejs/plugin-vue';\nexport default defineConfig({ plugins: [vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === 'capture-workbench' } } })], build: { outDir: 'dist', emptyOutDir: true } });\n`,
   );
 
+  assertPinnedPnpm();
   runPnpm(['install', '--no-frozen-lockfile'])
     .pipe(
       concatMap(() =>

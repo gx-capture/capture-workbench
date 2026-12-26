@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { resolveNode24Corepack } from './node24-corepack.ts';
+import { parse, parseAllDocuments } from 'yaml';
 import {
   packageManagerPolicy,
+  pnpmVersionIn,
   readPackageManagerPolicy,
 } from './package-manager.ts';
 
@@ -35,24 +35,29 @@ test('workspace and CI use the exact pnpm version owned by package.json', async 
   assert.equal(manifest.packageManager, expectedPackageManager);
   assert.equal(manifest.engines?.pnpm, expectedVersion);
 
-  const workspace = await readRootFile('pnpm-workspace.yaml');
-  assert.match(
-    workspace,
-    /^pmOnFail:\s+ignore\s*$/mu,
-    'pnpm 12 must not emit its package-manager env document into the workspace lockfile',
+  const workspace = parse(await readRootFile('pnpm-workspace.yaml')) as {
+    pmOnFail?: unknown;
+  };
+  assert.equal(
+    workspace.pmOnFail,
+    undefined,
+    'by default, an installed pnpm of another version hands over to the pinned one',
   );
 
-  const lockfile = await readRootFile('pnpm-lock.yaml');
-  assert.equal(
-    lockfile.match(/^lockfileVersion:/gmu)?.length,
-    1,
-    'pnpm-lock.yaml must contain one project lockfile document so Nx and other consumers can parse it',
+  // pnpm records its own version in a document before the workspace's.
+  const documents = parseAllDocuments(await readRootFile('pnpm-lock.yaml')).map(
+    (document) => document.toJS() as { importers: Record<string, unknown> },
   );
-  assert.doesNotMatch(
-    lockfile,
-    /^\s*packageManagerDependencies:/mu,
-    'the package-manager env document is intentionally disabled; package.json and CI own the exact pnpm pin',
-  );
+  assert.equal(documents.length, 2);
+  assert.deepEqual(documents[0].importers, {
+    '.': {
+      configDependencies: {},
+      packageManagerDependencies: {
+        pnpm: { specifier: expectedVersion, version: expectedVersion },
+      },
+    },
+  });
+  assert.ok('packages/capture-workbench-ui' in documents[1].importers);
 
   for (const workflowPath of bootstrapWorkflows) {
     const workflow = await readRootFile(workflowPath);
@@ -92,15 +97,5 @@ test('isolated consumers inherit tooling fields and reject mismatched or floatin
 });
 
 test('workspace pnpm command resolves to its exact declared version', () => {
-  const corepackCli = resolveNode24Corepack();
-  assert.ok(corepackCli, 'Node 24 Corepack must be available');
-  const actualVersion = execFileSync(
-    process.execPath,
-    [corepackCli, 'pnpm', '--version'],
-    {
-      cwd: root,
-      encoding: 'utf8',
-    },
-  ).trim();
-  assert.equal(actualVersion, expectedVersion);
+  assert.equal(pnpmVersionIn(root), expectedVersion);
 });

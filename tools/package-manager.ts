@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -31,4 +32,12 @@ export function readPackageManagerPolicy(root: string) {
   return packageManagerPolicy(
     JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')),
   );
+}
+
+/**
+ * The pnpm version that runs in `directory`: the installed pnpm hands over to
+ * the one its package.json names. A shell starts the .cmd shim of Windows.
+ */
+export function pnpmVersionIn(directory: string): string {
+  return execSync('pnpm --version', { cwd: directory, encoding: 'utf8' }).trim();
 }
