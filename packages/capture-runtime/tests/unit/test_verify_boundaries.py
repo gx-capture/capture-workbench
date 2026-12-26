@@ -100,6 +100,33 @@ def test_cpu_speech_archive_rejects_modules_forbidden_for_speech_workers(
         _check(monkeypatch, "--speech-recognition-cpu-worker", archive)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "_internal/paddlex/inference/common/result/converter/MML2OMML.XSL",
+        "_internal/paddlex/another/folder/mml2omml.xsl",
+    ],
+)
+def test_ocr_archive_rejects_stylesheet_without_licence_statement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    archive = _zip(tmp_path, ("capture-engine-ocr.exe", path))
+
+    with pytest.raises(SystemExit, match=r"forbidden-files=\['MML2OMML\.XSL'\]"):
+        _check(monkeypatch, "--ocr-worker", archive)
+
+
+def test_ocr_archive_accepts_other_paddlex_data_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = _zip(
+        tmp_path,
+        ("capture-engine-ocr.exe", "_internal/paddlex/configs/pipelines/OCR.yaml"),
+    )
+
+    _check(monkeypatch, "--ocr-worker", archive)
+
+
 def test_cuda_speech_archive_still_allows_cuda_runtime_libraries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

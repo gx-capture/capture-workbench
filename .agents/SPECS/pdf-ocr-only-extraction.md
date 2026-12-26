@@ -4,7 +4,7 @@
 
 Make the rendered PDF page the only source of truth for PDF capture. Every
 selected PDF page is rendered by PDFium and recognized by the existing
-PaddleOCR 3.7 ONNX worker. Embedded PDF text is never read or returned.
+PaddleOCR ONNX worker. Embedded PDF text is never read or returned.
 
 ## Non-goals
 

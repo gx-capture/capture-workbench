@@ -47,7 +47,7 @@
    exists remains an empty/unknown page projection with a typed source failure.
 9. **DirectML execution proof.** DML availability selects one DML-first
    ONNX Runtime session with CPU support for unsupported kernels; it does not
-   authorize a second CPU-only retry. Because PaddleX 3.7 does not forward
+   authorize a second CPU-only retry. Because PaddleX does not forward
    ONNX Runtime's constructor-fallback kwarg, runtime creation leaves vendor
    globals untouched and requires every returned session to report the exact
    DML-first/CPU provider identity before disabling session-run fallback; a

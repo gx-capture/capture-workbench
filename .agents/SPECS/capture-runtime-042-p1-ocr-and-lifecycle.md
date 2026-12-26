@@ -76,7 +76,7 @@ The canonical ONNX OCR adapter makes one provider decision per pipeline
 creation. If `DmlExecutionProvider` is available, it creates one DML-first
 ONNX Runtime session with `CPUExecutionProvider` in the same session for
 unsupported kernels. It never catches a DML error to create a CPU-only
-session. PaddleX 3.7 does not expose ONNX Runtime's constructor-fallback
+session. PaddleX does not expose ONNX Runtime's constructor-fallback
 control through `engine_config`, so the runtime does not mutate vendor globals:
 immediately after construction, every returned session must report the exact
 `[DmlExecutionProvider, CPUExecutionProvider]` identity before run-time

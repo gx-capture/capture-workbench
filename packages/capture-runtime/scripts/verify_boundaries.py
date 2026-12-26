@@ -33,6 +33,8 @@ CORE_REQUIRED = (
     "capture_runtime/assets/contract-set.sha256",
 )
 OCR_FORBIDDEN = ("transformers", "torch", "huggingface_hub")
+# File names, in any folder: a PaddleX stylesheet without a licence statement.
+OCR_FORBIDDEN_FILES = ("MML2OMML.XSL",)
 SPEECH_FORBIDDEN = ("paddleocr", "paddlex", "pypdfium2", "cv2")
 # cu128 ships these inside filenames such as cublas64_12.dll and nvJitLink_120_0.dll.
 # reject() matches a path segment, which those names are not. There is no checked-in
@@ -146,6 +148,14 @@ def reject(inventory: str, forbidden: tuple[str, ...], label: str) -> None:
         )
 
 
+def reject_files(inventory: str, forbidden: tuple[str, ...], label: str) -> None:
+    lowered = inventory.casefold().replace("\\", "/")
+    names = {line.rsplit("/", 1)[-1] for line in lowered.splitlines()}
+    found = [name for name in forbidden if name.casefold() in names]
+    if found:
+        raise SystemExit(f"{label} boundary violation; forbidden-files={found}")
+
+
 def require(inventory: str, required: tuple[str, ...], label: str) -> None:
     lowered = inventory.casefold().replace("\\", "/")
     missing = [token for token in required if token.casefold() not in lowered]
@@ -178,6 +188,7 @@ def main() -> None:
     if arguments.ocr_worker:
         inventory = zip_inventory(arguments.ocr_worker)
         reject(inventory, OCR_FORBIDDEN, "OCR worker")
+        reject_files(inventory, OCR_FORBIDDEN_FILES, "OCR worker")
         write_inventory(arguments.ocr_inventory, inventory)
     if arguments.speech_recognition_worker:
         inventory = zip_inventory(arguments.speech_recognition_worker)

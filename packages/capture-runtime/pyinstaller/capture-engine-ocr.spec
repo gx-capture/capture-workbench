@@ -18,7 +18,9 @@ hiddenimports = (
 )
 datas = (
     collect_data_files("paddleocr")
-    + collect_data_files("paddlex")
+    # PaddleX uses this stylesheet only to export formulas to Word, and it carries no
+    # licence statement. verify_boundaries.py rejects an archive that contains it.
+    + collect_data_files("paddlex", excludes=["**/MML2OMML.XSL"])
     + collect_data_files("pypdfium2")
 )
 datas += [
