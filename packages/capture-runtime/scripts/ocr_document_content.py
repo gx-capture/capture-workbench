@@ -163,15 +163,19 @@ def rare(text, language):
     return [c for c in text if ideograph(c) and c not in FIRST_LEVEL[language]]
 
 
-def sampled_pages(language, name, pages, seed, drawable):
-    """Rows of three invented names, each with one character of the range."""
+def sampled_pages(language, name, seed, drawable):
+    """Rows of three invented names, each with one character of the range.
+
+    ``drawable`` holds one check per page: whether that page's fonts have the character.
+    """
     rng = random.Random(f"{seed}-{name}")
-    need = pages * SAMPLED_ROWS * 3
+    pages, per_page = len(drawable), SAMPLED_ROWS * 3
+    need = pages * per_page
     chosen = []
     for char in rng.sample(RANGES[name], len(RANGES[name])):
         if len(chosen) == need:
             break
-        if drawable(char):
+        if drawable[len(chosen) // per_page](char):
             chosen.append(char)
     if len(chosen) < need:
         raise ValueError(f"The fonts draw too few characters of {name}")

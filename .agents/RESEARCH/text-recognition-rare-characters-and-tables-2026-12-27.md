@@ -8,7 +8,7 @@
 
 | 頁面 | 結果 | 建議 |
 | --- | --- | --- |
-| 含表格的頁面 | 語言模型的完整流程在 72 頁合成頁面上，表格的列、欄與合併儲存格全部正確，整頁字元錯誤率 0.03 %。現行模型的文字幾乎正確（不計順序 0.8 %），但不提供表格結構，且雙欄頁面會逐列交錯（12.3 %）。 | **值得作為選用功能評估。** 決定前須以真實掃描文件確認（§5） |
+| 含表格的頁面 | 語言模型的完整流程在 72 頁合成頁面上，表格的列、欄與合併儲存格全部正確，整頁字元錯誤率 0.04 %。現行模型的文字幾乎正確（不計順序 0.8 %），但不提供表格結構，閱讀順序也會出錯：72 頁合計的整頁字元錯誤率為 12.3 %，其中繁體中文的雙欄頁面因左右兩欄逐列交錯，達 63.5 %。 | **值得作為選用功能評估。** 決定前須以真實掃描文件確認（§5） |
 | 生僻字 | 讀對的比例由 45.6 % 升至 68.8–70.8 %。人名、地名與公文用語由 79–90 % 升至 96–100 %。兩個模型都會把不認得的字寫成形近的常用字。 | **不單獨為此採用。** 若因表格而採用，可一併受益 |
 
 代價：安裝多約 2.0 GB（現行辨識模型為 139 MB），每頁時間約為 1.2–1.8 倍；顯示記憶體約 3.1 GB，與現行相近（§4）。
@@ -22,7 +22,8 @@
 - **語言模型。** GGUF（BF16），llama.cpp b13358 的 Vulkan 版本，只接受 127.0.0.1 的連線。三種讀法：
   - `vlm-page`：整頁以「OCR:」送出。
   - `vlm-pipeline`：PaddleOCR 發布的流程。版面模型 [PP-DocLayoutV4](https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx)（ONNX，在 CPU 執行）找出區塊與順序，文字區塊以「OCR:」、表格以「Table Recognition:」逐塊送出。流程與設定採用 PaddleX 3.8.0 原樣，只替換與模型伺服器連線的部分。
-  - `vlm-blocks`：以真值的區塊取代版面模型，作為上限。
+  - `vlm-blocks`：以真值的區塊取代版面模型。表格頁面的區塊為段落與表格；生僻字頁面的真值以一行為一個區塊，因此在這些頁面上是逐行辨識，並非完整流程的上限。
+  - 回答到長度上限仍未結束時，三種讀法的處理相同：該區塊不計任何文字，該頁計為失敗。`vlm-page` 的區塊就是整頁。
 - 電腦為 RTX 4060 Laptop（8 GB）。兩個模型不同時執行。
 
 ## 2. 生僻字
@@ -39,7 +40,7 @@
 
 讀對的生僻字比例（三種條件合計；條件之間的差距，現行模型在 0.4 個百分點內，完整流程由清晰的 73.5 % 降至 150 dpi 的 64.1 %）：
 
-| 頁面 | 生僻字 | 字典收錄 | 現行 | 整頁 | 完整流程 | 真值區塊 |
+| 頁面 | 生僻字 | 字典收錄 | 現行 | 整頁 | 完整流程 | 真值區塊（逐行） |
 | --- | --- | --- | --- | --- | --- | --- |
 | 人名 | 162 | 98.1 % | 82.1 % | 96.3 % | 96.3 % | 91.4 % |
 | 地名 | 90 | 86.7 % | 78.9 % | 100 % | 95.6 % | 95.6 % |
@@ -58,14 +59,14 @@
 
 - 字典不是現行模型的主要限制。抽樣的 Big5 次常用字有 81.7 % 在字典內，只讀對 42.1 %。真實使用的人名、地名與公文用語多在字典內，現行模型仍漏讀或寫成形近字約一至二成。
 - 讀錯時，兩個模型多半寫成另一個字，輸出本身看不出來，例如語言模型把「旣」寫成「既」。2,058 字中，現行模型寫成別的字約 1,000 字，另有 120 字整個漏掉；完整流程寫成別的字 642 字，沒有漏掉的字。擴充 A 與 B 的字大多仍讀不出來。
-- 逐行裁切（真值區塊）不如整頁或整段，因為前後文變少。因此只重讀個別文字行得不到完整的改善。
+- 逐行辨識（真值區塊）不如整頁或整段，因為前後文變少。因此只重讀個別文字行得不到完整的改善。
 - 三種讀法在這些頁面上都沒有重複輸出，也沒有漏行或增補。
 
 ## 3. 含表格的頁面
 
 | 72 頁 | 現行 | 整頁 | 完整流程 | 真值區塊 |
 | --- | --- | --- | --- | --- |
-| 整頁字元錯誤率 | 12.3 % | 6.1 % | 0.03 % | 0.1 % |
+| 整頁字元錯誤率 | 12.3 % | 6.1 % | 0.04 % | 0.1 % |
 | 不計順序的字元錯誤率 | 0.8 % | 2.6 % | 0.1 % | 0.2 % |
 | 結構完全正確的表格 | 不提供 | 6／72 | 72／72 | 72／72 |
 | 位置與文字都正確的儲存格 | 不提供 | 7.6 % | 99.7 % | 99.5 % |
@@ -86,7 +87,7 @@
 
 - 雙欄頁面若一欄含表格，現行的面板切分多半不成立，左右兩欄逐列交錯。這是現行閱讀順序的已知限制，不需要語言模型也可能改善，可另行評估。
 - 整頁表格的錯誤來自歪斜：部分頁面的列在輸出中錯位，文字本身正確。
-- **整頁送出（`vlm-page`）不適合表格。** 結構多半遺失；雙欄頁面為 19.9 %；日文合併儲存格的 3 頁中，1 頁重複輸出到長度上限，1 頁漏列並增補。頁面上若有兩段相同的文字，也會略過或併成一段（在較早的一版頁面中，12 頁有 9 頁）。完整流程沒有這些情形。
+- **整頁送出（`vlm-page`）不適合表格。** 結構多半遺失；繁體中文的雙欄頁面為 19.9 %；日文合併儲存格的 3 頁中，1 頁重複輸出到長度上限，1 頁漏列並增補。頁面上若有兩段相同的文字，也會略過或併成一段（在較早的一版頁面中，12 頁有 9 頁）。完整流程沒有這些情形。
 
 ## 4. 代價
 
@@ -95,12 +96,14 @@
 | 每頁秒數，生僻字 51 頁：中位數／p95 | 1.6／4.0 | 6.3／7.2 | 2.9／6.4 |
 | 每頁秒數，表格 72 頁：中位數／p95 | 4.3／8.3 | 7.5／11.8 | 5.7／12.4 |
 | 相同 8 頁的總秒數，兩次 | 33、40 | 53、58 | 49、49 |
-| 啟動 | 首頁共約 12 秒 | 伺服器 6–15 秒 | 伺服器 6–15 秒 |
+| 啟動 | 首頁共約 12 秒 | 伺服器 6–15 秒 | 伺服器 6–15 秒，另加版面模型 3.8 秒 |
 | 顯示記憶體（扣除閒置） | 3.4 GB | 3.1 GB | 3.1 GB |
 | 實體記憶體 | 1.0 GB | 1.9 GB | 2.6 GB |
 | 安裝大小 | 139 MB（模型） | 1.82 GB（GGUF）＋80 MB（llama.cpp） | 另加 137 MB（版面模型） |
 
 時間受筆記型電腦的 GPU 降頻影響，同一設定的兩次結果相差可達兩成。
+
+版面模型的載入時間為五次量測的中位數（3.7–5.1 秒），每次使用新的行程，其中約 1.7 秒為匯入 PaddleX。計分報表的 `cold_start_seconds` 只含首頁，不含伺服器與版面模型的載入。
 
 - **授權。** 模型、版面模型與 GGUF 皆為 Apache-2.0；llama.cpp 為 MIT，其 Windows 套件另含 LLVM OpenMP。
 - **若要用於產品**，需要：一個選用的安裝單元（語言模型、版面模型與推論程式）；由 runtime 管理只接受本機連線的推論程序，或改用另一種推論方式；能表達列、欄與合併儲存格的合約欄位；顯示記憶體不足時的處理；以及語言模型不提供逐行座標與信心值，與現有的來源位置對應須另行設計（版面模型只提供區塊位置）。現行 OCR 環境缺少 PaddleOCR 完整流程的部分相依套件。
@@ -121,7 +124,25 @@ python scripts/ocr_screenshot_eval.py synthesize-documents --out <dir>
 python scripts/ocr_screenshot_eval.py run --manifest <dir>/cases.json --model-dir <model> --device directml --candidate baseline --out <runs>
 llama-server --model <gguf> --mmproj <mmproj> --n-gpu-layers 99 --host 127.0.0.1 --port 8118 --ctx-size 16384 --parallel 1 --special --temp 0
 python scripts/ocr_screenshot_eval.py run --manifest <dir>/cases.json --model-dir <model> --device directml --candidate vlm-page --candidate vlm-blocks --candidate vlm-pipeline --layout-model-dir <PP-DocLayoutV4_onnx> --out <runs>
-python scripts/ocr_screenshot_eval.py score --manifest <dir>/cases.json --runs <runs> --dictionary <model>/rec/ppocrv6_dict.txt --out report.json --markdown report.md
+# 兩類頁面分開計分：先把 cases.json 依類別分成三份
+python - <dir> <<'PY'
+import json, pathlib, sys
+folder = pathlib.Path(sys.argv[1])
+cases = json.loads((folder / "cases.json").read_text("utf8"))["cases"]
+tables = [case for case in cases if case["template"].startswith("table-")]
+parts = {
+    "rare": [case for case in cases if case not in tables],
+    "table": tables,
+    "table-zh-Hant": [case for case in tables if case["language"] == "zh-Hant"],
+}
+for name, part in parts.items():
+    (folder / f"cases-{name}.json").write_text(json.dumps({"cases": part}), "utf8")
+PY
+for part in rare table table-zh-Hant; do
+  python scripts/ocr_screenshot_eval.py score --manifest <dir>/cases-$part.json --runs <runs> --dictionary <model>/rec/ppocrv6_dict.txt --out report-$part.json --markdown report-$part.md
+done
 ```
+
+`report-rare.md` 為 §2 的 51 頁，`report-table.md` 為 §3 的 72 頁，`report-table-zh-Hant.md` 的 `template=` 各列為 §3 的繁中版面；§4 的每頁秒數取自前兩份。若以 `cases.json` 直接計分，兩類頁面會合併計算，與本文的表格不同。
 
 模型檔案的版本：`PaddleOCR-VL-1.8-GGUF` 160d75ae、`PP-DocLayoutV4_onnx` beb3488e。頁面使用 Windows 內建字型，種子為 657。

@@ -101,19 +101,31 @@ def test_rare_means_outside_the_first_level_of_the_standard():
 
 
 def test_sampled_rows_hold_distinct_drawable_characters():
-    def drawable(char):
-        return ord(char) % 2
-
-    rows = [
-        row
-        for page in content.sampled_pages("zh-Hant", "extension-a", 2, 1, drawable)
-        for row in page
-    ]
-    found = content.rare("".join(rows), "zh-Hant")
-    assert len(rows) == 2 * content.SAMPLED_ROWS and len(set(found)) == len(rows) * 3
-    assert all(ord(char) % 2 for char in found)
+    # The fonts change from page to page, and with them the characters a page can show.
+    drawable = [lambda char: ord(char) % 2, lambda char: ord(char) % 2 == 0]
+    sampled = list(content.sampled_pages("zh-Hant", "extension-a", 1, drawable))
+    odd, even = (content.rare("".join(rows), "zh-Hant") for rows in sampled)
+    assert [len(rows) for rows in sampled] == [content.SAMPLED_ROWS] * 2
+    assert len(set(odd + even)) == 2 * content.SAMPLED_ROWS * 3
+    assert all(ord(char) % 2 for char in odd) and not any(ord(char) % 2 for char in even)
     with pytest.raises(ValueError, match="too few"):
-        list(content.sampled_pages("zh-Hant", "extension-a", 1, 1, lambda char: None))
+        list(content.sampled_pages("zh-Hant", "extension-a", 1, [lambda char: None]))
+
+
+def test_sampled_characters_are_checked_with_the_fonts_of_their_page(fonts, monkeypatch):
+    lacking = "".join(content.RANGES["extension-a"][::2])
+    monkeypatch.setattr(Face, "lacks", lacking)
+    monkeypatch.setattr(pages, "_FONTS", {"zh-Hant": ("second.ttc", "first.ttc")})
+    monkeypatch.setattr(pages, "_FALLBACK", ())
+    monkeypatch.setattr(pages, "TABLE_TEMPLATES", ())
+    monkeypatch.setattr(content, "WRITTEN", {})
+    monkeypatch.setattr(content, "SAMPLED", (("zh-Hant", "extension-a", 2),))
+    # Drawing refuses a character that the page's fonts lack.
+    drawn = [
+        {char for block in page.blocks for line in block["lines"] for char in line["text"]}
+        for *_, page in pages.drawn_pages(fonts, 1, False)
+    ]
+    assert [bool(chars & set(lacking)) for chars in drawn] == [True, False]
 
 
 def test_quick_set_covers_every_template_with_consistent_truth(fonts, tmp_path, monkeypatch):
@@ -278,6 +290,16 @@ def test_score_reports_rare_characters_lines_and_tables_without_the_text(tmp_pat
         assert private not in report + (tmp_path / "r.json").read_text("utf8")
 
 
+def test_a_page_with_two_tables_is_refused():
+    table = dict(kind="table", cells=CELLS)
+    case = dict(text=["x"], language="zh-Hant")
+    image = dict(sha256="same", regions=[], answers=[dict(answer=OTSL, truncated=False)])
+    counts = score.document_counts(case, dict(sha256="same", blocks=[table]), image)
+    assert counts["table"]["tables"] == 1
+    with pytest.raises(ValueError, match="more than one table"):
+        score.document_counts(case, dict(sha256="same", blocks=[table, table]), image)
+
+
 def test_lines_left_out_are_counted_from_the_page():
     counts = score.line_presence("第一行的文字\n另有附件三張\n短", "第一行的文宇")
     assert counts == dict(lines=2, lines_left_out=1, read_lines=1, lines_added=0)
@@ -307,8 +329,58 @@ def test_only_the_block_candidate_gets_the_true_blocks(tmp_path, monkeypatch):
     assert saved["device"] == "vlm-server"
 
 
+class PublishedPipeline:
+    """Asks for the text blocks first, as PaddleOCR groups them, then for the table."""
+
+    def __init__(self, layout_dir, recognizer):
+        self.recognizer = recognizer
+
+    def predict(self, page, use_queues):
+        assert not use_queues
+        asked = [dict(image=page, query=query) for query in ("OCR:", "Table Recognition:")]
+        (text, _) = (item["result"] for item in self.recognizer.predict(asked, max_pixels=1))
+        block = SimpleNamespace
+        return [
+            dict(
+                parsing_res_list=[
+                    block(label="table", content="<table>", bbox=[1, 2, 30, 40]),
+                    block(label="text", content=text, bbox=[1, 50, 30, 60]),
+                    block(label="image", content="", bbox=[1, 70, 30, 80]),
+                ]
+            )
+        ]
+
+
+@pytest.mark.parametrize("cut", ["OCR:", "Table Recognition:"])
+def test_a_cut_answer_drops_its_block_and_fails_the_page_in_every_way(monkeypatch, cut):
+    answers = {"OCR:": "第一段", "Table Recognition:": OTSL}
+
+    def request(url, image, prompt, max_tokens):
+        return answers[prompt], dict(finish_reason="length" if prompt == cut else "stop")
+
+    monkeypatch.setattr(document.vlm, "request", request)
+    monkeypatch.setattr(pipeline, "published_pipeline", PublishedPipeline)
+    image = Image.new("RGB", (40, 90))
+    blocks = [dict(kind="table", box=[1, 2, 30, 40]), dict(kind="text", box=[1, 50, 30, 60])]
+    kept = ["第一段"] if cut != "OCR:" else [cell["text"] for cell in CELLS]
+    expected = [
+        (document.read("url", image, blocks), kept),
+        (pipeline.PipelineReader("layout", "url").read(image), kept),
+    ]
+    if cut == "OCR:":
+        # The whole page is one block, so nothing is left of it.
+        expected.append((document.read("url", image, None), []))
+    truth = dict(sha256="same", blocks=[dict(kind="table", cells=CELLS)])
+    case = dict(text=["第一段"], language="zh-Hant")
+    for result, texts in expected:
+        assert [region["text"] for region in result["regions"]] == texts
+        counts = score.document_counts(case, truth, dict(result, sha256="same"))
+        assert (counts["answers"]["endless_answers"], counts["answers"]["failed_pages"]) == (1, 1)
+        assert counts["table"].get("right_cells", 0) == (9 if len(texts) == 9 else 0)
+
+
 def test_published_pipeline_keeps_block_order_and_raw_table_answers(tmp_path, monkeypatch):
-    answers = {"OCR:": ("第一行\n第二行", "stop"), "Table Recognition:": (OTSL, "length")}
+    answers = {"OCR:": ("第一行\n第二行", "stop"), "Table Recognition:": (OTSL, "stop")}
     sent = []
 
     def request(url, image, prompt, max_tokens):
@@ -316,29 +388,8 @@ def test_published_pipeline_keeps_block_order_and_raw_table_answers(tmp_path, mo
         text, reason = answers[prompt]
         return text, dict(finish_reason=reason)
 
-    class Pipeline:
-        """Asks for the text blocks first, as PaddleOCR groups them, then for the table."""
-
-        def __init__(self, recognizer):
-            self.recognizer = recognizer
-
-        def predict(self, page, use_queues):
-            assert not use_queues
-            asked = [dict(image=page, query=query) for query in answers]
-            (text, _) = (item["result"] for item in self.recognizer.predict(asked, max_pixels=1))
-            block = SimpleNamespace
-            return [
-                dict(
-                    parsing_res_list=[
-                        block(label="table", content="<table>", bbox=[1, 2, 30, 40]),
-                        block(label="text", content=text, bbox=[1, 50, 30, 60]),
-                        block(label="image", content="", bbox=[1, 70, 30, 80]),
-                    ]
-                )
-            ]
-
     monkeypatch.setattr(pipeline.vlm, "request", request)
-    monkeypatch.setattr(pipeline, "published_pipeline", lambda _, recognizer: Pipeline(recognizer))
+    monkeypatch.setattr(pipeline, "published_pipeline", PublishedPipeline)
     Image.new("RGB", (40, 90), (250, 120, 10)).save(tmp_path / "page.png")
     case = dict(id="a", kind="page", images=["page.png"], text=["x"])
     (tmp_path / "cases.json").write_text(json.dumps(dict(cases=[case])), "utf8")
@@ -359,5 +410,5 @@ def test_published_pipeline_keeps_block_order_and_raw_table_answers(tmp_path, mo
     assert saved["blocks"] == ["table", "text", "image"] and saved["device"] == "vlm-server"
     assert [(a["kind"], a["truncated"]) for a in saved["answers"]] == [
         ("text", False),
-        ("table", True),
+        ("table", False),
     ]

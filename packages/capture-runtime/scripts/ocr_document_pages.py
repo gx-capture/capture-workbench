@@ -320,10 +320,10 @@ def drawn_pages(folder, seed, quick):
         yield language, group, 1, rare_page(fonts(language, count), lines)
         count += 1
     for language, name, pages in content.SAMPLED:
-        drawable = fonts(language, 0).path
-        samples = content.sampled_pages(language, name, pages, seed, drawable)
-        for number, lines in enumerate(samples, 1):
-            yield language, name, number, rare_page(fonts(language, count), lines)
+        faces = [fonts(language, count + i) for i in range(pages)]
+        samples = content.sampled_pages(language, name, seed, [face.path for face in faces])
+        for number, (face, lines) in enumerate(zip(faces, samples, strict=True), 1):
+            yield language, name, number, rare_page(face, lines)
             count += 1
     for language, copies in (("zh-Hant", 1 if quick else 3), ("ja", 1)):
         for template in TABLE_TEMPLATES:

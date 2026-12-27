@@ -2,8 +2,8 @@
 
 ``page`` sends the page with the model's text prompt. ``blocks`` crops the true
 blocks of a synthetic page and sends each with the prompt for its kind, in
-reading order. The published pipeline does the same with the blocks its own
-layout model finds, so ``blocks`` is the upper bound of that pipeline.
+reading order, in place of the blocks a layout model would find. On a page of rare
+characters every line is a block, so there ``blocks`` reads line by line.
 """
 
 import ocr_screenshot_vlm as vlm

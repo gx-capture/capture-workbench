@@ -3,7 +3,8 @@
 Its layout model finds the blocks, their kinds and their order; each block goes to
 the vision model; PaddleOCR joins and trims the answers. Only the client of the
 model server is replaced: the evaluation's own one accepts loopback addresses only
-and keeps the raw answers.
+and keeps the raw answers. A block whose answer ran into the limit has no text, as
+in ``ocr_document_vlm``.
 """
 
 import numpy as np
@@ -12,6 +13,10 @@ from ocr_document_vlm import MAX_TOKENS, PROMPTS, lines
 from PIL import Image
 
 PIPELINE = "PaddleOCR-VL-1.8"
+
+
+def answer_text(answer):
+    return "" if answer["truncated"] else answer["answer"]
 
 
 class Recognizer:
@@ -28,7 +33,7 @@ class Recognizer:
             kind = "table" if block["query"] == PROMPTS["table"] else "text"
             truncated = details["finish_reason"] == "length"
             self.answers.append(dict(details, kind=kind, answer=text, truncated=truncated))
-            yield dict(result=text)
+            yield dict(result=answer_text(self.answers[-1]))
 
     def close(self):
         pass
@@ -65,7 +70,7 @@ class PipelineReader:
         self.recognizer.answers = answers = []
         page = np.asarray(image.convert("RGB"))[:, :, ::-1]
         (result,) = self.pipeline.predict(page, use_queues=False)
-        tables = iter([a["answer"] for a in answers if a["kind"] == "table"])
+        tables = iter([answer_text(a) for a in answers if a["kind"] == "table"])
         regions, kinds = [], []
         for block in result["parsing_res_list"]:
             kinds.append(block.label)

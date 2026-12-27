@@ -89,13 +89,14 @@ def document_counts(case, truth, image, dictionary=None):
         counts["answers"] = dict(
             answers=len(answers), endless_answers=endless, pages=1, failed_pages=int(endless > 0)
         )
-    for block in truth["blocks"]:
-        if block["kind"] == "table":
-            read = [table_cells(a["answer"]) for a in answers if not a["truncated"]]
-            counts["table"] = dict(
-                table_counts(block["cells"], next(filter(None, read), None)),
-                **cell_texts(block["cells"], actual),
-            )
+    tables = [block["cells"] for block in truth["blocks"] if block["kind"] == "table"]
+    if len(tables) > 1:
+        raise ValueError("A page with more than one table cannot be scored")
+    for cells in tables:
+        read = [table_cells(a["answer"]) for a in answers if not a["truncated"]]
+        counts["table"] = dict(
+            table_counts(cells, next(filter(None, read), None)), **cell_texts(cells, actual)
+        )
     return counts
 
 
