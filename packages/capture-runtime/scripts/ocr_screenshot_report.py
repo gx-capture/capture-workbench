@@ -5,16 +5,20 @@ from collections import Counter, defaultdict
 from math import ceil
 from statistics import median
 
+import ocr_document_score as documents
+from ocr_document_pages import CONDITIONS
+from ocr_document_pages import TEMPLATES as DOCUMENT_TEMPLATES
 from ocr_screenshot_geometry import replay
 from ocr_screenshot_metrics import line_counts, metrics, page_counts, spans
-from ocr_screenshot_runner import CANDIDATES
+from ocr_screenshot_runner import CANDIDATES, model_only
 from ocr_screenshot_synthesis import SIZES
 from ocr_screenshot_vertical import TEMPLATES as VERTICAL_TEMPLATES
 from ocr_screenshot_whole_screen import TEMPLATES as WHOLE_SCREEN_TEMPLATES
 
 DIMENSIONS = {
     "language": ("zh-Hant", "en", "ja"),
-    "template": (*SIZES, *VERTICAL_TEMPLATES, *WHOLE_SCREEN_TEMPLATES),
+    "template": (*SIZES, *VERTICAL_TEMPLATES, *WHOLE_SCREEN_TEMPLATES, *DOCUMENT_TEMPLATES),
+    "condition": tuple(CONDITIONS),
     "theme": ("light", "dark", "dim"),
     "scale": (1, 2),
     # Vertical and handwritten cases only. Horizontal printed cases have no
@@ -34,8 +38,10 @@ def groups(case):
             yield f"{key}={case[key]}"
 
 
-def evaluate(case, truth, images):
+def evaluate(case, truth, images, dictionary=None):
     counts, hits = score_text(case, truth, images)
+    if case["kind"] == "page" and truth is not None:
+        counts.update(documents.document_counts(case, truth, images[0], dictionary))
     for values in counts.values():
         if "replacements" in images[0]:
             values["replaced"] = sum(len(im["replacements"]) for im in images)
@@ -75,6 +81,10 @@ def read_by_vertical_reader(case, name, images):
     )
 
 
+def measured(name, counts):
+    return documents.rates(name, counts) if name in documents.RATES else metrics(counts)
+
+
 def rank(row):
     if "spans" in row:
         value = row["spans"]["mean_accuracy"]
@@ -109,7 +119,7 @@ def observations(args, case):
         record = read(path)
         images = record["images"]
         identity = [v["sha256"] for v in images]
-        if "spotting" not in CANDIDATES[name]:
+        if not model_only(CANDIDATES[name]):
             devices = [v["device"] for v in images]
             if product_devices is not None and devices != product_devices:
                 raise ValueError("Unpaired inputs")
@@ -124,7 +134,7 @@ def observations(args, case):
                 region["source_index"] = index
         cold = record.get("cold_start_seconds")
         yield name, images, float(cold) if cold is not None else None
-        if name == args.baseline and "spotting" not in CANDIDATES[name]:
+        if name == args.baseline and not model_only(CANDIDATES[name]):
             for alt in ("order-rows", "order-columns", "order-parallel"):
                 yield (
                     alt,
@@ -135,6 +145,9 @@ def observations(args, case):
 
 def build_report(args, cases):
     totals = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))
+    dictionary = getattr(args, "dictionary", None)
+    if dictionary is not None:
+        dictionary = set(dictionary.read_text(encoding="utf8").splitlines())
     paired = defaultdict(lambda: defaultdict(Counter))
     times = defaultdict(list)
     cold_starts = {}
@@ -143,13 +156,13 @@ def build_report(args, cases):
     reads = Counter()
     vertical_cases = sum(case.get("writing") == "vertical" for case in cases)
     for case in cases:
-        truth = read(args.manifest.parent / case["truth"]) if case["kind"] == "lines" else None
+        truth = read(args.manifest.parent / case["truth"]) if "truth" in case else None
         rows = details[case["id"]] = {}
         for name, images, cold in observations(args, case):
             if read_by_vertical_reader(case, name, images):
                 reads[name] += 1
-            counts, hits = evaluate(case, truth, images)
-            row = rows[name] = {k: metrics(v) for k, v in counts.items()}
+            counts, hits = evaluate(case, truth, images, dictionary)
+            row = rows[name] = {k: measured(k, v) for k, v in counts.items()}
             row["hits"] = hits
             if name in CANDIDATES:
                 cold_starts.setdefault(name, cold)
@@ -168,7 +181,7 @@ def build_report(args, cases):
     if any(len(used) > 1 for used in devices.values()):
         raise ValueError("Mixed devices")
     summary = {
-        n: {g: {k: metrics(v) for k, v in data.items()} for g, data in by_group.items()}
+        n: {g: {k: measured(k, v) for k, v in data.items()} for g, data in by_group.items()}
         for n, by_group in totals.items()
     }
     timing = {
@@ -202,6 +215,8 @@ def markdown(report):
     for name, groups_data in report["summary"].items():
         for group, data in groups_data.items():
             for k, m in data.items():
+                if k in documents.RATES:
+                    continue
                 values = [
                     m.get(f)
                     for f in (
@@ -266,6 +281,7 @@ def markdown(report):
     )
     lines.extend(f"| {name} | {count} |" for name, count in block["read"].items())
     lines.extend(graphic_section(report))
+    lines.extend(documents.section(report))
     return "\n".join(lines) + "\n"
 
 

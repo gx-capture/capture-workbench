@@ -7,6 +7,7 @@ import time
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from dataclasses import asdict, replace
 
+import ocr_document_vlm as document
 import ocr_screenshot_vlm as vlm
 from ocr_screenshot_geometry import bounds, match
 from PIL import Image, ImageOps, ImageStat
@@ -36,6 +37,8 @@ CANDIDATES = {
     },
     "vlm-reread-random-10": dict(percent=10, margin=3, selection="random", seed=578),
     "vlm-spotting": dict(spotting=True, coordinates="normalized"),
+    "vlm-page": dict(document="page"),
+    "vlm-blocks": dict(document="blocks"),
     "invert-dark": {"invert_below": 128},
     "contrast-stretch": {"percentiles": [1, 99]},
     "upscale-1.5x": {"scale": 1.5},
@@ -54,6 +57,19 @@ READER_IN_MODEL_DIR_ERROR = (
     "--model-dir contains the vertical reader, so every candidate would use it;"
     " compare vertical-reader from a model directory without it"
 )
+
+
+def model_only(params):
+    """The vision model reads the page itself; no OCR engine starts."""
+    return "spotting" in params or "document" in params
+
+
+def true_blocks(args, case, params):
+    """The drawn blocks of a synthetic document page, for the candidate that reads them."""
+    if params.get("document") != "blocks":
+        return None
+    truth = json.loads((args.manifest.parent / case["truth"]).read_text(encoding="utf8"))
+    return truth["blocks"]
 
 
 def vertical_model_dir(args):
@@ -206,7 +222,7 @@ def tiled(adapter, im, params, device):
     return [merged[i] for i in order]
 
 
-def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL):
+def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL, blocks=None):
     start = time.perf_counter()
     route = None
     with Image.open(io.BytesIO(data)) as raw:
@@ -214,6 +230,9 @@ def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL):
         tiles = "height_ratio" in params and im.height > im.width * params["height_ratio"]
         if "spotting" in params:
             result = vlm.spotting(url, im, params["coordinates"])
+            device = "vlm-server"
+        elif "document" in params:
+            result = document.read(url, im.convert("RGB"), blocks)
             device = "vlm-server"
         else:
             # A tile is not a page, so a tiled read keeps no page route.
@@ -251,7 +270,7 @@ def run(args, cases):
     args.out.mkdir(exist_ok=True, parents=True)
     for name in names:
         params = CANDIDATES[name]
-        if "spotting" in params:
+        if model_only(params):
             run_cases(args, cases, name, None)
             continue
         if "selection" in params and getattr(args, "regions_from", None):
@@ -284,16 +303,16 @@ def run_cases(args, cases, name, adapter):
         params = dict(params, coordinates=args.vlm_coordinates)
     execution = Execution(adapter)
 
-    def measure(path):
+    def measure(case, path):
         data = (args.manifest.parent / path).read_bytes()
-        return recognize(
-            execution, data, params, args.device, getattr(args, "vlm_url", vlm.DEFAULT_URL)
-        )
+        url = getattr(args, "vlm_url", vlm.DEFAULT_URL)
+        blocks = true_blocks(args, case, params)
+        return recognize(execution, data, params, args.device, url, blocks)
 
-    cold = measure(cases[0]["images"][0])["seconds"]
+    cold = measure(cases[0], cases[0]["images"][0])["seconds"]
     pending = []
     for case in cases:
-        images = [measure(p) for p in case["images"]]
+        images = [measure(case, p) for p in case["images"]]
         result = dict(
             id=case["id"], candidate=name, parameters=params, images=images, cold_start_seconds=cold
         )
