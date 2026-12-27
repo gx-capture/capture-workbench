@@ -61,6 +61,11 @@ def main():
     )
     runner.add_argument("--vlm-url", default=DEFAULT_URL)
     runner.add_argument(
+        "--layout-model-dir",
+        type=Path,
+        help="Directory of the document pipeline's layout model; required for vlm-pipeline",
+    )
+    runner.add_argument(
         "--regions-from",
         type=Path,
         help="Reread candidates read regions from these stored baseline runs; no OCR runs",

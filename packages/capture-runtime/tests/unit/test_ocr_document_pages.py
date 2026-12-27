@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 try:
     import ocr_document_content as content
     import ocr_document_pages as pages
+    import ocr_document_pipeline as pipeline
     import ocr_document_score as score
     import ocr_document_vlm as document
     import ocr_screenshot_eval as cli
@@ -304,3 +305,59 @@ def test_only_the_block_candidate_gets_the_true_blocks(tmp_path, monkeypatch):
     assert given == [None, None, ["drawn"], ["drawn"]]  # the first page also warms up
     saved = json.loads((tmp_path / "a.vlm-page.json").read_text("utf8"))["images"][0]
     assert saved["device"] == "vlm-server"
+
+
+def test_published_pipeline_keeps_block_order_and_raw_table_answers(tmp_path, monkeypatch):
+    answers = {"OCR:": ("第一行\n第二行", "stop"), "Table Recognition:": (OTSL, "length")}
+    sent = []
+
+    def request(url, image, prompt, max_tokens):
+        sent.append((url, prompt, image.getpixel((0, 0))))
+        text, reason = answers[prompt]
+        return text, dict(finish_reason=reason)
+
+    class Pipeline:
+        """Asks for the text blocks first, as PaddleOCR groups them, then for the table."""
+
+        def __init__(self, recognizer):
+            self.recognizer = recognizer
+
+        def predict(self, page, use_queues):
+            assert not use_queues
+            asked = [dict(image=page, query=query) for query in answers]
+            (text, _) = (item["result"] for item in self.recognizer.predict(asked, max_pixels=1))
+            block = SimpleNamespace
+            return [
+                dict(
+                    parsing_res_list=[
+                        block(label="table", content="<table>", bbox=[1, 2, 30, 40]),
+                        block(label="text", content=text, bbox=[1, 50, 30, 60]),
+                        block(label="image", content="", bbox=[1, 70, 30, 80]),
+                    ]
+                )
+            ]
+
+    monkeypatch.setattr(pipeline.vlm, "request", request)
+    monkeypatch.setattr(pipeline, "published_pipeline", lambda _, recognizer: Pipeline(recognizer))
+    Image.new("RGB", (40, 90), (250, 120, 10)).save(tmp_path / "page.png")
+    case = dict(id="a", kind="page", images=["page.png"], text=["x"])
+    (tmp_path / "cases.json").write_text(json.dumps(dict(cases=[case])), "utf8")
+    argv = ["eval", "run", "--device", "cpu", "--model-dir", str(tmp_path), "--out", str(tmp_path)]
+    argv += ["--manifest", str(tmp_path / "cases.json"), "--candidate", "vlm-pipeline"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(ValueError, match="--layout-model-dir"):
+        cli.main()
+    monkeypatch.setattr(sys, "argv", [*argv, "--layout-model-dir", str(tmp_path)])
+    cli.main()
+
+    # The pipeline's blue-green-red array reaches the model in the page's own colours.
+    assert sent[:2] == [(cli.DEFAULT_URL, prompt, (250, 120, 10)) for prompt in answers]
+    saved = json.loads((tmp_path / "a.vlm-pipeline.json").read_text("utf8"))["images"][0]
+    cells = [cell["text"] for cell in CELLS]
+    assert [region["text"] for region in saved["regions"]] == [*cells, "第一行", "第二行"]
+    assert saved["regions"][0]["polygon"] == [[1, 2], [30, 2], [30, 40], [1, 40]]
+    assert saved["blocks"] == ["table", "text", "image"] and saved["device"] == "vlm-server"
+    assert [(a["kind"], a["truncated"]) for a in saved["answers"]] == [
+        ("text", False),
+        ("table", True),
+    ]

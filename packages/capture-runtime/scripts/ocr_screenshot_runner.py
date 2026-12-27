@@ -39,6 +39,7 @@ CANDIDATES = {
     "vlm-spotting": dict(spotting=True, coordinates="normalized"),
     "vlm-page": dict(document="page"),
     "vlm-blocks": dict(document="blocks"),
+    "vlm-pipeline": dict(document="pipeline"),
     "invert-dark": {"invert_below": 128},
     "contrast-stretch": {"percentiles": [1, 99]},
     "upscale-1.5x": {"scale": 1.5},
@@ -53,6 +54,7 @@ CANDIDATES = {
 }
 
 VERTICAL_READER_DIR_ERROR = "vertical-reader requires --vertical-model-dir"
+LAYOUT_DIR_ERROR = "vlm-pipeline requires --layout-model-dir"
 READER_IN_MODEL_DIR_ERROR = (
     "--model-dir contains the vertical reader, so every candidate would use it;"
     " compare vertical-reader from a model directory without it"
@@ -223,6 +225,7 @@ def tiled(adapter, im, params, device):
 
 
 def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL, blocks=None):
+    # For the candidate that runs it, ``adapter`` is the published document pipeline.
     start = time.perf_counter()
     route = None
     with Image.open(io.BytesIO(data)) as raw:
@@ -232,7 +235,9 @@ def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL, blocks=None):
             result = vlm.spotting(url, im, params["coordinates"])
             device = "vlm-server"
         elif "document" in params:
-            result = document.read(url, im.convert("RGB"), blocks)
+            image = im.convert("RGB")
+            piped = params["document"] == "pipeline"
+            result = adapter.read(image) if piped else document.read(url, image, blocks)
             device = "vlm-server"
         else:
             # A tile is not a page, so a tiled read keeps no page route.
@@ -270,6 +275,9 @@ def run(args, cases):
     args.out.mkdir(exist_ok=True, parents=True)
     for name in names:
         params = CANDIDATES[name]
+        if params.get("document") == "pipeline":
+            run_pipeline(args, cases, name)
+            continue
         if model_only(params):
             run_cases(args, cases, name, None)
             continue
@@ -284,10 +292,22 @@ def run(args, cases):
                 adapter.discard_open_evidence()
 
 
+def run_pipeline(args, cases, name):
+    """PaddleOCR prints block text and warnings; neither belongs in a log."""
+    if args.layout_model_dir is None:
+        raise ValueError(LAYOUT_DIR_ERROR)
+    from ocr_document_pipeline import PipelineReader
+
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        run_cases(args, cases, name, PipelineReader(args.layout_model_dir, args.vlm_url))
+
+
 class Execution:
     def __init__(self, adapter):
         self.adapter = adapter
         self.pending = False
+        if hasattr(adapter, "read"):
+            self.read = adapter.read
 
     def extract_png(self, png):
         result = self.adapter.extract_png(png)
