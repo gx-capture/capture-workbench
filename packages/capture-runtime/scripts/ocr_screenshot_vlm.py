@@ -44,7 +44,7 @@ def answer_text(content):
     return CONTROL_TOKEN.sub("", content).strip()
 
 
-def request(url, image, prompt, timeout=120):
+def request(url, image, prompt, timeout=120, max_tokens=None):
     # Direct connection: never inherit a proxy or follow a redirect with screenshot data.
     host, port, path = endpoint(url)
     stream = io.BytesIO()
@@ -54,7 +54,10 @@ def request(url, image, prompt, timeout=120):
         dict(type="image_url", image_url=dict(url="data:image/png;base64," + data)),
         dict(type="text", text=prompt),
     ]
-    body = json.dumps(dict(messages=[dict(role="user", content=content)], temperature=0))
+    body = dict(messages=[dict(role="user", content=content)], temperature=0)
+    if max_tokens is not None:
+        body["max_tokens"] = max_tokens
+    body = json.dumps(body)
     connection = HTTPConnection(host, port, timeout=timeout)
     start = time.perf_counter()
     try:
