@@ -229,7 +229,7 @@ def two_columns(page, words, rng):
     y = page.table(_MARGIN, y, (460, 200, 320), grid([head, *rows])) + 60
     page.paragraph(_MARGIN, y, words["after"], width)
     y = 380
-    for text in (words["side"], words["after"], words["before"]):
+    for text in (words["side"], *words["beside"]):
         y = page.paragraph(_MARGIN + width + 120, y, text, width) + 40
 
 
