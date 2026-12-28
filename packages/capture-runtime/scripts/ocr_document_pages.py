@@ -42,10 +42,11 @@ _SIZE = 50  # 12 pt at 300 dpi
 _PAD = 14
 # The page font changes from page to page; the rest draw what it lacks, as an office
 # program does. The entries of one tuple are tried in order.
-_FALLBACK = ("mingliu.ttc", "msjh.ttc", "mingliub.ttc", "simsunb.ttf", "msgothic.ttc")
-_FONTS = {
+FALLBACK = ("mingliu.ttc", "msjh.ttc", "mingliub.ttc", "simsunb.ttf", "msgothic.ttc")
+FONTS = {
     "zh-Hant": ("kaiu.ttf", "mingliu.ttc", "msjh.ttc"),
     "ja": ("YuGothR.ttc", "msgothic.ttc", "meiryo.ttc"),
+    "en": ("times.ttf", "arial.ttf", "calibri.ttf"),
 }
 _UNASSIGNED = "\U0010fffe"
 
@@ -264,12 +265,12 @@ def noise(size, rng, sigma):
     )
 
 
-def deliver(image, condition, rng):
+def deliver(image, condition, rng, tilt=(0.4, 0.9)):
     """Return the delivered image and the function that moves a drawn box onto it."""
     dpi, scanned = CONDITIONS[condition]
     scale = dpi / DRAWN_DPI
     size = tuple(round(v * scale) for v in image.size)
-    angle = rng.choice((-1, 1)) * rng.uniform(0.4, 0.9) if scanned else 0
+    angle = rng.choice((-1, 1)) * rng.uniform(*tilt) if scanned else 0
     if scanned:
         image = image.rotate(angle, Image.Resampling.BICUBIC, fillcolor="white")
     image = image.resize(size, Image.Resampling.LANCZOS)
@@ -312,8 +313,8 @@ def drawn_pages(folder, seed, quick):
     """Yield (language, template, number, page)."""
 
     def fonts(language, number):
-        own = _FONTS[language]
-        return Fonts(folder, (own[number % len(own)], *_FALLBACK))
+        own = FONTS[language]
+        return Fonts(folder, (own[number % len(own)], *FALLBACK))
 
     count = 0
     for (language, group), lines in content.WRITTEN.items():

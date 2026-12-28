@@ -135,7 +135,7 @@ def _place(measured, cell, upper_right):
     return target_x - left, target_y - top
 
 
-def _draw_line(draw, font, text, place):
+def draw_line(draw, font, text, place):
     language, x, y, em = place
     boxes = []
     for index, char in enumerate(text):
@@ -177,11 +177,11 @@ def _render(font_path, language, tiers):
         xs = _xs(len(tier), _PAGE_W)
         for x, item in zip(xs, tier, strict=True):
             text, ruby = _row(item)
-            box = _draw_line(draw, body_font, text, (language, x, top, _EM))
+            box = draw_line(draw, body_font, text, (language, x, top, _EM))
             lines.append(_record(text, box, tier_index, "body"))
             if not ruby:
                 continue
-            ruby_box = _draw_line(
+            ruby_box = draw_line(
                 draw,
                 ruby_font,
                 ruby,
