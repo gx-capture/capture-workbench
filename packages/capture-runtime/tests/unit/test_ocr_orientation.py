@@ -34,10 +34,9 @@ def test_boxes_and_points_move_with_the_page(turn):
     assert turned.point(lambda v: 255 - v).getbbox() == tuple(moved)
     # The top left corner of a page turned clockwise by 90 degrees is at the top right.
     assert pages.turn_points([(0, 0)], (300, 200), 90) == [(200, 0)]
-    back = pages.turn_points([moved[:2], moved[2:]], turned.size, (360 - turn) % 360)
-    assert sorted(back) == sorted(
-        pages.turn_points([moved[2:], moved[:2]], turned.size, -turn % 360)
-    )
+    corners = [box[:2], box[2:]]
+    there = pages.turn_points(corners, page.size, turn)
+    assert pages.turn_points(there, turned.size, -turn % 360) == corners
     assert pages.turn_box(moved, turned.size, -turn % 360) == list(box)
 
 
