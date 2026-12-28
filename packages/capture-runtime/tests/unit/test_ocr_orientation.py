@@ -66,10 +66,25 @@ def test_vertical_writing_is_set_side_by_side():
 )
 def test_lines_tell_the_turn_or_nothing(read_as, turn):
     row = dict(lines=[{name: (score, 9) for name, score in read_as.items()}])
+    row["tall"], row["wide"] = (8, 2) if "h90" in read_as else (2, 8)
     assert report.from_lines(row) == turn
     row["scores"] = {"0": 0.1, "90": 0.7, "180": 0.1, "270": 0.1}
     assert report.agreed(row) == (90 if turn == 90 else 0)
-    assert report.from_lines(dict(lines=[])) == 0
+    assert report.from_lines(dict(lines=[], tall=0, wide=0)) == 0
+    # The longest lines may belong to a part that lies on its side on an upright page.
+    assert report.from_lines(dict(row, tall=5, wide=5)) == 0
+
+
+@pytest.mark.parametrize(
+    ("start", "size", "direction"),
+    [(0, (90, 9), 0), (2, (90, 9), 180), (0, (9, 60), 90), (1, (9, 60), 90), (3, (9, 60), 270)],
+)
+def test_the_strip_of_a_line_runs_as_its_corners_say(start, size, direction):
+    width, height = size
+    corners = [[0, 0], [width, 0], [width, height], [0, height]]
+    # A box of a skewed page may start at any corner, always clockwise.
+    polygon = corners[start:] + corners[:start]
+    assert cli.reading_direction(polygon)[0] == direction
 
 
 def test_a_box_speaks_for_the_turns_that_can_give_it_its_shape():
@@ -81,7 +96,7 @@ def test_a_box_speaks_for_the_turns_that_can_give_it_its_shape():
         text_rec_model=lambda strips: [dict(rec_score=0.5, rec_text="ab ") for _ in strips],
     )
     evidence = cli.line_evidence(owner, np.zeros((100, 100, 3), np.uint8))
-    assert (evidence["boxes"], evidence["tall"]) == (2, 1)
+    assert (evidence["boxes"], evidence["tall"], evidence["wide"]) == (2, 1, 1)
     assert [set(line) for line in evidence["lines"]] == [
         {"h0", "h180", "v90", "v270"},
         {"h90", "h270", "v0", "v180"},

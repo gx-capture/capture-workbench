@@ -65,10 +65,20 @@ def label_scores(model, image):
     return {name: round(float(score), 4) for name, score in pairs}
 
 
-def side_lengths(polygon):
+def reading_direction(polygon):
+    """Where on the page the product's strip of a line runs, in degrees clockwise from
+    the right, and how long the line is for its height.
+
+    The detector may start a skewed box at another corner, so the order of the corners
+    decides, not the shape of the box on the page.
+    """
     corners = np.asarray(polygon, dtype=float)
-    across = np.linalg.norm(corners - np.roll(corners, -1, axis=0), axis=1)
-    return max(across[0], across[2]), max(across[1], across[3])
+    edges = np.roll(corners, -1, axis=0) - corners
+    width, height = np.linalg.norm(edges, axis=1).reshape(2, 2).max(axis=0)
+    # The cropper lays a tall crop on its left side: it then runs along the second edge.
+    x, y = edges[1] if height >= TALL * width else edges[0]
+    quarter = (0 if x > 0 else 2) if abs(x) >= abs(y) else (1 if y > 0 else 3)
+    return 90 * quarter, max(width, height) / min(width, height)
 
 
 def upright_cells(strip):
@@ -94,25 +104,28 @@ def line_evidence(owner, image):
     [found], detect_ms = timed(find_lines, owner, image)
     polygons = found["dt_polys"]
     if not len(polygons):
-        return dict(boxes=0, tall=0, lines=[], detect_ms=detect_ms)
-    sides = [side_lengths(polygon) for polygon in polygons]
-    tall = [h >= TALL * w for w, h in sides]
-    longest = sorted(range(len(sides)), key=lambda i: -max(sides[i]) / min(sides[i]))
-    chosen = longest[:SAMPLED_LINES]
+        return dict(boxes=0, tall=0, wide=0, lines=[], detect_ms=detect_ms)
+    found = [reading_direction(polygon) for polygon in polygons]
+    on_side = [direction in (90, 270) for direction, length in found if length >= TALL]
+    chosen = sorted(range(len(found)), key=lambda i: -found[i][1])[:SAMPLED_LINES]
     strips, names = [], []
     for i, crop in zip(
         chosen, owner._crop_by_polys(image, [polygons[i] for i in chosen]), strict=True
     ):
-        # The cropper has laid a tall crop on its left side, as the product reads it.
         back = np.rot90(crop, 2)
         strips += [crop, back, upright_cells(crop), upright_cells(back)]
-        names.append(("h90", "h270", "v0", "v180") if tall[i] else ("h0", "h180", "v270", "v90"))
+        turn = found[i][0]
+        cases = ("h", turn), ("h", turn + 180), ("v", turn + 270), ("v", turn + 90)
+        names.append([f"{writing}{degrees % 360}" for writing, degrees in cases])
     read = [
         (round(float(result["rec_score"]), 4), len(result["rec_text"].strip()))
         for result in owner.text_rec_model([np.ascontiguousarray(strip) for strip in strips])
     ]
     lines = [dict(zip(name, read[4 * i : 4 * i + 4], strict=True)) for i, name in enumerate(names)]
-    return dict(boxes=len(sides), tall=int(sum(tall)), lines=lines, detect_ms=detect_ms)
+    tall = sum(on_side)
+    return dict(
+        boxes=len(found), tall=tall, wide=len(on_side) - tall, lines=lines, detect_ms=detect_ms
+    )
 
 
 def raster(image, scale):

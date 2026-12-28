@@ -15,6 +15,7 @@ from ocr_screenshot_geometry import bounds, iou, match
 from ocr_screenshot_metrics import page_counts, ratio
 
 MARGIN = 0.2  # How much better the lines must read one way than upside down.
+ALIKE = 4  # Boxes of the page's own shape, for each box of the other.
 VERTICAL = 0.6  # The set-up characters of vertical writing read at least this well.
 # Read as lines, and what the same strip is if its writing is vertical.
 _WRITING = {"h0": "v270", "h180": "v90", "h90": "v0", "h270": "v180"}
@@ -27,11 +28,15 @@ def classified(row, least=0.0):
 
 
 def from_lines(row, sampled=None):
-    """The turn the lines agree on, or none when they read no better one way than the other."""
-    lines = row["lines"][:sampled]
-    wide = [line for line in lines if "h0" in line]
-    tall = [line for line in lines if "h90" in line]
-    group = tall if len(tall) > len(wide) else wide
+    """The turn the lines agree on, or none when they read no better one way than the other.
+
+    Nearly all long boxes have to lie the same way: a page may hold a turned part, and then
+    no turn is right for all of it.
+    """
+    if max(row["tall"], row["wide"]) < ALIKE * min(row["tall"], row["wide"]):
+        return 0
+    shape = "h90" if row["tall"] > row["wide"] else "h0"
+    group = [line for line in row["lines"][:sampled] if shape in line]
     if not group:
         return 0
     marks = {name: mean(line[name][0] for line in group) for name in group[0]}
