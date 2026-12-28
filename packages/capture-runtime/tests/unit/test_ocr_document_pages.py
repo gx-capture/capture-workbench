@@ -115,8 +115,8 @@ def test_sampled_rows_hold_distinct_drawable_characters():
 def test_sampled_characters_are_checked_with_the_fonts_of_their_page(fonts, monkeypatch):
     lacking = "".join(content.RANGES["extension-a"][::2])
     monkeypatch.setattr(Face, "lacks", lacking)
-    monkeypatch.setattr(pages, "_FONTS", {"zh-Hant": ("second.ttc", "first.ttc")})
-    monkeypatch.setattr(pages, "_FALLBACK", ())
+    monkeypatch.setattr(pages, "FONTS", {"zh-Hant": ("second.ttc", "first.ttc")})
+    monkeypatch.setattr(pages, "FALLBACK", ())
     monkeypatch.setattr(pages, "TABLE_TEMPLATES", ())
     monkeypatch.setattr(content, "WRITTEN", {})
     monkeypatch.setattr(content, "SAMPLED", (("zh-Hant", "extension-a", 2),))
@@ -130,8 +130,8 @@ def test_sampled_characters_are_checked_with_the_fonts_of_their_page(fonts, monk
 
 def test_quick_set_covers_every_template_with_consistent_truth(fonts, tmp_path, monkeypatch):
     names = ("first.ttc", "second.ttc")
-    monkeypatch.setattr(pages, "_FONTS", dict.fromkeys(("zh-Hant", "ja"), names))
-    monkeypatch.setattr(pages, "_FALLBACK", ())
+    monkeypatch.setattr(pages, "FONTS", dict.fromkeys(("zh-Hant", "ja"), names))
+    monkeypatch.setattr(pages, "FALLBACK", ())
     monkeypatch.setenv("WINDIR", str(tmp_path))
     monkeypatch.setattr(pages, "_HALF_PAGE", (2480, 1748))
     out = tmp_path / "out"

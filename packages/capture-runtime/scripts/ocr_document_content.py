@@ -276,4 +276,47 @@ TABLE_WORDS = {
             ("申請額", "246,300 円", "決定額", "198,750 円"),
         ),
     ),
+    "en": dict(
+        titles=("Work Estimate", "Repair Cost Statement", "Equipment Handover List"),
+        before="After a joint site visit the contractor carries out the items in the table "
+        "below. Quantities follow the measured work, and unit prices exclude tax.",
+        after="Both parties have checked the amounts above. Payment is due within thirty "
+        "days of acceptance, and late payment bears interest at five percent a year.",
+        side="The contractor submits a work plan before starting and insures the works. "
+        "Where the work is defective, the client may set a period for repair. After that "
+        "period the client may repair it and claim the necessary cost.",
+        beside=(
+            "The site is fenced and marked with warning signs, and one person keeps it clean. "
+            "Samples and test reports are approved before any material is used.",
+            "If work stops for a cause that neither party controls, the period is extended by "
+            "the days lost. Notice is given in writing within seven days.",
+        ),
+        head=("No.", "Item", "Type", "Qty", "Unit", "Price", "Amount"),
+        items=(
+            ("Cement plaster", "15 mm", "bag"),
+            ("Steel bars", "SD420", "kg"),
+            ("Waterproof film", "3.0 mm", "roll"),
+            ("Window frame", "120×150 cm", "set"),
+            ("Cable conduit", "PVC 25 mm", "m"),
+            ("Switch board", "220 V, 60 A", "set"),
+            ("Floor tile", "60×60 cm", "pc"),
+            ("Copper pipe", "1/2 inch", "m"),
+            ("Waste removal", "10.5 t", "trip"),
+            ("Site fence", "2.4 m high", "m"),
+        ),
+        groups=("Structure", "Interior", "Services"),
+        spans=("Group", "Item", "Phase one", "Phase two", "Total", "Qty", "Amount"),
+        form=(
+            ("Name", "Morgan Hale", "Born", "14 March 1979"),
+            ("Address", "Flat 5, 7 Harbour Lane, Northpier"),
+            ("Phone", "555-0142", "Job", "Technician"),
+            (
+                "Event",
+                "On 8 September at 14:30 fell at the site and broke the left wrist, paid "
+                "18,460 for treatment and could not work for three weeks.",
+            ),
+            ("Proof", "1 certificate, 6 receipts", "Note", "Originals sent"),
+            ("Claimed", "246,300", "Allowed", "198,750"),
+        ),
+    ),
 }
