@@ -53,6 +53,11 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   Text recognition gains the orientation classifier (6.8 MB, Apache-2.0), and
   the OCR profile becomes `ocr-24d99d5eac046099`. The detector, the recognizer
   and the vertical reader's files stay the same.
+- The two columns of a page are read one after the other when one of them holds
+  a table (#665). Before, their lines could alternate. On 12 synthetic pages the
+  character error rate falls from 47.7 % to 1.6 %, on the CPU and on a dedicated
+  GPU. The reading order of 189 real pages with tables or exam questions stays
+  the same.
 
 ### Python client
 

@@ -162,6 +162,11 @@ def pane_gutter(boxes, top, bottom):
     4. Panes meet all along the boundary, so these rows lie apart. They must
        span more than SPREAD of the free stretch. The lines of one card, header
        or small table sit together, however long the empty strip beside them.
+    5. The cells of a table row with lines of its column above and below count as
+       one line, at least as wide as those, so the gaps between cells are no strip. Then
+       at least one pair of long lines outside the table must face each other.
+       This rule is the product's own code (table_row_evidence, has_facing_prose):
+       comparing the two orders does not check it.
 
     The largest such strip (width times free height) wins.
     """
