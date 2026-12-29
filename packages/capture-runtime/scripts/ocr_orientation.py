@@ -4,8 +4,10 @@
     turn         the pages of a manifest at every turn, as files for ``ocr_screenshot_eval run``
     detect       classifier scores and the evidence of the text lines, per page and turn
     published    the pipeline with PaddleOCR's own switch: text, positions and the angle it used
+                 (what the product returns is read by ``ocr_screenshot_eval run``)
     report       decisions, wrong turns, errors and positions (``ocr_orientation_report``)
 
+The classifier, the reading of the lines and the rule are the product's own.
 ``detect`` turns the pages in memory and appends one JSON line per page and turn. With
 ``--seconds`` it stops after that time and exits with 3; the same command goes on.
 Logs and results hold case ids, never text or paths.
@@ -16,10 +18,11 @@ import io
 import json
 import time
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
-from ocr_orientation_pages import TURNS, synthesize_orientation, turn_image, turned_cases
+from ocr_orientation_pages import synthesize_orientation, turn_image, turned_cases
 from ocr_orientation_report import report
 from ocr_screenshot_runner import encode, engine
 from PIL import Image
@@ -28,104 +31,17 @@ from capture_runtime.ocr.infrastructure.image_normalization import (
     bounded_scaled_dimensions,
     ocr_image_scale,
 )
-from capture_runtime.ocr.infrastructure.ocr_alignment import _operations
+from capture_runtime.ocr.infrastructure.ocr_alignment import pipeline_owner
+from capture_runtime.ocr.infrastructure.ocr_page_orientation import TURNS
+from capture_runtime.ocr.infrastructure.ocr_upright_page import (
+    CLASSIFIER_DIRECTORY,
+    CLASSIFIER_MODEL,
+    PageOrientation,
+    find_lines,
+    line_evidence,
+)
 
-MODEL_NAME = "PP-LCNet_x1_0_doc_ori"
 UNFINISHED = 3
-SAMPLED_LINES = 8
-TALL = 1.5  # PaddleOCR turns a crop this much taller than wide before it reads it.
-
-
-def classifier(model_dir, device, dml_device_id=None):
-    from paddleocr import DocImgOrientationClassification
-
-    providers, options = ["CPUExecutionProvider"], [{}]
-    if device == "directml":
-        providers.insert(0, "DmlExecutionProvider")
-        options.insert(0, {"device_id": dml_device_id})
-    # The product's session settings.
-    config = dict(
-        providers=providers,
-        provider_options=options,
-        enable_mem_pattern=False,
-        execution_mode="sequential",
-    )
-    return DocImgOrientationClassification(
-        model_name=MODEL_NAME,
-        model_dir=str(model_dir),
-        engine="onnxruntime",
-        engine_config=config,
-        topk=len(TURNS),
-    )
-
-
-def label_scores(model, image):
-    [result] = model.predict(image)
-    pairs = zip(result["label_names"], result["scores"], strict=True)
-    return {name: round(float(score), 4) for name, score in pairs}
-
-
-def reading_direction(polygon):
-    """Where on the page the product's strip of a line runs, in degrees clockwise from
-    the right, and how long the line is for its height.
-
-    The detector may start a skewed box at another corner, so the order of the corners
-    decides, not the shape of the box on the page.
-    """
-    corners = np.asarray(polygon, dtype=float)
-    edges = np.roll(corners, -1, axis=0) - corners
-    width, height = np.linalg.norm(edges, axis=1).reshape(2, 2).max(axis=0)
-    # The cropper lays a tall crop on its left side: it then runs along the second edge.
-    x, y = edges[1] if height >= TALL * width else edges[0]
-    quarter = (0 if x > 0 else 2) if abs(x) >= abs(y) else (1 if y > 0 else 3)
-    return 90 * quarter, max(width, height) / min(width, height)
-
-
-def upright_cells(strip):
-    """A line of vertical writing lies on its side in a strip. Set its characters side by side."""
-    height, width = strip.shape[:2]
-    count = max(1, round(width / height))
-    cells = np.array_split(strip, count, axis=1)
-    size = min(cell.shape[1] for cell in cells)
-    return np.hstack([np.rot90(cell[:, :size], -1) for cell in cells])
-
-
-def find_lines(owner, image):
-    return list(owner.text_det_model([image], **owner.get_text_det_params()))
-
-
-def line_evidence(owner, image):
-    """Read a sample of the longest lines each way a turned page could hold them.
-
-    Keys are the turn of the page and whether its writing is horizontal or vertical.
-    A wide box cannot come from horizontal writing on a page turned by 90 degrees, so
-    each box speaks for four of the eight cases.
-    """
-    [found], detect_ms = timed(find_lines, owner, image)
-    polygons = found["dt_polys"]
-    if not len(polygons):
-        return dict(boxes=0, tall=0, wide=0, lines=[], detect_ms=detect_ms)
-    found = [reading_direction(polygon) for polygon in polygons]
-    on_side = [direction in (90, 270) for direction, length in found if length >= TALL]
-    chosen = sorted(range(len(found)), key=lambda i: -found[i][1])[:SAMPLED_LINES]
-    strips, names = [], []
-    for i, crop in zip(
-        chosen, owner._crop_by_polys(image, [polygons[i] for i in chosen]), strict=True
-    ):
-        back = np.rot90(crop, 2)
-        strips += [crop, back, upright_cells(crop), upright_cells(back)]
-        turn = found[i][0]
-        cases = ("h", turn), ("h", turn + 180), ("v", turn + 270), ("v", turn + 90)
-        names.append([f"{writing}{degrees % 360}" for writing, degrees in cases])
-    read = [
-        (round(float(result["rec_score"]), 4), len(result["rec_text"].strip()))
-        for result in owner.text_rec_model([np.ascontiguousarray(strip) for strip in strips])
-    ]
-    lines = [dict(zip(name, read[4 * i : 4 * i + 4], strict=True)) for i, name in enumerate(names)]
-    tall = sum(on_side)
-    return dict(
-        boxes=len(found), tall=tall, wide=len(on_side) - tall, lines=lines, detect_ms=detect_ms
-    )
 
 
 def raster(image, scale):
@@ -157,12 +73,19 @@ def warm_owner(args, stack, sample):
     result = adapter.extract_png(encode(sample))
     if result.device != args.device or result.execution_evidence_pending:
         raise RuntimeError("Unexpected execution device, or a first page without text")
-    return _operations(adapter._pipeline_session.pipeline)[0], adapter.device_id
+    return pipeline_owner(adapter._pipeline_session.pipeline), adapter.device_id
 
 
 def timed(function, *values):
     start = time.perf_counter()
     return function(*values), round((time.perf_counter() - start) * 1000, 1)
+
+
+def read_lines(owner, image):
+    """What the product reads only when the classifier asks for a turn."""
+    found, detect_ms = timed(find_lines, owner, image)
+    evidence, lines_ms = timed(line_evidence, owner, found)
+    return dict(asdict(evidence), detect_ms=detect_ms, lines_ms=round(detect_ms + lines_ms, 1))
 
 
 def detect(args, cases):
@@ -172,11 +95,11 @@ def detect(args, cases):
     start, page, opened = time.perf_counter(), None, None
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
-        owner = device_id = None
-        if args.model_dir:
-            owner, device_id = warm_owner(args, stack, open_page(args, cases[0]))
-        model = classifier(args.orientation_model_dir, args.device, device_id)
-        label_scores(model, raster(open_page(args, cases[0]), 1))
+        owner = None
+        if not args.scores_only:
+            owner, _ = warm_owner(args, stack, open_page(args, cases[0]))
+        model = PageOrientation(args.model_dir)
+        model.scores(raster(open_page(args, cases[0]), 1))
         with args.out.open("a", encoding="utf8", newline="\n") as out:
             for case, turn in todo:
                 if args.seconds and time.perf_counter() - start > args.seconds:
@@ -184,11 +107,10 @@ def detect(args, cases):
                 if opened != case["id"]:
                     page, opened = open_page(args, case), case["id"]
                 image = raster(turn_image(page, turn), args.scale)
-                scores, classify_ms = timed(label_scores, model, image)
+                scores, classify_ms = timed(model.scores, image)
                 row = dict(id=case["id"], turn=turn, scores=scores, classify_ms=classify_ms)
                 if owner is not None:
-                    evidence, lines_ms = timed(line_evidence, owner, image)
-                    row.update(evidence, lines_ms=lines_ms)
+                    row.update(read_lines(owner, image))
                 out.write(json.dumps(row) + "\n")
                 out.flush()
     return 0
@@ -214,8 +136,8 @@ def published(args, cases):
     kwargs["engine_config"].pop("session_options", None)  # No execution profile files.
     kwargs.update(
         use_doc_orientation_classify=True,
-        doc_orientation_classify_model_name=MODEL_NAME,
-        doc_orientation_classify_model_dir=str(args.orientation_model_dir),
+        doc_orientation_classify_model_name=CLASSIFIER_MODEL,
+        doc_orientation_classify_model_dir=str(args.model_dir / CLASSIFIER_DIRECTORY),
     )
     pipeline = _default_paddle_pipeline(**kwargs)
     start = time.perf_counter()
@@ -252,17 +174,16 @@ def main():
     turn = sub.add_parser("turn")
     measure = [sub.add_parser(name) for name in ("detect", "published")]
     for p in measure:
-        p.add_argument("--orientation-model-dir", type=Path, required=True)
+        p.add_argument("--model-dir", type=Path, required=True)
         p.add_argument("--device", choices=["cpu", "directml"], required=True)
         p.add_argument("--scale", type=float, default=2, help="1 for pages rendered by the product")
         p.add_argument("--turns", type=int, nargs="+", choices=TURNS, default=TURNS)
         p.add_argument("--seconds", type=float)
-        p.add_argument(
-            "--model-dir", type=Path, required=p is measure[1], help="Also reads lines with it"
-        )
+    measure[0].add_argument("--scores-only", action="store_true", help="Reads no lines")
     summary = sub.add_parser("report")
     summary.add_argument("--detections", type=Path, required=True, nargs="+")
-    summary.add_argument("--runs", type=Path, help="Baseline runs of the turned pages")
+    summary.add_argument("--runs", type=Path, help="as-given runs of the turned pages")
+    summary.add_argument("--product", type=Path, help="Baseline runs of the turned pages")
     summary.add_argument("--published", type=Path, help="Rows of the published switch")
     for p in (turn, *measure, summary):
         p.add_argument("--manifest", type=Path, required=True)

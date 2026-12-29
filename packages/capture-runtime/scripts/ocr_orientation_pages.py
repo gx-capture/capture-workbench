@@ -32,23 +32,6 @@ def turn_image(image, turn):
     return image.transpose(_TRANSPOSE[turn]) if turn else image
 
 
-def turn_points(points, size, turn):
-    """Where points of an image of this size lie after the image is turned clockwise."""
-    width, height = size
-    moved = {
-        0: lambda x, y: (x, y),
-        90: lambda x, y: (height - y, x),
-        180: lambda x, y: (width - x, height - y),
-        270: lambda x, y: (y, width - x),
-    }[turn]
-    return [moved(x, y) for x, y in points]
-
-
-def turn_box(box, size, turn):
-    (a, b), (c, d) = turn_points([box[:2], box[2:]], size, turn)
-    return [min(a, c), min(b, d), max(a, c), max(b, d)]
-
-
 def paragraph(language, rng, count):
     return "".join(rng.sample(content.SENTENCES[language], count)).strip()
 
