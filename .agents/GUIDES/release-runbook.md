@@ -8,9 +8,9 @@ source of truth for inputs.
 
 - **Unreleased:** the page orientation model (#669) changed the text recognition
   sources. The lock pins the snapshot commit `ad2b7c5b` (OCR profile
-  `ocr-24d99d5eac046099`), which a squash merge does not keep: push it with the
-  annotated tag `capture-runtime-model-sources-v<version>` of the next release
-  before the merge. The next release runs the full local model check, because
+  `ocr-24d99d5eac046099`), which a squash merge does not keep: the branch
+  `feat/turned-pages-669` stays on GitHub until the release preparation puts the
+  annotated tag `capture-runtime-model-sources-v<version>` on it. The next release runs the full local model check, because
   the OCR worker and its model files change.
 - **0.15.0** (minor, changes the contract) is published through the full
   route on 2026-12-20/21 (release tracking issue #634): Route A (package
