@@ -30,6 +30,18 @@ def product(*columns):
     return sorted(sum(columns, []), key=lambda r: r.polygon[0][::-1])
 
 
+def table(x, widths):
+    return [
+        line(x + offset, y, width)
+        for y in (40, 60, 80, 100)
+        for offset, width in zip((0, 90, 130), widths, strict=True)
+    ]
+
+
+def with_table(x, widths):
+    return [line(x, 20, 180), *table(x, widths), line(x, 120, 180)]
+
+
 conversation = [line(120 + 30 * (i % 2), 20 + i * 20, 90) for i in range(6)]
 article = column(0, 180)
 layouts = {
@@ -39,6 +51,16 @@ layouts = {
     "three-pane mail": [column(0, 55), column(80, 90, start=24), column(200, 160, start=28)],
     "chat widget beside page": [article, column(220, 90, 4, 60)],
     "two-column page": [article, column(200, 180)],
+    # Only two prose lines face the other column. The table rows carry the rest.
+    "table on left": [with_table(0, (30, 20, 30)), column(200, 180)],
+    "table on right": [article, with_table(200, (30, 20, 30))],
+    # A wider last line still belongs to the column containing the table.
+    "uneven prose widths": [
+        [line(0, 20, 170), *table(0, (30, 20, 30)), line(0, 120, 180)],
+        column(200, 180),
+    ],
+    # The space after the first cell is wider than the actual page gutter.
+    "wide gap within table": [with_table(0, (45, 20, 50)), column(200, 180)],
 }
 single_flows = {
     "phone bubbles with times": product(
@@ -53,6 +75,12 @@ single_flows = {
     ),
     "folder tree": product(column(0, 40), conversation),
     "single column": article,
+    "table within prose": with_table(0, (45, 20, 50)),
+    "table with a long final field": product(table(0, (30, 20, 30)), column(200, 180)),
+    "long notes confined to table rows": product(
+        with_table(0, (30, 20, 30)), column(200, 180, 4, 40)
+    ),
+    "table below a heading": product([line(0, 20, 180), *table(0, (30, 20, 30))], column(200, 180)),
     "short card": product(column(0, 180, 12), column(220, 90, 3)),
     "gap exactly 1.5 lines": product(article, column(195, 90)),
     "half-line overlap": product(article, column(210, 90, start=25)),

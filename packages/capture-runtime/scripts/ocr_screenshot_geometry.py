@@ -3,6 +3,12 @@
 from fractions import Fraction
 from statistics import median
 
+from capture_runtime.ocr.domain.page.pane_order import (
+    AnalysisBox,
+    has_facing_prose,
+    table_row_evidence,
+)
+
 
 def bounds(polygon):
     x, y = zip(*polygon, strict=True)
@@ -160,6 +166,8 @@ def pane_gutter(boxes, top, bottom):
     The largest such strip (width times free height) wins.
     """
     unit = median(b[3] - b[1] for b in boxes)
+    evidence, prose = table_row_evidence([AnalysisBox(i, *b) for i, b in enumerate(boxes)], unit)
+    boxes = [(b.x0, b.y0, b.x1, b.y1) for b in evidence]
     best = (0,)
     for x in sorted({b[0] for b in boxes}):
         beside = [b for b in boxes if b[0] < x]
@@ -174,7 +182,11 @@ def pane_gutter(boxes, top, bottom):
             inside = [b for b in boxes if start < (b[1] + b[3]) / 2 < end]
             left = [b for b in inside if b[0] < x]
             count, spread = facing(left, [b for b in inside if b[0] >= x], unit)
-            if count >= FACING and spread > SPREAD * length:
+            if (
+                count >= FACING
+                and spread > SPREAD * length
+                and has_facing_prose(prose, x, start, end, unit)
+            ):
                 best = ((x - bank) * length, x, start, end)
     return best[1:] or None
 

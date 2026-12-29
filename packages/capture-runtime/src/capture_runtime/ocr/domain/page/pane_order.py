@@ -83,11 +83,76 @@ def _free_run(
     return run
 
 
+def _table_span(
+    row: list[AnalysisBox], lines: Sequence[AnalysisBox], unit: float
+) -> AnalysisBox | None:
+    """Look for prose spanning the cells above and below, excluding page-wide bars."""
+    row.sort(key=lambda b: b.x0)
+    gaps = sum(b.x0 - a.x1 > GUTTER * unit for a, b in zip(row, row[1:], strict=False))
+    if gaps < 2 or all(b.w > RUNNING * unit for b in row):
+        return None
+    left, right = row[0], row[-1]
+    covering = [
+        b
+        for b in lines
+        if left.x0 - RUNNING * unit <= b.x0 <= left.x0 + left.w / 2
+        and right.x1 - right.w / 2 <= b.x1 <= right.x1 + RUNNING * unit
+    ]
+    top, bottom = min(b.y0 for b in row), max(b.y1 for b in row)
+    if not (any(b.y1 <= top for b in covering) and any(b.y0 >= bottom for b in covering)):
+        return None
+    # A short last cell must not widen the gutter at the expense of the prose.
+    x0 = min(left.x0, min(b.x0 for b in covering))
+    x1 = max(right.x1, max(b.x1 for b in covering))
+    return AnalysisBox(left.slot, x0, top, x1, bottom)
+
+
+def table_row_evidence(
+    boxes: Sequence[AnalysisBox], unit: float
+) -> tuple[Sequence[AnalysisBox], Sequence[AnalysisBox] | None]:
+    """Use the width of a table row only when looking for gutters.
+
+    Short cells on their own give no evidence of a pane. Where lines above
+    and below span the cells, their internal gaps are part of the same column.
+    Leave lines wider than two short cells available as neighbouring prose.
+    """
+    rows: list[list[AnalysisBox]] = []
+    for box in sorted(boxes, key=lambda b: b.cy):
+        if box.w > 2 * RUNNING * unit:
+            continue
+        if not rows or box.cy - rows[-1][0].cy >= unit / 2:
+            rows.append([])
+        rows[-1].append(box)
+
+    spans = []
+    used: set[int] = set()
+    for row in rows:
+        if len(row) >= 3 and (span := _table_span(row, boxes, unit)):
+            spans.append(span)
+            used.update(b.slot for b in row)
+    if len(spans) < FACING:
+        return boxes, None
+    prose = [b for b in boxes if b.slot not in used]
+    return [*prose, *spans], prose
+
+
+def has_facing_prose(
+    prose: Sequence[AnalysisBox] | None, x: float, start: float, end: float, unit: float
+) -> bool:
+    """A table can reinforce a split, but a column of long notes alone cannot create one."""
+    if prose is None:
+        return True
+    inside = [b for b in prose if start < b.cy < end]
+    count, _ = _facing([b for b in inside if b.x0 < x], [b for b in inside if b.x0 >= x], unit)
+    return count > 0
+
+
 def _pane_gutter(
     boxes: Sequence[AnalysisBox], top: float, bottom: float
 ) -> tuple[float, float, float] | None:
     """Choose the largest clear area with sustained running text on both sides."""
     unit = median(b.h for b in boxes)
+    boxes, prose = table_row_evidence(boxes, unit)
     area = 0.0
     best = None
     for x in sorted({b.x0 for b in boxes}):
@@ -107,7 +172,11 @@ def _pane_gutter(
             count, spread = _facing(
                 [b for b in inside if b.x0 < x], [b for b in inside if b.x0 >= x], unit
             )
-            if count >= FACING and spread > SPREAD * length:
+            if (
+                count >= FACING
+                and spread > SPREAD * length
+                and has_facing_prose(prose, x, start, end, unit)
+            ):
                 area = width * length
                 best = x, start, end
     return best
