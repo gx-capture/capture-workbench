@@ -100,6 +100,13 @@ def test_nearly_all_long_lines_have_to_lie_the_same_way(tall: int, wide: int, tu
     assert turn_from_lines(LineEvidence(tall, wide, lines)) == turn
 
 
+def test_short_boxes_alone_turn_no_page() -> None:
+    # As read from a page with one or two characters in each box.
+    lines = (dict(h0=0.2, h180=0.9, v270=0.1, v90=0.1),) * 8
+    assert turn_from_lines(LineEvidence(0, 0, lines)) == 0
+    assert turn_from_lines(LineEvidence(0, 1, lines)) == 180
+
+
 def test_only_lines_of_the_pages_own_shape_are_heard() -> None:
     turned = dict(h90=0.9, h270=0.4, v0=0.1, v180=0.1)
     other = dict(h0=0.99, h180=0.1, v90=0.1, v270=0.1)
@@ -205,6 +212,20 @@ def test_at_most_eight_lines_are_read_and_none_when_they_lie_both_ways() -> None
         assert not owner.read
 
 
+def test_a_box_without_height_or_width_is_left_out() -> None:
+    flat = [[0, 5], [90, 5], [90, 5], [0, 5]]
+    thin = [[5, 0], [5, 0], [5, 90], [5, 90]]
+    owner = _Owner([flat, WIDE, thin])
+    cut: list[Any] = []
+    crop = owner._crop_by_polys
+    owner._crop_by_polys = lambda image, polygons: (  # type: ignore[method-assign]
+        cut.extend(polygons) or crop(image, polygons)
+    )
+    evidence = line_evidence(owner, ocr_upright_page.find_lines(owner, np.zeros((9, 9, 3))))
+    assert (evidence.tall, evidence.wide, len(evidence.lines)) == (0, 1, 1)
+    assert cut == [WIDE]
+
+
 def _png(size: tuple[int, int] = SIZE) -> bytes:
     """A page with a mark in its upper left corner."""
     page = Image.new("RGB", size, "white")
@@ -294,12 +315,16 @@ def test_the_classifier_runs_on_the_cpu_and_is_the_models_own(
         def __init__(self, **options: Any) -> None:
             created.append(options)
 
+        def close(self) -> None:
+            created.clear()
+
         def predict(self, _image: Any) -> list[dict[str, Any]]:
             return [dict(label_names=["90", "0"], scores=[np.float32(0.75), np.float32(0.25)])]
 
     module = SimpleNamespace(DocImgOrientationClassification=Classifier)
     monkeypatch.setattr(ocr_upright_page.importlib, "import_module", lambda _name: module)
-    assert PageOrientation(tmp_path).scores(None) == {"90": 0.75, "0": 0.25}
+    orientation = PageOrientation(tmp_path)
+    assert orientation.scores(None) == {"90": 0.75, "0": 0.25}
     [options] = created
     assert options["engine_config"]["providers"] == ["CPUExecutionProvider"]
     # Without a profile nothing is left behind and the run's evidence sees no new session.
@@ -307,6 +332,8 @@ def test_the_classifier_runs_on_the_cpu_and_is_the_models_own(
     assert options["model_dir"] == str(tmp_path / "orientation")
     model = json.loads(CANONICAL_PROFILE_PATH.read_text("utf-8"))["models"]["orientation"]
     assert (options["model_name"], "orientation") == (model["modelName"], model["modelDir"])
+    orientation.close()
+    assert not created
 
 
 # Positions on the page as given
@@ -429,10 +456,14 @@ class _Orientations:
     def __init__(self, turn: int) -> None:
         self.turn = turn
         self.loaded = 0
+        self.closed = 0
 
     def __call__(self, _model_dir: Path) -> _Orientations:
         self.loaded += 1
         return self
+
+    def close(self) -> None:
+        self.closed += 1
 
     def upright(self, _pipeline: Any, image_png: bytes) -> UprightPage:
         return UprightPage(_turned(image_png, -self.turn % 360), self.turn)
@@ -554,7 +585,27 @@ def test_the_classifier_is_loaded_once_and_kept_for_the_workers_next_run(
     second = _adapter(tmp_path / "ocr", pipeline, reusable_session=session)
     second.extract_png(_png())
     assert orientations.loaded == 1
+    assert orientations.closed == 0
     # A released pipeline takes the classifier with it.
     second.close()
+    assert orientations.closed == 1
     second.extract_png(_png())
     assert orientations.loaded == 2
+
+
+def test_a_handed_on_classifier_is_closed_when_it_is_not_taken_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orientations = _Orientations(0)
+    monkeypatch.setattr(ocr_pipeline_session, "PageOrientation", orientations)
+    pipeline = _Pipeline({"一行": _rectangle(20, 10, 220, 30)})
+    first = _adapter(tmp_path / "ocr", pipeline)
+    first.extract_png(_png())
+    session = first.reusable_session()
+    assert session is not None
+    # Released before its first page.
+    _adapter(tmp_path / "ocr", pipeline, reusable_session=session).close()
+    assert orientations.closed == 1
+    # Rejected, because this run reads with another model directory.
+    _adapter(tmp_path / "other", pipeline, reusable_session=session)
+    assert orientations.closed == 2

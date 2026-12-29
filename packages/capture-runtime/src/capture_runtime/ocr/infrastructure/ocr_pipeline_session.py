@@ -203,10 +203,14 @@ def _has_detector_limit(pipeline: Any, limit: int | None) -> bool:
     return bool(getattr(inner, "text_det_max_side_limit", limit) == limit)
 
 
-def _close_pipeline(pipeline: Any | None) -> None:
+def _close_models(pipeline: Any | None, page_orientation: PageOrientation | None) -> None:
     close = getattr(pipeline, "close", None)
-    if callable(close):
-        close()
+    try:
+        if callable(close):
+            close()
+    finally:
+        if page_orientation is not None:
+            page_orientation.close()
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,7 +284,7 @@ class OcrPipelineSession:
             or session.execution_plan != self._spec.execution_plan
             or session.vertical_reader_dir != self._spec.vertical_reader_dir
         ):
-            _close_pipeline(session.pipeline)
+            _close_models(session.pipeline, session.page_orientation)
             return False
         self._adopted = session
         self._detector_input_limit = session.detector_input_limit
@@ -330,12 +334,14 @@ class OcrPipelineSession:
 
     def release(self) -> None:
         """Close the held pipeline, even an adopted one whose adapter check never completed."""
-        pipeline = self._adopted.pipeline if self._adopted is not None else self._pipeline
+        pipeline, page_orientation = self._pipeline, self._page_orientation
+        if self._adopted is not None:
+            pipeline, page_orientation = self._adopted.pipeline, self._adopted.page_orientation
         self._pipeline = None
         self._page_orientation = None
         self._detector_input_limit = None
         self._adopted = None
-        _close_pipeline(pipeline)
+        _close_models(pipeline, page_orientation)
 
     @contextmanager
     def adapter_map_lease(self) -> Iterator[NativeOcrAdapterMapLease | None]:

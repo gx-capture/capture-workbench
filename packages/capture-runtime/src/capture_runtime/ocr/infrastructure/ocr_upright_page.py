@@ -90,16 +90,17 @@ def upright_characters(strip: Any) -> Any:
 
 
 def line_evidence(owner: Any, found: FoundLines) -> LineEvidence:
-    """Read a sample of the longest lines each way a turned page could hold them."""
+    """Read the lines that are longest for their height each way a turned page could hold them."""
 
     np: Any = importlib.import_module("numpy")
     polygons = found.result["dt_polys"]
     lines = [reading_direction(polygon) for polygon in polygons]
+    readable = [i for i, (_, length) in enumerate(lines) if length]
     on_side = [direction in (90, 270) for direction, length in lines if length >= TALL_LINE_ASPECT]
     evidence = LineEvidence(tall=sum(on_side), wide=len(on_side) - sum(on_side))
-    if not lines or not evidence.lie_alike:
+    if not evidence.lie_alike:
         return evidence
-    chosen = sorted(range(len(lines)), key=lambda i: -lines[i][1])[:SAMPLED_LINES]
+    chosen = sorted(readable, key=lambda i: -lines[i][1])[:SAMPLED_LINES]
     strips: list[Any] = []
     for crop in owner._crop_by_polys(found.image, [polygons[i] for i in chosen]):
         back = np.rot90(crop, 2)
@@ -139,6 +140,9 @@ class PageOrientation:
         [result] = self._classifier.predict(image)
         pairs = zip(result["label_names"], result["scores"], strict=True)
         return {str(name): round(float(score), 4) for name, score in pairs}
+
+    def close(self) -> None:
+        self._classifier.close()
 
     def upright(self, pipeline: Any, image_png: bytes) -> UprightPage:
         cv2: Any = importlib.import_module("cv2")

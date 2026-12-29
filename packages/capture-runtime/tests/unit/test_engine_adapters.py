@@ -632,6 +632,9 @@ class _TurnedPages:
     def upright(self, _pipeline, image_png):
         return UprightPage(image_png, self.turn)
 
+    def close(self):
+        pass
+
 
 @pytest.mark.parametrize("turn", [0, 90, 180, 270])
 def test_onnx_adapter_composite_uses_one_prediction_and_retains_parent_span_identity(

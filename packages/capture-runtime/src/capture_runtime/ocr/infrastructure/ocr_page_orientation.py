@@ -58,8 +58,9 @@ class LineEvidence:
 
     @property
     def lie_alike(self) -> bool:
+        """Short boxes have no direction to speak of, so a page needs a long one."""
         fewer, more = sorted((self.tall, self.wide))
-        return more >= ALIKE_LINES * fewer
+        return more > 0 and more >= ALIKE_LINES * fewer
 
 
 def classified_turn(scores: Mapping[str, float]) -> int:
@@ -68,7 +69,7 @@ def classified_turn(scores: Mapping[str, float]) -> int:
 
 def reading_direction(polygon: Sequence[Sequence[float]]) -> tuple[int, float]:
     """Where on the page the strip of a line runs, in degrees clockwise from the right,
-    and how long the line is for its height.
+    and how long the line is for its height: 0 for a box without height or width.
 
     The detector may start a skewed box at another corner, so the order of the corners
     decides, not the shape of the box on the page.
@@ -85,7 +86,7 @@ def reading_direction(polygon: Sequence[Sequence[float]]) -> tuple[int, float]:
     x, y = edges[1] if height >= TALL_LINE_ASPECT * width else edges[0]
     quarter = (0 if x > 0 else 2) if abs(x) >= abs(y) else (1 if y > 0 else 3)
     shorter, longer = sorted((width, height))
-    return 90 * quarter, longer / shorter if shorter else math.inf
+    return 90 * quarter, longer / shorter if shorter else 0.0
 
 
 def strip_cases(direction: int) -> tuple[str, ...]:
