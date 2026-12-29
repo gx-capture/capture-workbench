@@ -2,7 +2,7 @@
 
 2026-12-28 · [研究議題 #666](https://github.com/gx-capture/capture-workbench/issues/666) · 文字辨識 epic [#582](https://github.com/gx-capture/capture-workbench/issues/582) · 起因 [#657](https://github.com/gx-capture/capture-workbench/issues/657)
 
-問題：掃描時橫放或倒放的頁面，是否應先判斷方向、轉正後再辨識；代價為何，尤其是正向頁面被誤轉。只量測，不變更產品、合約、設定檔與預設。
+問題：掃描時橫放或倒放的頁面，是否應先判斷方向、轉正後再辨識；代價為何，尤其是正向頁面被誤轉。只量測，不變更產品、合約、設定檔與預設；之後依結論實作（#669），產品的量測見 §10。
 
 本文的方向是頁面**順時針**轉動的度數。
 
@@ -71,7 +71,7 @@
 只在分類模型要求轉動時才執行。先由文字行自行得出一個方向，與分類模型相同才轉：
 
 1. 長度達高度 1.5 倍的文字框中，同一走向者至少為另一走向者的 4 倍；否則不轉。
-2. 取最長的 8 行，比較順讀與上下顛倒兩種讀法的平均信心值，差距須達 0.2；否則不轉。較高者即為橫書時的方向。
+2. 取相對於高度最長的 8 行，比較順讀與上下顛倒兩種讀法的平均信心值，差距須達 0.2；否則不轉。較高者即為橫書時的方向。
 3. 判斷是否為直書：把該行切成單字、逐字轉正後排成橫列再辨識，平均信心值達 0.6 即視為直書，並**改用直書時的方向**：正放的直書得出「不轉」，轉動 90 或 180 度的直書仍得出 90 或 180 度。66 頁直書為 0.66–0.99，171 頁次橫放的內文與表格最高 0.50。
 4. 文字框為橫向且順讀較佳時一律不轉，因此轉動 270 度的直書頁不會轉正。
 
@@ -186,11 +186,36 @@
 ```sh
 # 在 packages/capture-runtime
 python scripts/ocr_orientation.py synthesize --seed 667 --out <pages>
-python scripts/ocr_orientation.py detect --manifest <pages>/cases.json --orientation-model-dir <orientation> --model-dir <model> --device directml --out <rows>.jsonl
-python scripts/ocr_orientation.py published --manifest <pages>/cases.json --orientation-model-dir <orientation> --model-dir <model> --device directml --out <published>.jsonl
+python scripts/ocr_orientation.py detect --manifest <pages>/cases.json --model-dir <model> --device directml --out <rows>.jsonl
+python scripts/ocr_orientation.py published --manifest <pages>/cases.json --model-dir <model> --device directml --out <published>.jsonl
 python scripts/ocr_orientation.py turn --manifest <pages>/cases.json --out <turned>
-python scripts/ocr_screenshot_eval.py run --manifest <turned>/cases.json --model-dir <model> --device directml --candidate baseline --out <runs>
-python scripts/ocr_orientation.py report --manifest <pages>/cases.json --detections <rows>.jsonl --runs <runs> --published <published>.jsonl --out report.json
+python scripts/ocr_screenshot_eval.py run --manifest <turned>/cases.json --model-dir <model> --device directml --candidate as-given --candidate baseline --out <runs>
+python scripts/ocr_orientation.py report --manifest <pages>/cases.json --detections <rows>.jsonl --runs <runs> --published <published>.jsonl --product <runs> --out report.json
 ```
 
-種子：新增頁面 666（訂定）、667（檢查）、669（新種子）；截圖 578 與 668；文件 657 與 668。`detect` 與 `published` 加上 `--seconds` 可分段執行，以相同指令接續。完整辨識的 45 頁，為種子 667 每種版面與語言的前一至兩頁。
+種子：新增頁面 666（訂定）、667（檢查）、669（新種子）；截圖 578 與 668；文件 657 與 668。`<model>` 為含方向模型的文字辨識模型資料夾。候選 `as-given` 不轉正，供比較各種規則；`baseline` 為產品的結果（§10）。產品加入規則後，分類模型固定在 CPU 執行，腳本不再提供以 DirectML 執行分類模型的選項；`detect --scores-only` 只執行分類模型。`detect` 與 `published` 加上 `--seconds` 可分段執行，以相同指令接續。完整辨識的 45 頁，為種子 667 每種版面與語言的前一至兩頁。
+
+## 10. 產品實作後的量測
+
+2026-12-29 · [#669](https://github.com/gx-capture/capture-workbench/issues/669)
+
+規則與門檻照 §3 實作，另加一項條件：至少要有一個長度達高度 1.5 倍的文字框，否則不轉。§3 的規則在沒有這種文字框時，會由最多 8 個短框決定。以存下的偵測結果重算，正向的 1,070 頁仍為 0 頁被誤轉；轉動的頁面只少了 1 頁次（只有圖片的頁面，種子 669，180 度，因此 85 頁變為 84 頁），內文、表格、直書、截圖、幾乎空白與印章的頁面以及真實掃描頁都不變。影像在 runtime 轉正，位置在 adapter 內轉回（§5）。分類模型固定在 CPU 執行，因此不列入 DirectML 執行證據。下列數字都由產品的 OCR adapter 產生，不再以 `report` 推算；裝置為實際執行的裝置。
+
+| | 獨立顯示卡（DirectML） | CPU | 整合式顯示卡（DirectML，Radeon 880M） |
+| --- | --- | --- | --- |
+| 正向的合成頁面被誤轉（不重複） | 1,070 頁中 0 頁 | 分類模型要求轉動的 58 頁中 0 頁 | 分類模型要求轉動的 58 頁中 0 頁 |
+| 45 頁 × 4 個方向：字元錯誤率與讀對的數字 | 與 §4「分類模型＋文字行確認」一欄相同 | 相同 | 只量 34 頁 |
+| 轉正的頁面，文字行位置相符／平均 IoU | 99.1 %／0.85 | 99.1 %／0.85 | 98.9 %／0.85 |
+| 真實掃描頁 22 頁 × 4 個方向，方向正確 | 85／88 | 85／88 | 未量 |
+| 每頁時間中位數：正向／轉正的頁面 | 1.2／2.5 秒 | 4.2／11.1 秒 | 1.8／4.1 秒 |
+
+- **正向頁面的輸出沒有變化。** 共同評測的 354 頁（截圖 578、文件 657），`baseline` 與不轉正的 `as-given` 在文字、位置、信心值與順序上全部相同，評測分數因此不變。另有 105 頁可與本研究先前存下的辨識結果比較，也全部相同；其中 36 頁曾由文字行確認，維持原狀並沿用已偵測的文字框。
+- **轉正後的文字與正向頁面相同。** 45 頁文件與 30 件截圖中轉正的 187 頁次，文字與順序都與同一頁正向時一致。CPU 與獨立顯示卡在 180 頁次的判斷與文字全部相同。
+- **位置。** 以原始頁面的座標與繪製時的位置比較：正向頁面相符者為 98.2 %，轉動 90、180、270 度的頁面為 98.2、98.0、98.5 %，頁面寬高都與原始影像相同。
+- **真實掃描頁。** 未轉正的 3 頁次都是含三張不同方向收據的同一頁，維持原狀。其餘 21 頁在三個方向都轉正，文字與正向時完全相同，2,235 行轉回後的位置與正向時的位置全部重合。數字只留統計，影像未離開本機。
+- **分類模型。** 1,083 頁 × 4 個方向的分數與 §3 的 CPU 結果全部相同；每頁中位數 6.8 毫秒，p95 8.6 毫秒。
+- **代價。** 不需確認的頁面，多出的時間為讀取影像與分類，合計約 60 毫秒。文字行確認（內文與表格頁，含文字偵測）在獨立顯示卡為 1.3 秒，在 CPU 為 6.8 秒，因此轉正的頁面在顯示卡上約為兩倍時間，在 CPU 上約為二至三倍。真實掃描頁由 1.3 秒增為 2.1 秒（獨立顯示卡），由 6.1 秒增為 9.3 秒（CPU）。
+- **整合式顯示卡。** runtime 在有獨立顯示卡的電腦上一律選用獨立顯示卡，因此量測時將獨立顯示卡視為不可用，模擬只有整合式顯示卡的電腦。136 頁次中有 134 頁次的判斷與獨立顯示卡相同；不同的 2 頁次是同一張幾乎空白的頁面，在兩種裝置上各有一個方向維持原狀，沒有轉錯。文字偵測輸入上限不同（2048 與 2560 像素），文字框因此略有差異。
+- **完整流程。** 另以 OCR worker 的 `run` 操作處理一份含 90、180、270 度頁面的 PDF 與一張 270 度的 PNG（獨立顯示卡與 CPU，含接手前一次執行的 pipeline；獨立顯示卡另以打包後的 worker 執行）：頁面寬高與文字位置都符合原始頁面，沒有留下 profile 檔。
+
+§8 的限制仍然適用：真實的橫放頁面只有 4 頁，都是 270 度；其他方向由同一影像轉動產生。

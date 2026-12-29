@@ -13,7 +13,9 @@ medium detection and recognition (Traditional Chinese multilingual dictionary)
 on DirectML, or on the CPU when the compute plan selects it
 (`src/capture_runtime/assets/ocr-profile.json`). The runtime orders the regions
 of each page (`ocr_reading_order.py`), including furigana on horizontal pages
-and boxed vertical passages.
+and boxed vertical passages. A page scanned on its side or upside down is put
+upright first when the orientation classifier and the page's own lines agree
+(`ocr_upright_page.py`); positions come back on the page as given.
 
 When upgrading from 0.10, install Text recognition once after starting
 0.11. Startup removes the retired OCR installation under the app-data

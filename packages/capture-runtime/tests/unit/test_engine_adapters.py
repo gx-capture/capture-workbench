@@ -48,6 +48,7 @@ from capture_runtime.ocr.infrastructure.ocr_paddle_normalization import (
     PaddleResultNormalizationError,
 )
 from capture_runtime.ocr.infrastructure.ocr_page_result import OcrRegion, OcrTextResult
+from capture_runtime.ocr.infrastructure.ocr_page_turning import turn_points
 from capture_runtime.ocr.infrastructure.ocr_preflight import (
     NativeOcrAdapterMapLease,
     OcrComputePlan,
@@ -62,6 +63,8 @@ from capture_runtime.ocr.infrastructure.ocr_profile import (
     load_profile_spec,
 )
 from capture_runtime.ocr.infrastructure.ocr_projection import OcrBoxInput
+from capture_runtime.ocr.infrastructure.ocr_region_lineage import validate_region_sources
+from capture_runtime.ocr.infrastructure.ocr_upright_page import UprightPage
 from capture_runtime.ocr.infrastructure.ocr_vertical_routing import (
     VerticalLayoutError,
     VerticalReaderDeviceError,
@@ -89,6 +92,8 @@ def _write_ocr_models(root: Path) -> None:
     for relative in (
         "det/inference.onnx",
         "det/inference.yml",
+        "orientation/inference.onnx",
+        "orientation/inference.yml",
         "rec/inference.onnx",
         "rec/inference.yml",
         "rec/ppocrv6_dict.txt",
@@ -613,7 +618,29 @@ def _composite_adapter_observations():
     return payload, tuple(records)
 
 
-def test_onnx_adapter_composite_uses_one_prediction_and_retains_parent_span_identity(tmp_path):
+@pytest.fixture(autouse=True)
+def _pages_lie_as_given(monkeypatch):
+    """The adapters here run without the orientation classifier's weights."""
+
+    monkeypatch.setattr(pipeline_session, "PageOrientation", lambda _: _TurnedPages(0))
+
+
+class _TurnedPages:
+    def __init__(self, turn):
+        self.turn = turn
+
+    def upright(self, _pipeline, image_png):
+        return UprightPage(image_png, self.turn)
+
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("turn", [0, 90, 180, 270])
+def test_onnx_adapter_composite_uses_one_prediction_and_retains_parent_span_identity(
+    tmp_path, monkeypatch, turn
+):
+    monkeypatch.setattr(pipeline_session, "PageOrientation", lambda _: _TurnedPages(turn))
     payload, observations = _composite_adapter_observations()
     model_dir = tmp_path / "ocr"
     _write_ocr_models(model_dir)
@@ -664,7 +691,11 @@ def test_onnx_adapter_composite_uses_one_prediction_and_retains_parent_span_iden
         assert region.text == original.text[slice(*source.text_span)]
         assert region.confidence == original.confidence
         if source.raw_slot != (0, 0):
-            assert region.polygon == original.polygon
+            assert region.polygon == turn_points(original.polygon, (1000, 1000), turn)
+    # Split lines still partition their parents on the page as given.
+    validate_region_sources(
+        evidence.parent_regions, evidence.parent_slots, result.regions, evidence.sources
+    )
 
 
 @pytest.mark.parametrize("stage", ["attach", "exit", "mismatch"])

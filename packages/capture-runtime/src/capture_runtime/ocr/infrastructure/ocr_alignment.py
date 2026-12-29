@@ -108,6 +108,11 @@ def _operations(pipeline: Any) -> tuple[Any, ...]:
     return owner, cropper, recognizer, reader, resize, batch, decoder
 
 
+def pipeline_owner(pipeline: Any) -> Any:
+    """The PaddleX pipeline that owns the text detector, cropper and recognizer."""
+    return _operations(pipeline)[0]
+
+
 class AlignmentCollector:
     """Collect immutable alignment evidence from exactly one inference context."""
 

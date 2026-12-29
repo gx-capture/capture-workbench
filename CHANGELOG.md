@@ -37,11 +37,22 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   another check of the new pipeline fails, or when its DirectML evidence is
   rejected, the execution profiles are ended once and deleted, and the worker
   reports that failure instead of a failed cleanup.
+- Pages scanned on their side or upside down are put upright before recognition
+  (#669). An orientation classifier proposes the turn and the page's own text
+  lines have to confirm it; in doubt the page stays as it is, and pages that are
+  not turned give the same result as before. Text positions and the page size
+  come back in the coordinates of the page as given, so the contract and the
+  hosts do not change. A host that sorts lines by their position itself breaks
+  the reading order of a turned page. A turned page takes about twice as long,
+  on the CPU two to three times; the other pages take about 0.06 seconds more.
+  The classifier runs on the CPU for every device choice.
 - PaddleOCR and PaddleX move from 3.7.0 and 3.7.1 to 3.8.0 (#656). The models
   stay the same, and so do the recognized text, positions, confidence and reading
   order.
 - The OCR worker archive changes, so an update from 0.15.0 downloads it again.
-  The OCR model files and the vertical reader's files stay the same.
+  Text recognition gains the orientation classifier (6.8 MB, Apache-2.0), and
+  the OCR profile becomes `ocr-24d99d5eac046099`. The detector, the recognizer
+  and the vertical reader's files stay the same.
 
 ### Python client
 

@@ -8,49 +8,39 @@ decision is one of the four files of ``turn``, so each file is read once for all
 import json
 import re
 from collections import Counter, defaultdict
-from statistics import mean, median
+from statistics import median
 
-from ocr_orientation_pages import TURNS, turn_box, turn_points
 from ocr_screenshot_geometry import bounds, iou, match
 from ocr_screenshot_metrics import page_counts, ratio
 
-MARGIN = 0.2  # How much better the lines must read one way than upside down.
-ALIKE = 4  # Boxes of the page's own shape, for each box of the other.
-VERTICAL = 0.6  # The set-up characters of vertical writing read at least this well.
-# Read as lines, and what the same strip is if its writing is vertical.
-_WRITING = {"h0": "v270", "h180": "v90", "h90": "v0", "h270": "v180"}
+from capture_runtime.ocr.infrastructure.ocr_page_orientation import (
+    TURNS,
+    LineEvidence,
+    classified_turn,
+    confirmed_turn,
+    turn_from_lines,
+)
+from capture_runtime.ocr.infrastructure.ocr_page_turning import turn_box, turn_points
+
 _NUMBER = re.compile(r"\d[\d,.:/-]*")
 
 
 def classified(row, least=0.0):
-    label, score = max(row["scores"].items(), key=lambda item: item[1])
-    return int(label) if score >= least else 0
+    turn = classified_turn(row["scores"])
+    return turn if row["scores"][str(turn)] >= least else 0
+
+
+def evidence(row, sampled=None):
+    return LineEvidence(row["tall"], row["wide"], tuple(row["lines"][:sampled]))
 
 
 def from_lines(row, sampled=None):
-    """The turn the lines agree on, or none when they read no better one way than the other.
-
-    Nearly all long boxes have to lie the same way: a page may hold a turned part, and then
-    no turn is right for all of it.
-    """
-    if max(row["tall"], row["wide"]) < ALIKE * min(row["tall"], row["wide"]):
-        return 0
-    shape = "h90" if row["tall"] > row["wide"] else "h0"
-    group = [line for line in row["lines"][:sampled] if shape in line]
-    if not group:
-        return 0
-    marks = {name: mean(line[name][0] for line in group) for name in group[0]}
-    best, other = sorted((n for n in marks if n[0] == "h"), key=lambda n: -marks[n])
-    if marks[best] - marks[other] < MARGIN or best == "h0":
-        return 0
-    vertical = _WRITING[best]
-    return int((vertical if marks[vertical] >= VERTICAL else best)[1:])
+    return turn_from_lines(evidence(row, sampled))
 
 
 def agreed(row):
-    """Turn only when the classifier asks for it and the lines confirm it."""
-    label = classified(row)
-    return label if label and from_lines(row) == label else 0
+    """The product's rule: turn only when the classifier asks for it and the lines confirm it."""
+    return confirmed_turn(classified(row), evidence(row))
 
 
 RULES = {
@@ -104,7 +94,7 @@ def readings(rows, cases, runs):
     read = {}
     for case in cases:
         for turn in TURNS:
-            path = runs / f"{case['id']}-t{turn}.baseline.json"
+            path = runs / f"{case['id']}-t{turn}.as-given.json"
             if case["kind"] == "page" and path.exists():
                 [image] = json.loads(path.read_text("utf8"))["images"]
                 read[case["id"], turn] = reading(case, image["regions"])
@@ -118,16 +108,55 @@ def readings(rows, cases, runs):
             result = read[row["id"], (row["turn"] - RULES[name](row)) % 360]
             for group in (state, f"{state} {templates[row['id']]}", f"turn {row['turn']}"):
                 totals[group].update(result, pages=1)
-        found[name] = {
-            group: dict(
-                counts,
-                cer=ratio(counts["page_errors"], counts["page_length"]),
-                cer_without_order=ratio(counts["multiset_errors"], counts["page_length"]),
-                numbers_share=ratio(counts["numbers_right"], counts["numbers"]),
-            )
-            for group, counts in totals.items()
-        }
+        found[name] = {group: shares(counts) for group, counts in totals.items()}
     return found
+
+
+def shares(counts):
+    return dict(
+        counts,
+        cer=ratio(counts["page_errors"], counts["page_length"]),
+        cer_without_order=ratio(counts["multiset_errors"], counts["page_length"]),
+        numbers_share=ratio(counts["numbers_right"], counts["numbers"]),
+    )
+
+
+def delivered(cases, runs, truths):
+    """What the product returned for the pages as given: turns, errors and positions there."""
+    totals = defaultdict(Counter)
+    devices, seconds = Counter(), defaultdict(list)
+    for case in cases:
+        for turn in TURNS:
+            path = runs / f"{case['id']}-t{turn}.baseline.json"
+            if not path.exists():
+                continue
+            [image] = json.loads(path.read_text("utf8"))["images"]
+            devices[image["device"]] += 1
+            seconds[f"turn {turn}"].append(image["seconds"])
+            counts = Counter(pages=1, right=int(image["turn"] == turn))
+            counts["other_turn"] = int(image["turn"] not in (0, turn))
+            if case["kind"] == "page":
+                counts.update(reading(case, image["regions"]))
+            if case["id"] in truths:
+                truth = truths[case["id"]]
+                targets = [turn_box(v["box"], truth["size"], turn) for v in truth["lines"]]
+                boxes = [bounds(region["polygon"]) for region in image["regions"]]
+                pairs = match(targets, boxes, 0.5)
+                counts.update(lines=len(targets), found=len(pairs))
+                counts["iou"] = sum(iou(targets[i], boxes[j]) for i, j in pairs.items())
+            put = "upright" if image["turn"] == turn else "left turned"
+            for group in (f"turn {turn}", f"turn {turn}, {put}"):
+                totals[group].update(counts)
+    groups = {
+        name: dict(
+            shares(c),
+            lines_found=ratio(c["found"], c["lines"]),
+            mean_iou=ratio(c["iou"], c["found"]),
+        )
+        for name, c in totals.items()
+    }
+    times = {name: median(values) for name, values in seconds.items()}
+    return dict(groups=groups, devices=devices, median_seconds=times)
 
 
 def positions(rows, truths):
@@ -187,9 +216,11 @@ def report(args, cases):
     result["milliseconds"] = {
         name: median(found) for name in times if (found := [r[name] for r in rows if name in r])
     }
+    paged = [text_of(case, truths.get(case["id"])) for case in cases]
     if args.runs:
-        paged = [text_of(case, truths.get(case["id"])) for case in cases]
         result["readings"] = readings(rows, paged, args.runs)
+    if args.product:
+        result["product"] = delivered(paged, args.product, truths)
     if args.published:
         result["positions"] = positions(load(args.published), truths)
     args.out.write_text(json.dumps(result, indent=2), encoding="utf8")

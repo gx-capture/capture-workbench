@@ -53,6 +53,7 @@ from capture_runtime.ocr.infrastructure.ocr_page_result import (
     OcrTextResult,
     VerticalReader,
 )
+from capture_runtime.ocr.infrastructure.ocr_page_turning import result_as_given
 from capture_runtime.ocr.infrastructure.ocr_pipeline_session import (
     AdapterMapSource,
     OcrPipelineSession,
@@ -74,6 +75,7 @@ from capture_runtime.ocr.infrastructure.ocr_region_lineage import (
     RegionSource,
     validate_region_sources,
 )
+from capture_runtime.ocr.infrastructure.ocr_upright_page import UprightPage
 from capture_runtime.ocr.infrastructure.ocr_vertical_routing import (
     PageRoute,
     VerticalLayoutError,
@@ -160,8 +162,9 @@ class OnnxOcrAdapter:
         self.execution_plan = execution_plan
         self.device_id = None if execution_plan is None else execution_plan.dml_device_id
         self._pipeline_factory = pipeline_factory
-        # Injected predictors may omit PaddleX internals. Production canonical
-        # predictors must support collection; attachment errors never fall back.
+        # Injected predictors may omit PaddleX internals, which the page orientation
+        # needs too. Production canonical predictors must support collection; attachment
+        # errors never fall back.
         self._alignment_collector_factory = alignment_collector_factory or (
             AlignmentCollector if pipeline_factory is None else None
         )
@@ -585,19 +588,13 @@ class OnnxOcrAdapter:
             raise EngineRuntimeUnavailableError(probe.detail)
         self._report_stage("ocr-probe-complete")
         failure_stage = "pipeline-create"
-        alignment_records: tuple[AlignmentRecord, ...] | None = None
         try:
             self._report_stage("ocr-pipeline-create-start")
             pipeline = self._get_pipeline()
             self._report_stage("ocr-pipeline-create-complete")
             failure_stage = "predict"
             self._report_stage("ocr-predict-start")
-            if self._alignment_collector_factory is None:
-                results = self._predict(pipeline, image_png)
-            else:
-                with self._alignment_collector_factory(pipeline) as collector:
-                    results = self._predict(pipeline, image_png)
-                alignment_records = collector.records
+            page, results, alignment_records = self._recognize(pipeline, image_png)
             self._report_stage("ocr-predict-complete")
             evidence_pending = False
             if self._device != "cpu" and not self._execution_evidence_finalized:
@@ -617,7 +614,7 @@ class OnnxOcrAdapter:
         result_failure_code = "ocr_provenance_failed"
         try:
             model_digest = self._cached_model_digest()
-            raster_width, raster_height = _png_dimensions(image_png)
+            raster_width, raster_height = _png_dimensions(page.image_png)
             if alignment_records is not None:
                 result_failure_code = "ocr_composite_split_failed"
                 results = self._canonical_alignment_results(results, alignment_records)
@@ -636,19 +633,20 @@ class OnnxOcrAdapter:
             )
             result_failure_code = "ocr_vertical_reader_failed"
             page_route, regions, text, layout_evidence = self._vertical_page(
-                image_png,
+                page.image_png,
                 normalized.regions,
                 reading_plan,
                 (regions, text, layout_evidence),
             )
             result_failure_code = "ocr_provenance_failed"
-            return self._page_result(
+            result = self._page_result(
                 (text, regions),
                 (raster_width, raster_height),
                 (layout_evidence, page_route),
                 evidence_pending,
                 model_digest,
             )
+            return result_as_given(result, page.turn)
         except Exception as error:
             replacement = self._page_result_failure(error, result_failure_code)
             if replacement is error:
@@ -973,6 +971,21 @@ class OnnxOcrAdapter:
             raise EngineRuntimeUnavailableError(
                 "OCR evidence adapter cannot validate the retained device plan"
             ) from error
+
+    def _recognize(
+        self, pipeline: Any, image_png: bytes
+    ) -> tuple[UprightPage, Any, tuple[AlignmentRecord, ...] | None]:
+        """Run the pipeline on the page, put upright first when it lies turned."""
+
+        if self._alignment_collector_factory is None:
+            return UprightPage(image_png), self._predict(pipeline, image_png), None
+        page = self._pipeline_session.page_orientation().upright(pipeline, image_png)
+        with (
+            page.detection_reused(pipeline),
+            self._alignment_collector_factory(pipeline) as collector,
+        ):
+            results = self._predict(pipeline, page.image_png)
+        return page, results, collector.records
 
     @staticmethod
     def _predict(pipeline: Any, image_png: bytes) -> Any:

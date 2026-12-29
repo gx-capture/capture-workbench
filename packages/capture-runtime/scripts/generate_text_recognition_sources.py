@@ -12,6 +12,10 @@ DET_ONNX_BYTES: Final = 62032837
 DET_ONNX_SHA256: Final = "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1"
 DET_YAML_BYTES: Final = 886
 DET_YAML_SHA256: Final = "7298d5ead546584af2504d03355f881ac7a7bc0eb1e282d3e159277c1d0af871"
+ORIENTATION_ONNX_BYTES: Final = 6788069
+ORIENTATION_ONNX_SHA256: Final = "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92"
+ORIENTATION_YAML_BYTES: Final = 766
+ORIENTATION_YAML_SHA256: Final = "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26"
 REC_ONNX_BYTES: Final = 76554979
 REC_ONNX_SHA256: Final = "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba"
 REC_YAML_BYTES: Final = 150580
@@ -19,6 +23,7 @@ REC_YAML_SHA256: Final = "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7
 PADDLEOCR_DICT_BYTES: Final = 74947
 PADDLEOCR_DICT_SHA256: Final = "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
 DET_REVISION: Final = "61323801669c338b7891481ec7bac61ce31b576a"
+ORIENTATION_REVISION: Final = "7330ab7039123e46af2dc03154b9969aa412c61d"
 REC_REVISION: Final = "50c7eacafc52fa7bcf4194e8cd08e46f8558504b"
 PADDLEOCR_DICT_REVISION: Final = "b03f46425e8ff4442b268ce449e3eef758146cd4"
 NDLOCR_LITE_REPOSITORY: Final = "ndl-lab/ndlocr-lite"
@@ -97,7 +102,21 @@ VERTICAL_READER: Final[dict[str, object]] = {
     },
     "source": NDLOCR_LITE_REPOSITORY,
 }
+# Kept equal to
+# capture_runtime.ocr.infrastructure.ocr_page_orientation.page_orientation_declaration()
+# in the same way.
+PAGE_ORIENTATION: Final[dict[str, object]] = {
+    "classifierDevice": "cpu",
+    "confirmation": {
+        "alikeLines": 4,
+        "minimumScoreMargin": 0.2,
+        "minimumVerticalScore": 0.6,
+        "sampledLines": 8,
+        "tallLineAspect": 1.5,
+    },
+}
 DET_REPOSITORY: Final = "PaddlePaddle/PP-OCRv6_medium_det_onnx"
+ORIENTATION_REPOSITORY: Final = "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx"
 REC_REPOSITORY: Final = "PaddlePaddle/PP-OCRv6_medium_rec_onnx"
 OCR_TEXT: Final = "CAPTURE OCR FIXTURE"
 IMAGE_WIDTH: Final = 1024
@@ -328,6 +347,7 @@ def _provenance(
                 "ndlocrLite": NDLOCR_LITE_REVISION,
                 "paddleocrDictionary": PADDLEOCR_DICT_REVISION,
                 "paddleocrDetection": DET_REVISION,
+                "paddleocrPageOrientation": ORIENTATION_REVISION,
                 "paddleocrRecognition": REC_REVISION,
             },
             "generator": "packages/capture-runtime/scripts/generate_text_recognition_sources.py",
@@ -336,6 +356,7 @@ def _provenance(
             "sourceRepositories": {
                 "ndlocrLite": NDLOCR_LITE_REPOSITORY,
                 "paddleocrDetection": DET_REPOSITORY,
+                "paddleocrPageOrientation": ORIENTATION_REPOSITORY,
                 "paddleocrRecognition": REC_REPOSITORY,
             },
             "stage": "text-recognition",
@@ -362,6 +383,16 @@ def build_files() -> dict[str, bytes]:
                     "bytes": DET_YAML_BYTES,
                     "path": "det/inference.yml",
                     "sha256": DET_YAML_SHA256,
+                },
+                {
+                    "bytes": ORIENTATION_ONNX_BYTES,
+                    "path": "orientation/inference.onnx",
+                    "sha256": ORIENTATION_ONNX_SHA256,
+                },
+                {
+                    "bytes": ORIENTATION_YAML_BYTES,
+                    "path": "orientation/inference.yml",
+                    "sha256": ORIENTATION_YAML_SHA256,
                 },
                 {
                     "bytes": REC_ONNX_BYTES,
@@ -404,6 +435,12 @@ def build_files() -> dict[str, bytes]:
                     "revision": DET_REVISION,
                     "source": DET_REPOSITORY,
                 },
+                "orientation": {
+                    "modelDir": "orientation",
+                    "modelName": "PP-LCNet_x1_0_doc_ori",
+                    "revision": ORIENTATION_REVISION,
+                    "source": ORIENTATION_REPOSITORY,
+                },
                 "rec": {
                     "modelDir": "rec",
                     "modelName": "PP-OCRv6_medium_rec",
@@ -416,6 +453,7 @@ def build_files() -> dict[str, bytes]:
                 "useDocUnwarping": False,
                 "useTextlineOrientation": False,
             },
+            "pageOrientation": PAGE_ORIENTATION,
             "paddle": {
                 "acceptedOrientationKwargs": [
                     "use_doc_orientation_classify",

@@ -27,6 +27,7 @@ from capture_runtime.ocr.infrastructure.ocr_preflight import (
     NativeOcrGpuCapabilityProbe,
     OcrComputePlan,
 )
+from capture_runtime.ocr.infrastructure.ocr_upright_page import UprightPage
 from capture_runtime.ocr.infrastructure.ocr_vertical_routing import vertical_reader_directory
 
 CANDIDATES = {
@@ -40,6 +41,7 @@ CANDIDATES = {
     "vlm-page": dict(document="page"),
     "vlm-blocks": dict(document="blocks"),
     "vlm-pipeline": dict(document="pipeline"),
+    "as-given": {"orientation": "as-given"},
     "invert-dark": {"invert_below": 128},
     "contrast-stretch": {"percentiles": [1, 99]},
     "upscale-1.5x": {"scale": 1.5},
@@ -52,6 +54,14 @@ CANDIDATES = {
     "det-limit-side-2560": {"text_det_limit_side_len": 2560},
     "vertical-reader": {"reader": "vertical"},
 }
+
+
+class AsGiven:
+    """Stands in for the page orientation, for the candidate that never turns a page."""
+
+    def upright(self, _pipeline, image_png):
+        return UprightPage(image_png)
+
 
 VERTICAL_READER_DIR_ERROR = "vertical-reader requires --vertical-model-dir"
 LAYOUT_DIR_ERROR = "vlm-pipeline requires --layout-model-dir"
@@ -124,13 +134,16 @@ def engine(args, params, stack):
     reader = {}
     if params.get("reader") == "vertical":
         reader["vertical_reader_dir"] = vertical_model_dir(args)
-    return OnnxOcrAdapter(
+    adapter = OnnxOcrAdapter(
         args.model_dir.resolve(),
         execution_plan=selection.execution_plan,
         pipeline_factory=factory,
         alignment_collector_factory=AlignmentCollector,
         **reader,
     )
+    if "orientation" in params:
+        adapter._pipeline_session._page_orientation = AsGiven()
+    return adapter
 
 
 def encode(im):
@@ -165,7 +178,7 @@ def extract(adapter, data, size, y0, scale, device):
         replace(r, polygon=tuple((x * sx, y * sy + y0) for x, y in r.polygon))
         for r in result.regions
     ]
-    return regions, recorded_route(result)
+    return regions, result
 
 
 def seam_pairs(a, b, old, new, top, bottom):
@@ -227,7 +240,7 @@ def tiled(adapter, im, params, device):
 def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL, blocks=None):
     # For the candidate that runs it, ``adapter`` is the published document pipeline.
     start = time.perf_counter()
-    route = None
+    route, turn = None, 0
     with Image.open(io.BytesIO(data)) as raw:
         im, changed = preprocess(ImageOps.exif_transpose(raw), params)
         tiles = "height_ratio" in params and im.height > im.width * params["height_ratio"]
@@ -244,7 +257,7 @@ def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL, blocks=None):
             if tiles:
                 regions = tiled(adapter, im, params, device)
             else:
-                regions, route = extract(
+                regions, page = extract(
                     adapter,
                     encode(im) if changed else data,
                     im.size,
@@ -252,6 +265,7 @@ def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL, blocks=None):
                     params.get("scale", 2),
                     device,
                 )
+                route, turn = recorded_route(page), getattr(page, "page_turn", 0)
             result = dict(regions=[asdict(r) for r in regions])
             if "selection" in params:
                 result["replacements"] = vlm.reread(url, im, result["regions"], params)
@@ -265,6 +279,7 @@ def recognize(adapter, data, params, device, url=vlm.DEFAULT_URL, blocks=None):
         or ("spotting" in params and result["spotting"]["sent_size"] != im.size),
         sha256=hashlib.sha256(data).hexdigest(),
         route=route,
+        turn=turn,
     )
 
 

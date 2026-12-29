@@ -12,6 +12,16 @@
       "sha256": "7298d5ead546584af2504d03355f881ac7a7bc0eb1e282d3e159277c1d0af871"
     },
     {
+      "bytes": 6788069,
+      "path": "orientation/inference.onnx",
+      "sha256": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92"
+    },
+    {
+      "bytes": 766,
+      "path": "orientation/inference.yml",
+      "sha256": "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26"
+    },
+    {
       "bytes": 76554979,
       "path": "rec/inference.onnx",
       "sha256": "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba"
@@ -55,6 +65,12 @@
       "revision": "61323801669c338b7891481ec7bac61ce31b576a",
       "source": "PaddlePaddle/PP-OCRv6_medium_det_onnx"
     },
+    "orientation": {
+      "modelDir": "orientation",
+      "modelName": "PP-LCNet_x1_0_doc_ori",
+      "revision": "7330ab7039123e46af2dc03154b9969aa412c61d",
+      "source": "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx"
+    },
     "rec": {
       "modelDir": "rec",
       "modelName": "PP-OCRv6_medium_rec",
@@ -74,6 +90,16 @@
       "use_textline_orientation"
     ],
     "engine": "onnxruntime"
+  },
+  "pageOrientation": {
+    "classifierDevice": "cpu",
+    "confirmation": {
+      "alikeLines": 4,
+      "minimumScoreMargin": 0.2,
+      "minimumVerticalScore": 0.6,
+      "sampledLines": 8,
+      "tallLineAspect": 1.5
+    }
   },
   "preprocessing": {
     "contrast": {

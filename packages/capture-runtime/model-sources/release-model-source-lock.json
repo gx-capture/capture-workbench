@@ -17,21 +17,21 @@
       "licenseBytes": 1087,
       "licensePath": "licenses/LICENSE.txt",
       "licenseSha256": "20d8153042f147e730a2265e35e3862f8d1ad67b5f6804d44fb81e7dfbc5818b",
-      "licenseUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/61eb792ac2487bd15c4aa39e84bcc7acd1b10d00/packages/capture-runtime/model-sources/text-recognition/licenses/LICENSE.txt",
+      "licenseUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1/packages/capture-runtime/model-sources/text-recognition/licenses/LICENSE.txt",
       "mediaType": "image/png",
       "noticeBytes": 304,
       "noticePath": "licenses/NOTICE.txt",
       "noticeSha256": "e8d7eab24c7f7ee0f93daf8945f649933e024071473d6506d8af6656a4ad2b2d",
-      "noticeUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/61eb792ac2487bd15c4aa39e84bcc7acd1b10d00/packages/capture-runtime/model-sources/text-recognition/licenses/NOTICE.txt",
+      "noticeUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1/packages/capture-runtime/model-sources/text-recognition/licenses/NOTICE.txt",
       "owner": "gx-capture/capture-workbench",
       "pdfBytes": 2421,
       "pdfSha256": "5eec85d2b2e98e06577cb5310d1b3037ca26f03d06d85a292ae78b68d4c57f30",
-      "pdfUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/61eb792ac2487bd15c4aa39e84bcc7acd1b10d00/packages/capture-runtime/model-sources/text-recognition/fixtures/ocr-scanned.pdf",
+      "pdfUrl": "https://raw.githubusercontent.com/gx-capture/capture-workbench/ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1/packages/capture-runtime/model-sources/text-recognition/fixtures/ocr-scanned.pdf",
       "redistributable": true,
-      "revision": "61eb792ac2487bd15c4aa39e84bcc7acd1b10d00",
+      "revision": "ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1",
       "sha256": "7d61f4835837c4c387a0d46c4f21f7442fe22aab3f14f330b86f6857f5f3bc82",
       "spdx": "MIT",
-      "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/61eb792ac2487bd15c4aa39e84bcc7acd1b10d00/packages/capture-runtime/model-sources/text-recognition/fixtures/ocr-reference.png"
+      "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1/packages/capture-runtime/model-sources/text-recognition/fixtures/ocr-reference.png"
     },
     {
       "bytes": 39199307,
@@ -87,6 +87,20 @@
           "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/raw/61323801669c338b7891481ec7bac61ce31b576a/README.md"
         },
         {
+          "bytes": 1770,
+          "derivation": null,
+          "kind": "notice",
+          "licensePath": null,
+          "noticePath": null,
+          "owner": "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx",
+          "path": "licenses/NOTICE-orientation.md",
+          "redirectHosts": [],
+          "revision": "7330ab7039123e46af2dc03154b9969aa412c61d",
+          "sha256": "e4965b4ed3a45f18f06c4556e1e22155cda9ff4e08a8184e1261db1d98269f0f",
+          "spdx": "Apache-2.0",
+          "url": "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/raw/7330ab7039123e46af2dc03154b9969aa412c61d/README.md"
+        },
+        {
           "bytes": 16587,
           "derivation": null,
           "kind": "notice",
@@ -131,13 +145,45 @@
           "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/raw/61323801669c338b7891481ec7bac61ce31b576a/inference.yml"
         },
         {
-          "bytes": 5316,
+          "bytes": 6788069,
+          "derivation": null,
+          "kind": "source",
+          "licensePath": "licenses/LICENSE-PaddleOCR.txt",
+          "noticePath": "licenses/NOTICE-orientation.md",
+          "owner": "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx",
+          "path": "model/orientation/inference.onnx",
+          "redirectHosts": [
+            "us.aws.cdn.hf.co"
+          ],
+          "revision": "7330ab7039123e46af2dc03154b9969aa412c61d",
+          "sha256": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+          "spdx": "Apache-2.0",
+          "url": "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/7330ab7039123e46af2dc03154b9969aa412c61d/inference.onnx"
+        },
+        {
+          "bytes": 766,
+          "derivation": null,
+          "kind": "source",
+          "licensePath": "licenses/LICENSE-PaddleOCR.txt",
+          "noticePath": "licenses/NOTICE-orientation.md",
+          "owner": "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx",
+          "path": "model/orientation/inference.yml",
+          "redirectHosts": [],
+          "revision": "7330ab7039123e46af2dc03154b9969aa412c61d",
+          "sha256": "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26",
+          "spdx": "Apache-2.0",
+          "url": "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/raw/7330ab7039123e46af2dc03154b9969aa412c61d/inference.yml"
+        },
+        {
+          "bytes": 6095,
           "derivation": {
             "algorithm": "capture-workbench-ocr-profile-v3",
             "generator": "packages/capture-runtime/scripts/generate_text_recognition_sources.py",
             "inputs": [
               "model/det/inference.onnx",
               "model/det/inference.yml",
+              "model/orientation/inference.onnx",
+              "model/orientation/inference.yml",
               "model/rec/inference.onnx",
               "model/rec/inference.yml",
               "model/rec/ppocrv6_dict.txt",
@@ -148,7 +194,7 @@
               "model/vertical/parseq-ndl-24x384-50-tiny-300epoch-tegaki3-r8data-202604.onnx",
               "model/vertical/parseq-ndl-24x768-100-tiny-153epoch-tegaki3-r8data-202604.onnx"
             ],
-            "sourceCommit": "61eb792ac2487bd15c4aa39e84bcc7acd1b10d00",
+            "sourceCommit": "ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1",
             "toolVersions": {
               "generator": "text-recognition-source-v2",
               "python": "3.13.14"
@@ -160,10 +206,10 @@
           "owner": "gx-capture/capture-workbench",
           "path": "model/pipeline.json",
           "redirectHosts": [],
-          "revision": "61eb792ac2487bd15c4aa39e84bcc7acd1b10d00",
-          "sha256": "b9d0d036f63a6582070140be28909fbe749771e3d685e8b0cf4adb127dee81ed",
+          "revision": "ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1",
+          "sha256": "24d99d5eac046099679f23b8f84aafb9b0b1d1067e7ccc63166a70cc8011195b",
           "spdx": "MIT",
-          "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/61eb792ac2487bd15c4aa39e84bcc7acd1b10d00/packages/capture-runtime/model-sources/text-recognition/model/pipeline.json"
+          "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1/packages/capture-runtime/model-sources/text-recognition/model/pipeline.json"
         },
         {
           "bytes": 76554979,
@@ -210,7 +256,7 @@
           "url": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/b03f46425e8ff4442b268ce449e3eef758146cd4/ppocr/utils/dict/ppocrv6_dict.txt"
         },
         {
-          "bytes": 2274,
+          "bytes": 2425,
           "derivation": null,
           "kind": "provenance",
           "licensePath": "licenses/LICENSE-PaddleOCR.txt",
@@ -218,10 +264,10 @@
           "owner": "gx-capture/capture-workbench",
           "path": "provenance/text-recognition.json",
           "redirectHosts": [],
-          "revision": "61eb792ac2487bd15c4aa39e84bcc7acd1b10d00",
-          "sha256": "04e204da364968223acaf082dc10229715bb0b12247ff35fe88794f00d4370e8",
+          "revision": "ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1",
+          "sha256": "ab3ccedde08710f7445a0949ae239bad605da69b1f1e8f51655e3e4c489f0106",
           "spdx": "MIT",
-          "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/61eb792ac2487bd15c4aa39e84bcc7acd1b10d00/packages/capture-runtime/model-sources/text-recognition/provenance/text-recognition.json"
+          "url": "https://raw.githubusercontent.com/gx-capture/capture-workbench/ad2b7c5b6fab84241ebd2ffce75c8937c45c67c1/packages/capture-runtime/model-sources/text-recognition/provenance/text-recognition.json"
         }
       ],
       "requirementId": "text-recognition"
