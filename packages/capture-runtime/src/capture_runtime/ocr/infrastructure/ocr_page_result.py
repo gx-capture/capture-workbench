@@ -38,6 +38,9 @@ class OcrTextResult:
     layout_evidence: OcrLayoutEvidence | None = None
     # Internal: which reader produced the page and why. Absent when no reader is installed.
     page_route: PageRoute | None = None
+    # Internal: how many degrees clockwise the page as given is turned from the picture
+    # that was recognized. Every position above is on the page as given.
+    page_turn: int = 0
     # Internal: the page had no text, so its recognition models did not run and this
     # run's DirectML execution evidence is still open. Such a result has no provenance;
     # the worker holds the page back until a later page closes the evidence.

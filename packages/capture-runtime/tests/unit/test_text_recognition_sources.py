@@ -59,11 +59,13 @@ def test_text_recognition_provenance_binds_bytes_and_fixed_revisions() -> None:
         "ndlocrLite": "636d1cfeb1331f89f4048f416e49e23a09a714b5",
         "paddleocrDetection": "61323801669c338b7891481ec7bac61ce31b576a",
         "paddleocrDictionary": "b03f46425e8ff4442b268ce449e3eef758146cd4",
+        "paddleocrPageOrientation": "7330ab7039123e46af2dc03154b9969aa412c61d",
         "paddleocrRecognition": "50c7eacafc52fa7bcf4194e8cd08e46f8558504b",
     }
     assert provenance["sourceRepositories"] == {
         "ndlocrLite": "ndl-lab/ndlocr-lite",
         "paddleocrDetection": "PaddlePaddle/PP-OCRv6_medium_det_onnx",
+        "paddleocrPageOrientation": "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx",
         "paddleocrRecognition": "PaddlePaddle/PP-OCRv6_medium_rec_onnx",
     }
     for item in provenance["files"]:
@@ -83,6 +85,12 @@ def test_text_recognition_provenance_binds_bytes_and_fixed_revisions() -> None:
         "revision": "61323801669c338b7891481ec7bac61ce31b576a",
         "source": "PaddlePaddle/PP-OCRv6_medium_det_onnx",
     }
+    assert pipeline["models"]["orientation"] == {
+        "modelDir": "orientation",
+        "modelName": "PP-LCNet_x1_0_doc_ori",
+        "revision": "7330ab7039123e46af2dc03154b9969aa412c61d",
+        "source": "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx",
+    }
     assert pipeline["models"]["rec"] == {
         "modelDir": "rec",
         "modelName": "PP-OCRv6_medium_rec",
@@ -92,6 +100,8 @@ def test_text_recognition_provenance_binds_bytes_and_fixed_revisions() -> None:
     assert [item["path"] for item in pipeline["artifacts"]] == [
         "det/inference.onnx",
         "det/inference.yml",
+        "orientation/inference.onnx",
+        "orientation/inference.yml",
         "rec/inference.onnx",
         "rec/inference.yml",
         "rec/ppocrv6_dict.txt",
@@ -111,6 +121,16 @@ def test_generator_declares_the_vertical_reader_as_the_runtime_does() -> None:
     pipeline = json.loads((FIXTURE_ROOT / "model/pipeline.json").read_text("utf-8"))
     assert generator.VERTICAL_READER == vertical_reader_declaration()
     assert pipeline["verticalReader"] == vertical_reader_declaration()
+
+
+def test_generator_declares_the_page_orientation_rule_as_the_runtime_does() -> None:
+    from capture_runtime.ocr.infrastructure.ocr_page_orientation import (
+        page_orientation_declaration,
+    )
+
+    pipeline = json.loads((FIXTURE_ROOT / "model/pipeline.json").read_text("utf-8"))
+    assert generator.PAGE_ORIENTATION == page_orientation_declaration()
+    assert pipeline["pageOrientation"] == page_orientation_declaration()
 
 
 def test_reference_png_is_valid_deterministic_rgb_image() -> None:

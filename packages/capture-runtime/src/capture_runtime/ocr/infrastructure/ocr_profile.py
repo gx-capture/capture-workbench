@@ -17,6 +17,7 @@ from typing import Any, NotRequired, TypedDict, Unpack, cast
 
 from capture_runtime.contracts import OcrAdapterClass
 from capture_runtime.ocr.infrastructure.ocr_detector_input_limit import detector_input_limit
+from capture_runtime.ocr.infrastructure.ocr_page_orientation import page_orientation_declaration
 from capture_runtime.ocr.infrastructure.ocr_vertical_routing import vertical_reader_declaration
 from capture_runtime.worker_probe import EngineRuntimeUnavailableError
 
@@ -26,6 +27,8 @@ PROFILE_ID_PREFIX = "ocr"
 MODEL_ARTIFACT_PATHS = (
     "det/inference.onnx",
     "det/inference.yml",
+    "orientation/inference.onnx",
+    "orientation/inference.yml",
     "rec/inference.onnx",
     "rec/inference.yml",
     "rec/ppocrv6_dict.txt",
@@ -33,6 +36,7 @@ MODEL_ARTIFACT_PATHS = (
 # Every file of an installed Text recognition model directory: the artifacts and the profile.
 TEXT_RECOGNITION_REQUIRED_MODEL_FILES = (*MODEL_ARTIFACT_PATHS, "pipeline.json")
 EXPECTED_DET_REVISION = "61323801669c338b7891481ec7bac61ce31b576a"
+EXPECTED_ORIENTATION_REVISION = "7330ab7039123e46af2dc03154b9969aa412c61d"
 EXPECTED_REC_REVISION = "50c7eacafc52fa7bcf4194e8cd08e46f8558504b"
 EXPECTED_DICTIONARY_REVISION = "b03f46425e8ff4442b268ce449e3eef758146cd4"
 
@@ -206,6 +210,7 @@ def _validate_document(document: object) -> dict[str, Any]:
         "model",
         "models",
         "orientation",
+        "pageOrientation",
         "preprocessing",
         "paddle",
         "schemaVersion",
@@ -288,6 +293,13 @@ def _validate_document(document: object) -> dict[str, Any]:
             "PaddlePaddle/PP-OCRv6_medium_det_onnx",
         ),
         (
+            "orientation",
+            "PP-LCNet_x1_0_doc_ori",
+            "orientation",
+            EXPECTED_ORIENTATION_REVISION,
+            "PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx",
+        ),
+        (
             "rec",
             "PP-OCRv6_medium_rec",
             "rec",
@@ -304,10 +316,16 @@ def _validate_document(document: object) -> dict[str, Any]:
         ):
             raise EngineRuntimeUnavailableError(f"OCR {key} model identity is invalid.")
 
-    # The whole-page reader of vertical pages: its files, devices and routing rule are
-    # part of the profile identity, because a routed page's text comes from it.
-    if profile["verticalReader"] != vertical_reader_declaration():
-        raise EngineRuntimeUnavailableError("OCR vertical reader declaration drifted.")
+    # The whole-page reader of vertical pages (its files, devices and routing rule) and the
+    # rule that puts a turned page upright are part of the profile identity, because the
+    # text of a routed or turned page depends on them.
+    if (profile["verticalReader"], profile["pageOrientation"]) != (
+        vertical_reader_declaration(),
+        page_orientation_declaration(),
+    ):
+        raise EngineRuntimeUnavailableError(
+            "OCR vertical reader or page orientation declaration drifted."
+        )
 
     paddle = _expect_dict(profile["paddle"], "paddle")
     if paddle != {

@@ -31,6 +31,8 @@ def _write_ocr_models(root: Path) -> None:
     for relative in (
         "det/inference.onnx",
         "det/inference.yml",
+        "orientation/inference.onnx",
+        "orientation/inference.yml",
         "rec/inference.onnx",
         "rec/inference.yml",
         "rec/ppocrv6_dict.txt",

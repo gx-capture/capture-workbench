@@ -28,6 +28,7 @@ from capture_runtime.ocr.infrastructure.ocr_preflight import (
     OcrExecutionPlan,
 )
 from capture_runtime.ocr.infrastructure.ocr_profile import OcrProfileSpec, PaddlePipelineOptions
+from capture_runtime.ocr.infrastructure.ocr_upright_page import PageOrientation
 from capture_runtime.worker_probe import EngineRuntimeUnavailableError
 
 
@@ -150,6 +151,7 @@ class ReusableOcrSession:
     model_digest: str | None
     vertical_reader: VerticalReader | None
     detector_input_limit: int | None
+    page_orientation: PageOrientation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +246,7 @@ class OcrPipelineSession:
         self._pipeline: Any | None = None
         self._adopted: ReusableOcrSession | None = None
         self._detector_input_limit: int | None = None
+        self._page_orientation: PageOrientation | None = None
 
     @property
     def pipeline(self) -> Any | None:
@@ -258,6 +261,12 @@ class OcrPipelineSession:
     @property
     def detector_input_limit(self) -> int | None:
         return self._detector_input_limit
+
+    def page_orientation(self) -> PageOrientation:
+        """The orientation classifier: loaded for the first page, kept with the pipeline."""
+        if self._page_orientation is None:
+            self._page_orientation = PageOrientation(self._spec.model_dir)
+        return self._page_orientation
 
     def adopt(self, session: ReusableOcrSession, *, reuse_allowed: bool) -> bool:
         """Hold a handed-on session, or close its pipeline when this run cannot use it.
@@ -288,6 +297,7 @@ class OcrPipelineSession:
                 self._report_stage("ocr-native-map-before")
                 self.check_adapter_map(lease)
         self._pipeline = adopted.pipeline
+        self._page_orientation = adopted.page_orientation
         self._adopted = None
         return adopted
 
@@ -315,12 +325,14 @@ class OcrPipelineSession:
             evidence=evidence,
             model_digest=model_digest,
             vertical_reader=vertical_reader,
+            page_orientation=self._page_orientation,
         )
 
     def release(self) -> None:
         """Close the held pipeline, even an adopted one whose adapter check never completed."""
         pipeline = self._adopted.pipeline if self._adopted is not None else self._pipeline
         self._pipeline = None
+        self._page_orientation = None
         self._detector_input_limit = None
         self._adopted = None
         _close_pipeline(pipeline)
