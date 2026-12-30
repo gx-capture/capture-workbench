@@ -84,7 +84,7 @@ test('projects the durable awaiting OCR checkpoint without inventing a structure
   });
 
   const serialized = JSON.stringify(output);
-  assert.doesNotMatch(serialized, /snow man|box-secret|polygon|C:\\private|Bearer|token/u);
+  assert.doesNotMatch(serialized, /slowly quickly|box-secret|polygon|C:\\private|Bearer|token/iu);
 });
 
 test('OCR-only semantic evidence fails closed for durable and execution-proof drift', () => {
@@ -111,7 +111,7 @@ test('OCR-only semantic evidence rejects a structured result at the awaiting che
 
 test('reports the actual ordered partial anchor count while still failing incomplete evidence', () => {
   assert.deepEqual(
-    countAnchors('Snow man raw OCR', ['snow man', 'second anchor']),
+    countAnchors('Slowly quickly raw OCR', ['slowly quickly', 'second anchor']),
     { expectedCount: 2, matchedCount: 1 },
   );
 });
@@ -293,7 +293,7 @@ function expectedIdentity(): {
     ocrEngine: 'text-recognition',
     ocrModel: 'pp-ocrv6-medium',
     ocrDevice: 'directml' as const,
-    anchors: ['snow man'],
+    anchors: ['slowly quickly'],
   };
   return {
     ...identity,
@@ -385,12 +385,12 @@ function completedDetail(): TestDetail {
     ocrEvidence: { ...evidenceWithoutDigest, digest: sha256(canonicalJson(evidenceWithoutDigest)) },
     raw: {
       source: { sha256: SOURCE_SHA },
-      sourceText: 'Snow man raw OCR',
-      segments: [{ text: 'Snow man raw OCR' }],
+      sourceText: 'Slowly quickly raw OCR',
+      segments: [{ text: 'Slowly quickly raw OCR' }],
     },
     result: {
       targetText: 'structured output',
-      blocks: [{ sourceText: 'Snow man raw OCR', targetText: 'structured output' }],
+      blocks: [{ sourceText: 'Slowly quickly raw OCR', targetText: 'structured output' }],
     },
   };
 }
