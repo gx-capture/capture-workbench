@@ -84,7 +84,7 @@ test('projects the durable awaiting OCR checkpoint without inventing a structure
   });
 
   const serialized = JSON.stringify(output);
-  assert.doesNotMatch(serialized, /slowly quickly|box-secret|polygon|C:\\private|Bearer|token/u);
+  assert.doesNotMatch(serialized, /slowly quickly|box-secret|polygon|C:\\private|Bearer|token/iu);
 });
 
 test('OCR-only semantic evidence fails closed for durable and execution-proof drift', () => {
