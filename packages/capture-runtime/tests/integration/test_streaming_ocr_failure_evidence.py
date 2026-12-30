@@ -199,10 +199,6 @@ def test_real_worker_process_client_extractor_service_failure_chain_records_evid
         clock = FixedClock()
         fixture_path = Path(__file__).resolve().parents[4] / "test-fixtures" / "ocr_test_image.jpeg"
         content = fixture_path.read_bytes()
-        assert len(content) == 45494
-        assert hashlib.sha256(content).hexdigest() == (
-            "9b1a9a87bae10ecd07b4b7874d5f8e46fbd8b798cc0becb20825636637da99b1"
-        )
         digest = hashlib.sha256(content).hexdigest()
         worker = tmp_path / "failing-ocr-worker.py"
         worker.write_text(

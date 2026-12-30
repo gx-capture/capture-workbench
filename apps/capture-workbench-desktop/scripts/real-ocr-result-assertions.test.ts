@@ -17,7 +17,7 @@ import {
 const expectation = {
   schemaVersion: 1 as const,
   sourceFileName: 'ocr_test_image.jpeg',
-  rawTextIncludes: ['snow man', 'fluffy hat', 'hatband', 'igloo'],
+  rawTextIncludes: ['blue kite', 'gentle turn', 'meadow', 'bridge'],
 };
 
 function view(): RealOcrUiResult {
@@ -26,13 +26,13 @@ function view(): RealOcrUiResult {
       segmentId: 'segment-1',
       order: 0,
       locator: { kind: 'page', page: 1 },
-      text: 'the snow man made a fluffy hat',
+      text: 'the blue kite made a gentle turn',
     },
     {
       segmentId: 'segment-2',
       order: 1,
       locator: { kind: 'page', page: 2 },
-      text: 'the hatband is near the igloo',
+      text: 'the meadow is near the bridge',
     },
   ];
   return {
@@ -62,7 +62,7 @@ function durableLocator(segment: MutableDurableOcrSegment): Record<string, unkno
 }
 
 test('normalizes OCR anchors across case, punctuation, and line breaks', () => {
-  assert.equal(normalizeOcrText('Fluffy\nHAT!'), 'fluffy hat');
+  assert.equal(normalizeOcrText('Gentle\nTURN!'), 'gentle turn');
 });
 
 test('records the legacy direct deep-equality red for a durable nullable page box', () => {
@@ -249,7 +249,7 @@ test('accepts visible OCR projections with semantic anchors', () => {
 test('fails when the real OCR text misses an expected anchor', () => {
   const original = view();
   const rawSegments = original.rawSegments.map((segment, index) =>
-    index === 1 ? { ...segment, text: 'the hatband is near the house' } : segment,
+    index === 1 ? { ...segment, text: 'the meadow is near the house' } : segment,
   );
   const candidate = {
     rawSegments,
@@ -257,7 +257,7 @@ test('fails when the real OCR text misses an expected anchor', () => {
   } satisfies RealOcrUiResult;
   assert.throws(
     () => assertRealOcrOnlyResult(candidate, expectation, 'ocr_test_image.jpeg'),
-    /did not contain the expected text anchor: igloo/u,
+    /did not contain the expected text anchor: bridge/u,
   );
 });
 
@@ -275,7 +275,7 @@ test('accepts empty segments skipped by the page while keeping structural checks
       segmentId: 'segment-1',
       order: 0,
       locator: { kind: 'page', page: 1 },
-      text: '  the snow man made a fluffy hat  ',
+      text: '  the blue kite made a gentle turn  ',
     },
     {
       segmentId: 'segment-empty',
@@ -287,13 +287,13 @@ test('accepts empty segments skipped by the page while keeping structural checks
       segmentId: 'segment-2',
       order: 2,
       locator: { kind: 'page', page: 1 },
-      text: 'with a hatband near the igloo',
+      text: 'with a meadow near the bridge',
     },
   ];
   assert.deepEqual(
     assertRealOcrOnlyResult(
       {
-        rawText: '  the snow man made a fluffy hat  \nwith a hatband near the igloo',
+        rawText: '  the blue kite made a gentle turn  \nwith a meadow near the bridge',
         rawSegments,
       },
       expectation,
@@ -309,7 +309,7 @@ test('accepts empty segments skipped by the page while keeping structural checks
   assert.throws(
     () => assertRealOcrOnlyResult(
       {
-        rawText: 'snow man fluffy hat hatband igloo',
+        rawText: 'blue kite gentle turn meadow bridge',
         rawSegments: [{ segmentId: 'only-empty', order: 0, locator: { kind: 'page', page: 1 }, text: '' }],
       },
       expectation,
