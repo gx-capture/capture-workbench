@@ -269,13 +269,6 @@
     "tool": "eslint",
     "rule": "complexity",
     "file": "packages/capture-runtime-client/src/codec.ts",
-    "symbol": "validateOcrBox",
-    "value": 21
-  },
-  {
-    "tool": "eslint",
-    "rule": "complexity",
-    "file": "packages/capture-runtime-client/src/codec.ts",
     "symbol": "validateOcrPage",
     "value": 47
   },

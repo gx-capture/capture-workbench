@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "OcrPoint": {
+      "additionalProperties": false,
+      "description": "One predictor-input pixel coordinate in polygon order.",
+      "properties": {
+        "x": {
+          "minimum": 0,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "minimum": 0,
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "OcrPoint",
+      "type": "object"
+    },
+    "OcrTextPosition": {
+      "additionalProperties": false,
+      "description": "A place in the recognized text of a page: a text box, and a place between its characters.",
+      "properties": {
+        "boxIndex": {
+          "description": "Counts from 0 in the boxes of the same page.",
+          "minimum": 0,
+          "title": "Boxindex",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "The place is before the character with this number in the text of that box, counted from 0; the length of the text is the place after its last character. Counted in Unicode code points. A JavaScript string counts UTF-16 units, where characters outside the Basic Multilingual Plane take two.",
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "boxIndex",
+        "offset"
+      ],
+      "title": "OcrTextPosition",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A printed horizontal line beside text, with nothing written on it.\n\nSuch a line may be a blank to fill in, the line of a form field, the rule above a\nfootnote or a rule of a table: what it is for is the host's decision.",
+  "properties": {
+    "start": {
+      "$ref": "#/$defs/OcrPoint",
+      "description": "The end that comes first in reading direction, on the page as given."
+    },
+    "end": {
+      "$ref": "#/$defs/OcrPoint",
+      "description": "The other end of the line, on the page as given."
+    },
+    "textPosition": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OcrTextPosition"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where the line stands in the recognized text; null without text on its row."
+    }
+  },
+  "required": [
+    "start",
+    "end",
+    "textPosition"
+  ],
+  "title": "OcrUnwrittenLine",
+  "type": "object"
+}

@@ -43,6 +43,10 @@ SHARED_REFERENCED_INVALID_CORPUS_FIXTURE = (
     Path(__file__).resolve().parents[3]
     / "packages/capture-runtime/tests/fixtures/ocr-projection-v3-referenced-invalid-corpus.json"
 )
+SHARED_UNWRITTEN_LINES_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "packages/capture-runtime/tests/fixtures/ocr-unwritten-lines.json"
+)
 SHARED_PAGE_SELECTION_FIXTURE = (
     Path(__file__).resolve().parents[3]
     / "packages/capture-runtime/tests/fixtures/ocr-page-selection-v3.json"
@@ -1199,6 +1203,39 @@ def test_shared_perspective_corpus_has_python_parity_with_rectangle_nan_and_boun
     out_of_bounds["pages"][0]["boxes"][0]["polygon"][0]["x"] = 121
     with pytest.raises(ValidationError):
         CaptureOcrProjection.model_validate(out_of_bounds)
+
+
+def _with_unwritten_lines(corpus: dict[str, Any], **page: Any) -> dict[str, Any]:
+    payload: Any = _shared_perspective_payload()
+    payload["pages"][0]["boxes"][0]["text"] = corpus["boxText"]
+    payload["pages"][0].update(page)
+    return payload
+
+
+def test_shared_unwritten_lines_corpus_has_python_parity_with_typescript() -> None:
+    corpus = json.loads(SHARED_UNWRITTEN_LINES_FIXTURE.read_text(encoding="utf-8"))
+    lines = corpus["unwrittenLines"]
+    parsed = CaptureOcrProjection.model_validate(
+        _with_unwritten_lines(corpus, unwrittenLines=lines)
+    )
+    found = parsed.pages[0].unwritten_lines
+    assert [line.model_dump(mode="json", by_alias=True) for line in found] == lines
+    position = found[1].text_position
+    assert position is not None
+    assert (position.box_index, position.offset) == (0, len(corpus["boxText"]))
+    assert found[2].text_position is None
+
+    for invalid in corpus["invalid"]:
+        payload = _with_unwritten_lines(corpus, unwrittenLines=invalid["unwrittenLines"])
+        with pytest.raises(ValidationError):
+            CaptureOcrProjection.model_validate(payload)
+    too_many = _with_unwritten_lines(corpus, unwrittenLines=[lines[2]] * 10_001)
+    with pytest.raises(ValidationError):
+        CaptureOcrProjection.model_validate(too_many)
+
+    # As earlier runtimes wrote a page.
+    parsed = CaptureOcrProjection.model_validate(_with_unwritten_lines(corpus))
+    assert parsed.pages[0].unwritten_lines == []
 
 
 def test_shared_referenced_invalid_corpus_has_python_parity_with_typescript() -> None:

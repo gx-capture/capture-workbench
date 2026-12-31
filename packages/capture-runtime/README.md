@@ -16,6 +16,9 @@ of each page (`ocr_reading_order.py`), including furigana on horizontal pages
 and boxed vertical passages. A page scanned on its side or upside down is put
 upright first when the orientation classifier and the page's own lines agree
 (`ocr_upright_page.py`); positions come back on the page as given.
+Printed horizontal lines beside text with nothing written on them, such as the
+blanks of an exam, are listed beside the text and never written into it
+(`ocr_unwritten_lines.py`).
 
 When upgrading from 0.10, install Text recognition once after starting
 0.11. Startup removes the retired OCR installation under the app-data

@@ -8,13 +8,14 @@ from typing import Any
 import pytest
 
 from capture_runtime._worker_payloads import WorkerResultError
-from capture_runtime.contracts import OcrProvenance
+from capture_runtime.contracts import MAX_UNWRITTEN_LINES, OcrProvenance
 from capture_runtime.ocr.infrastructure.ocr_worker_result import (
     OcrWorkerRunResult,
     WorkerOcrPage,
     _assert_ocr_progress_matches_final,
     _consecutive_progress_prefix,
     _OcrProgressConsistencyError,
+    _parse_ocr_page,
     _safe_parse_ocr_progress,
     parse_ocr_progress,
 )
@@ -50,10 +51,51 @@ def _page(page: int, text: str = "hello") -> dict[str, Any]:
         "text": text,
         "boxes": [],
         "regionConfidences": [],
+        "unwrittenLines": [],
         "confidence": None,
         "raster": dict(RASTER),
         "failure": None,
     }
+
+
+def _line(**changes: Any) -> dict[str, Any]:
+    ends = {"start": {"x": 1, "y": 2}, "end": {"x": 30.5, "y": 2}}
+    return {**ends, "textPosition": None, **changes}
+
+
+def test_worker_pages_carry_their_unwritten_lines() -> None:
+    page = _page(1)
+    page["unwrittenLines"] = [_line(textPosition={"boxIndex": 0, "offset": 5}), _line()]
+    parsed = _parse_ocr_page(page, expected_page=1)
+    dumped = [line.model_dump(mode="json", by_alias=True) for line in parsed.unwritten_lines]
+    assert dumped == page["unwrittenLines"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"unwrittenLines": None},
+        {"unwrittenLines": [_line(end=None)]},
+        {"unwrittenLines": [_line(confidence=1)]},
+        {"unwrittenLines": [_line(start={"x": "1", "y": 2})]},
+        {"unwrittenLines": [_line()], "status": "empty", "text": ""},
+        {"unwrittenLines": [_line()] * (MAX_UNWRITTEN_LINES + 1)},
+    ],
+)
+def test_worker_pages_with_unreadable_unwritten_lines_are_rejected(changes: Any) -> None:
+    with pytest.raises(WorkerResultError, match="unwritten line"):
+        _parse_ocr_page({**_page(1), **changes}, expected_page=1)
+
+
+def test_progress_and_final_pages_must_agree_on_their_unwritten_lines() -> None:
+    frame = _frame(1)
+    frame["page"]["unwrittenLines"] = [_line()]
+    progress = parse_ocr_progress([_header([1]), frame])
+    assert progress is not None
+    _assert_ocr_progress_matches_final(progress, _final(progress.pages))
+    without = tuple(replace(page, unwritten_lines=()) for page in progress.pages)
+    with pytest.raises(WorkerResultError, match="page content differ"):
+        _assert_ocr_progress_matches_final(progress, _final(without))
 
 
 def _frame(page: int, text: str = "hello") -> dict[str, Any]:

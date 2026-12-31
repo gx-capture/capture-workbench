@@ -50,6 +50,7 @@
         "{workspaceRoot}/packages/capture-runtime/src/capture_runtime/assets/contract-set.sha256",
         "{workspaceRoot}/packages/capture-runtime/tests/fixtures/ocr-projection-v3-perspective.json",
         "{workspaceRoot}/packages/capture-runtime/tests/fixtures/ocr-page-selection-v3.json",
+        "{workspaceRoot}/packages/capture-runtime/tests/fixtures/ocr-unwritten-lines.json",
         "{workspaceRoot}/packages/capture-runtime/tests/fixtures/ocr-projection-v3-referenced-invalid-corpus.json",
         "{workspaceRoot}/packages/capture-runtime/tests/fixtures/speaker-wire-samples.json"
       ],

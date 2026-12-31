@@ -60,6 +60,7 @@ def _ocr_page_payload(
             "text": "",
             "boxes": [],
             "regionConfidences": [],
+            "unwrittenLines": [],
             "confidence": None,
             "raster": {
                 "width": 120,
@@ -76,6 +77,7 @@ def _ocr_page_payload(
             "text": "",
             "boxes": [],
             "regionConfidences": [],
+            "unwrittenLines": [],
             "confidence": None,
             "raster": {
                 "width": 120,
@@ -109,6 +111,7 @@ def _ocr_page_payload(
             }
         ],
         "regionConfidences": [confidence] if confidence is not None else [],
+        "unwrittenLines": [],
         "confidence": confidence,
         "raster": {
             "width": 120,
@@ -687,6 +690,7 @@ def test_ocr_worker_failure_preserves_validated_progress_pages(tmp_path: Path) -
                         "text": "completed",
                         "boxes": [],
                         "regionConfidences": [],
+                        "unwrittenLines": [],
                         "confidence": None,
                         "raster": {
                             "width": 120,
@@ -772,6 +776,7 @@ def test_ocr_worker_malformed_progress_preserves_only_validated_prefix(tmp_path:
                     "text": "completed",
                     "boxes": [],
                     "regionConfidences": [],
+                    "unwrittenLines": [],
                     "confidence": None,
                     "raster": {
                         "width": 120,
@@ -1026,6 +1031,7 @@ def test_ocr_worker_accepts_complete_empty_terminal_pages_for_deep_outcome(
                         "text": "",
                         "boxes": [],
                         "regionConfidences": [],
+                        "unwrittenLines": [],
                         "confidence": None,
                         "raster": {
                             "width": 120,
@@ -1051,6 +1057,7 @@ def test_ocr_worker_accepts_complete_empty_terminal_pages_for_deep_outcome(
                             "text": "",
                             "boxes": [],
                             "regionConfidences": [],
+                            "unwrittenLines": [],
                             "confidence": None,
                             "raster": {
                                 "width": 120,

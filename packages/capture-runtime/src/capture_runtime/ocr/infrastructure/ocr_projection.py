@@ -27,8 +27,11 @@ from capture_runtime.contracts import (
     OcrProvenance,
     OcrProvenanceUnavailableReason,
     OcrRaster,
+    OcrTextPosition,
+    OcrUnwrittenLine,
     OperationFailure,
 )
+from capture_runtime.ocr.domain import UnwrittenLine
 from capture_runtime.ocr.infrastructure.image_normalization import (
     oriented_image_dimensions,
     png_raster_dimensions,
@@ -146,6 +149,7 @@ class OcrPageInput:
     raster_scale: float
     boxes: tuple[OcrBoxInput | tuple[int, int, int, int], ...] = ()
     region_confidences: tuple[float, ...] = ()
+    unwritten_lines: tuple[OcrUnwrittenLine, ...] = ()
     confidence: float | None = None
     status: OcrPageStatus | None = None
     provenance: OcrProvenance | None = None
@@ -229,6 +233,19 @@ class OcrTerminalOutcome:
 
 
 type OcrTerminalResult = CaptureOcrProjection | OcrTerminalOutcome
+
+
+def _wire_line(line: UnwrittenLine) -> OcrUnwrittenLine:
+    """The line of an engine page, whose boxes are its regions in the same order."""
+
+    position = line.text_position
+    return OcrUnwrittenLine(
+        start=OcrPoint(x=line.start[0], y=line.start[1]),
+        end=OcrPoint(x=line.end[0], y=line.end[1]),
+        text_position=None
+        if position is None
+        else OcrTextPosition(box_index=position.region_index, offset=position.offset),
+    )
 
 
 def _coerce_polygon(
@@ -584,6 +601,10 @@ class OcrPipeline:
             or expected.raster_scale,
             boxes=boxes,
             region_confidences=region_confidences,
+            unwritten_lines=tuple(
+                line if isinstance(line, OcrUnwrittenLine) else _wire_line(line)
+                for line in getattr(observation, "unwritten_lines", ())
+            ),
             confidence=None,
             status=status,
             provenance=provenance,
@@ -758,6 +779,9 @@ class OcrPipeline:
             ],
             "confidence": item.confidence,
             "regionConfidences": list(item.region_confidences),
+            "unwrittenLines": [
+                line.model_dump(mode="json", by_alias=True) for line in item.unwritten_lines
+            ],
             "raster": {
                 "width": item.raster_width,
                 "height": item.raster_height,
@@ -1300,6 +1324,7 @@ class _OcrProjectionBuilder:
             text=text,
             boxes=list(boxes),
             confidence=confidence,
+            unwritten_lines=list(item.unwritten_lines),
             provenance=effective_provenance,
             failure=item.failure,
         )

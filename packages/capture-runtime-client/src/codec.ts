@@ -1,6 +1,8 @@
 import { validateCaptureDocument, validateCaptureExtraction } from './capture-document-validation.js';
+import { assertInsideRaster, validateUnwrittenLines } from './ocr-page-validation.js';
 import { validateRuntimeInstallation, validateRuntimeRequirement } from './provisioning-validation.js';
 import { isSameRuntimeMinor } from './private/runtime-version.js';
+import { asRecord, assertExactFields, isSafeIntegerAtLeast } from './record-validation.js';
 import { REQUIREMENT_IDS } from './requirement-ids.js';
 import {
   CaptureAuthenticationError,
@@ -356,7 +358,7 @@ function validateOcrPage(
     page,
     ['page', 'status', 'raster', 'provenance'],
     'OCR page projection',
-    ['text', 'boxes', 'confidence', 'failure'],
+    ['text', 'boxes', 'confidence', 'unwrittenLines', 'failure'],
   );
   if (!isSafeIntegerAtLeast(page['page'], 1) || !isOcrPageStatus(page['status'])) {
     throw new CaptureRuntimeProtocolError('Capture Runtime returned an invalid OCR page identity.');
@@ -375,9 +377,9 @@ function validateOcrPage(
   if (boxes !== undefined && (!Array.isArray(boxes) || boxes.length > 100_000)) {
     throw new CaptureRuntimeProtocolError('Capture Runtime returned invalid OCR page boxes.');
   }
-  if (Array.isArray(boxes)) {
-    for (const box of boxes) validateOcrBox(box, page['raster']);
-  }
+  const boxValues = Array.isArray(boxes) ? boxes : [];
+  for (const box of boxValues) validateOcrBox(box, page['raster']);
+  validateUnwrittenLines(page);
 
   const confidence = page['confidence'];
   if (
@@ -407,7 +409,6 @@ function validateOcrPage(
     validateOperationFailure(failure, 'OCR page failure');
 
   const textValue = typeof text === 'string' ? text : '';
-  const boxValues = Array.isArray(boxes) ? boxes : [];
   if (page['status'] === 'recognized') {
     if (
       !textValue.trim() ||
@@ -464,31 +465,13 @@ function validateOcrRaster(value: unknown): void {
 function validateOcrBox(value: unknown, rasterValue: unknown): void {
   const box = asRecord(value, 'OCR box');
   assertExactFields(box, ['polygon', 'text', 'confidence'], 'OCR box');
-  const raster = asRecord(rasterValue, 'OCR raster');
   const polygon = box['polygon'];
   if (!Array.isArray(polygon) || polygon.length < 4 || polygon.length > 256) {
     throw new CaptureRuntimeProtocolError(
       'Capture Runtime OCR boxes must contain between four and 256 polygon points.',
     );
   }
-  for (const pointValue of polygon) {
-    const point = asRecord(pointValue, 'OCR polygon point');
-    assertExactFields(point, ['x', 'y'], 'OCR polygon point');
-    if (
-      typeof point['x'] !== 'number' ||
-      !Number.isFinite(point['x']) ||
-      point['x'] < 0 ||
-      point['x'] > (raster['width'] as number) ||
-      typeof point['y'] !== 'number' ||
-      !Number.isFinite(point['y']) ||
-      point['y'] < 0 ||
-      point['y'] > (raster['height'] as number)
-    ) {
-      throw new CaptureRuntimeProtocolError(
-        'Capture Runtime OCR polygon points must be finite, non-negative, and inside raster bounds.',
-      );
-    }
-  }
+  for (const point of polygon) assertInsideRaster(point, rasterValue, 'OCR polygon point');
   if (
     typeof box['text'] !== 'string' ||
     !box['text'].trim() ||
@@ -540,17 +523,6 @@ function validateOperationFailure(value: unknown, label: string): void {
   ) {
     throw new CaptureRuntimeProtocolError(`Capture Runtime returned invalid ${label}.`);
   }
-}
-
-function asRecord(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new CaptureRuntimeProtocolError(`Capture Runtime returned invalid ${label}.`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function isSafeIntegerAtLeast(value: unknown, minimum: number): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
 }
 
 function isTimestamp(value: unknown): value is string {
@@ -788,14 +760,6 @@ function validateStructuringBatch(record: Record<string, unknown>): void {
       throw new CaptureRuntimeProtocolError(`Capture Runtime returned invalid StructuringBatch ${field}.`);
     }
   }
-}
-
-function assertExactFields(record: Record<string, unknown>, required: readonly string[], label: string, optional: readonly string[] = []): void {
-  const allowed = new Set([...required, ...optional]);
-  const unknown = Object.keys(record).find((key) => !allowed.has(key));
-  if (unknown) throw new CaptureRuntimeProtocolError(`Capture Runtime returned unknown ${label} field: ${unknown}.`);
-  const missing = required.find((key) => !(key in record));
-  if (missing) throw new CaptureRuntimeProtocolError(`Capture Runtime returned ${label} without required field: ${missing}.`);
 }
 
 /** Validate the strict minimal semantic batch body before sending it. */

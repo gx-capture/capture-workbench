@@ -126,6 +126,7 @@ def test_pdf_page_progress_reaches_http_before_worker_terminal(
                     "text": f"private page {item['page']}",
                     "boxes": [],
                     "regionConfidences": [],
+                    "unwrittenLines": [],
                     "confidence": None,
                     "failure": None,
                 }
@@ -797,6 +798,7 @@ def _source_page_worker_extractor(
                     "text": f"text of source page {item['page']}",
                     "boxes": [],
                     "regionConfidences": [],
+                    "unwrittenLines": [],
                     "confidence": None,
                     "failure": None,
                 }

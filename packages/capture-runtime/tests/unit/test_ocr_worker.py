@@ -158,6 +158,7 @@ def _recognized_worker_page(
         "text": "recognized page",
         "boxes": boxes,
         "regionConfidences": region_confidences,
+        "unwrittenLines": [],
         "confidence": confidence,
         "raster": {
             "width": 120,
@@ -448,6 +449,7 @@ def test_worker_result_parser_preserves_canonical_polygon_wire_shape() -> None:
                     "text": "perspective",
                     "boxes": [{"polygon": polygon, "text": "perspective", "confidence": 0.93}],
                     "regionConfidences": [0.93],
+                    "unwrittenLines": [],
                     "confidence": 0.93,
                     "raster": {
                         "width": 120,
@@ -1338,6 +1340,7 @@ def test_ocr_worker_round_trips_reading_plan_without_changing_region_contract(
         "text",
         "boxes",
         "regionConfidences",
+        "unwrittenLines",
         "confidence",
         "raster",
         "failure",

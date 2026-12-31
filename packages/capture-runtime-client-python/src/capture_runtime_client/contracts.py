@@ -90,6 +90,14 @@ class OcrBox(_generated.OcrBox):
     pass
 
 
+class OcrTextPosition(_generated.OcrTextPosition):
+    pass
+
+
+class OcrUnwrittenLine(_generated.OcrUnwrittenLine):
+    pass
+
+
 class OcrProvenance(_generated.OcrProvenance):
     pass
 
@@ -316,6 +324,8 @@ __all__ = [
     "OcrRaster",
     "OcrPoint",
     "OcrBox",
+    "OcrTextPosition",
+    "OcrUnwrittenLine",
     "OcrProvenance",
     "OcrProvenanceResolved",
     "OcrProvenanceUnavailable",

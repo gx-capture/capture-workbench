@@ -238,7 +238,7 @@ function validatePage(
 ): number {
   const indexLabel = `page ${index + 1}`;
   const page = record(value, indexLabel);
-  requireExactKeys(page, ['page', 'status', 'raster', 'provenance'], indexLabel, ['text', 'boxes', 'confidence', 'failure']);
+  requireExactKeys(page, ['page', 'status', 'raster', 'provenance'], indexLabel, ['text', 'boxes', 'confidence', 'unwrittenLines', 'failure']);
   const pageNumber = page['page'];
   if (
     !Number.isSafeInteger(pageNumber)

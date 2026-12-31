@@ -1236,6 +1236,7 @@ class StandaloneRuntimeCaptureExtractor:
                 text=page.text,
                 boxes=page.boxes,
                 region_confidences=page.region_confidences,
+                unwritten_lines=page.unwritten_lines,
                 confidence=page.confidence,
                 raster_width=page.raster_width,
                 raster_height=page.raster_height,

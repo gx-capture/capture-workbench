@@ -9,7 +9,9 @@ import {
   RUNTIME_VERSION,
   type CaptureDocument,
   type CaptureEvent,
+  type CaptureOcrProjection,
   type CaptureOperation,
+  type OcrUnwrittenLine,
   type RuntimeInstallKind,
   type RuntimeInstallation,
   type RuntimeRequirement,
@@ -1252,6 +1254,52 @@ data: ${JSON.stringify(event)}
     await expect(
       decodeJson(new Response(JSON.stringify(outOfBounds)), undefined, 'CaptureOcrProjection'),
     ).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+  });
+
+  describe('unwritten lines, in the corpus shared with the Python validators', () => {
+    const corpus = JSON.parse(
+      readFileSync(
+        resolve(process.cwd(), 'packages/capture-runtime/tests/fixtures/ocr-unwritten-lines.json'),
+        'utf8',
+      ),
+    ) as {
+      readonly boxText: string;
+      readonly unwrittenLines: readonly OcrUnwrittenLine[];
+      readonly invalid: readonly { readonly name: string; readonly unwrittenLines: unknown }[];
+    };
+    const decoded = (
+      unwrittenLines: unknown,
+      page: Record<string, unknown> = {},
+    ): Promise<CaptureOcrProjection> => {
+      const projection = sharedPerspectiveOcrFixture();
+      const first = (projection['pages'] as Record<string, unknown>[])[0]!;
+      (first['boxes'] as Record<string, unknown>[])[0]!['text'] = corpus.boxText;
+      Object.assign(first, page, { unwrittenLines });
+      return decodeJson(new Response(JSON.stringify(projection)), undefined, 'CaptureOcrProjection');
+    };
+
+    it('accepts ends on the page and places in the text, counted in code points', async () => {
+      const { pages } = await decoded(corpus.unwrittenLines);
+      expect(pages[0]?.unwrittenLines).toEqual(corpus.unwrittenLines);
+    });
+
+    it.each(corpus.invalid)('rejects: $name', async ({ unwrittenLines }) => {
+      await expect(decoded(unwrittenLines)).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    });
+
+    it('rejects more lines than the contract takes, and lines of a page without text', async () => {
+      const line = corpus.unwrittenLines[2];
+      const many = Array.from({ length: 10_001 }, () => line);
+      await expect(decoded(many)).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+      const empty = { status: 'empty', text: '', boxes: [], confidence: null };
+      await expect(decoded([], empty)).resolves.toMatchObject({ status: 'completed' });
+      await expect(decoded([line], empty)).rejects.toBeInstanceOf(CaptureRuntimeProtocolError);
+    });
+
+    it('accepts a page without the field, as earlier runtimes wrote it', async () => {
+      const { pages } = await decoded(undefined);
+      expect(pages[0]).not.toHaveProperty('unwrittenLines');
+    });
   });
 
   it('shares referenced DTO invalid corpus rejections with the Python validators', async () => {

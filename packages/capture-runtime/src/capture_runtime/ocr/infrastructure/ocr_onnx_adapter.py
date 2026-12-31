@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
@@ -18,6 +19,7 @@ from uuid import uuid4
 
 from capture_runtime.contracts import OcrProvenance
 from capture_runtime.ocr.application.use_cases import OrderPageRegions, VerifyExecutionEvidence
+from capture_runtime.ocr.domain import UnwrittenLine
 from capture_runtime.ocr.domain.page.reading_order import ReadingPlan
 from capture_runtime.ocr.infrastructure.native_error_text import native_error_text
 from capture_runtime.ocr.infrastructure.ocr_alignment import (
@@ -638,6 +640,11 @@ class OnnxOcrAdapter:
                 reading_plan,
                 (regions, text, layout_evidence),
             )
+            result_failure_code = "ocr_unwritten_lines_failed"
+            unwritten_lines: tuple[UnwrittenLine, ...] = ()
+            read_vertically = page_route is not None and page_route.reader == "vertical"
+            if regions and raster_width is not None and not read_vertically:
+                unwritten_lines = _unwritten_lines(page, regions, alignment_records)
             result_failure_code = "ocr_provenance_failed"
             result = self._page_result(
                 (text, regions),
@@ -646,6 +653,7 @@ class OnnxOcrAdapter:
                 evidence_pending,
                 model_digest,
             )
+            result = replace(result, unwritten_lines=unwritten_lines)
             return result_as_given(result, page.turn)
         except Exception as error:
             replacement = self._page_result_failure(error, result_failure_code)
@@ -996,6 +1004,22 @@ class OnnxOcrAdapter:
             return pipeline.predict(str(path))
         finally:
             path.unlink(missing_ok=True)
+
+
+def _unwritten_lines(
+    page: UprightPage,
+    regions: tuple[OcrRegion, ...],
+    records: tuple[AlignmentRecord, ...] | None,
+) -> tuple[UnwrittenLine, ...]:
+    """The printed lines beside the page's text; the text itself is final before this step.
+
+    An error in here is an error of the page: an empty list would hide it.
+    """
+
+    # The rule needs numpy and OpenCV, which only the OCR worker has.
+    from capture_runtime.ocr.infrastructure.ocr_unwritten_lines import find_unwritten_lines
+
+    return find_unwritten_lines(page.gray(), regions, records)
 
 
 __all__ = [

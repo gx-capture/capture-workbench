@@ -503,6 +503,15 @@ def _invariants() -> list[dict[str, str]]:
             ),
         },
         {
+            "id": "ocr-unwritten-lines-stand-on-their-page",
+            "models": "OcrPageProjection",
+            "description": (
+                "only recognized pages carry unwrittenLines; both ends lie inside the "
+                "raster, boxIndex names a box of the same page and offset lies between 0 "
+                "and the number of Unicode code points in the text of that box."
+            ),
+        },
+        {
             "id": "timestamps-timezone-aware",
             "models": "RawCapture, CaptureDocument, CaptureOperation, RuntimeInstallation",
             "description": "timestamp fields must include a timezone.",

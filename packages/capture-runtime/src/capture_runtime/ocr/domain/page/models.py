@@ -62,6 +62,26 @@ class PageRegion:
 
 
 @dataclass(frozen=True, slots=True)
+class TextPosition:
+    """The place before the character ``offset`` in the text of a region of the page."""
+
+    region_index: int
+    offset: int
+
+
+@dataclass(frozen=True, slots=True)
+class UnwrittenLine:
+    """A printed horizontal line beside text with nothing written on it.
+
+    From ``start`` to ``end`` in reading direction. Without a position no text is on its row.
+    """
+
+    start: tuple[float, float]
+    end: tuple[float, float]
+    text_position: TextPosition | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class PageReadingOrder:
     """Policy for ordering page text regions by reading direction."""
 

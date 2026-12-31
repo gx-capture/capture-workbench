@@ -247,6 +247,8 @@ export interface OcrPageProjection {
   readonly text?: string;
   readonly boxes?: readonly (OcrBox)[];
   readonly confidence?: number | null;
+  /** Printed horizontal lines beside text with nothing written on them, in the order of the text they stand at; those without a textPosition come last. The text and the boxes do not contain them. An empty list does not say that the page has none: vertical text, light text on a dark ground and small letters are not judged. */
+  readonly unwrittenLines?: readonly (OcrUnwrittenLine)[];
   readonly provenance: OcrProvenance;
   readonly failure?: OperationFailure | null;
 }
@@ -286,6 +288,22 @@ export interface OcrRaster {
   readonly height: number;
   readonly scale: number;
   readonly coordinateSystem: "pixel";
+}
+
+export interface OcrTextPosition {
+  /** Counts from 0 in the boxes of the same page. */
+  readonly boxIndex: number;
+  /** The place is before the character with this number in the text of that box, counted from 0; the length of the text is the place after its last character. Counted in Unicode code points. A JavaScript string counts UTF-16 units, where characters outside the Basic Multilingual Plane take two. */
+  readonly offset: number;
+}
+
+export interface OcrUnwrittenLine {
+  /** The end that comes first in reading direction, on the page as given. */
+  readonly start: OcrPoint;
+  /** The other end of the line, on the page as given. */
+  readonly end: OcrPoint;
+  /** Where the line stands in the recognized text; null without text on its row. */
+  readonly textPosition: OcrTextPosition | null;
 }
 
 export interface OpenIngestion {
@@ -544,7 +562,7 @@ export interface TimeLocator {
   readonly endMs: number;
 }
 
-export type CaptureContractName = "CaptureBlock" | "CaptureDocument" | "CaptureEngine" | "CaptureEvent" | "CaptureOcrProjection" | "CaptureOperation" | "CaptureResult" | "CaptureSource" | "CaptureSpeaker" | "ErrorBody" | "ErrorEnvelope" | "FinalizeIngestion" | "Ingestion" | "OcrBox" | "OcrComputePreflight" | "OcrPageProjection" | "OcrPageScope" | "OcrPoint" | "OcrProvenance" | "OcrProvenanceResolved" | "OcrProvenanceUnavailable" | "OcrRaster" | "OpenIngestion" | "OpenStructuringSession" | "OperationFailure" | "PageLocator" | "PartialCapture" | "RawCapture" | "RawCaptureSegment" | "ReportStructuringFailure" | "RuntimeArtifactDescriptor" | "RuntimeCapabilities" | "RuntimeInstallation" | "RuntimeInstallations" | "RuntimeReady" | "RuntimeRequirement" | "RuntimeRequirements" | "StartCapture" | "StartRuntimeInstallation" | "StartStructuringModelInstallation" | "StructuringBatch" | "StructuringModelInstallation" | "StructuringModelInstallations" | "StructuringModelOption" | "StructuringModelOptions" | "StructuringProviderCapability" | "StructuringSemanticBlock" | "StructuringSession" | "SubmitStructuringBatch" | "TimeLocator";
+export type CaptureContractName = "CaptureBlock" | "CaptureDocument" | "CaptureEngine" | "CaptureEvent" | "CaptureOcrProjection" | "CaptureOperation" | "CaptureResult" | "CaptureSource" | "CaptureSpeaker" | "ErrorBody" | "ErrorEnvelope" | "FinalizeIngestion" | "Ingestion" | "OcrBox" | "OcrComputePreflight" | "OcrPageProjection" | "OcrPageScope" | "OcrPoint" | "OcrProvenance" | "OcrProvenanceResolved" | "OcrProvenanceUnavailable" | "OcrRaster" | "OcrTextPosition" | "OcrUnwrittenLine" | "OpenIngestion" | "OpenStructuringSession" | "OperationFailure" | "PageLocator" | "PartialCapture" | "RawCapture" | "RawCaptureSegment" | "ReportStructuringFailure" | "RuntimeArtifactDescriptor" | "RuntimeCapabilities" | "RuntimeInstallation" | "RuntimeInstallations" | "RuntimeReady" | "RuntimeRequirement" | "RuntimeRequirements" | "StartCapture" | "StartRuntimeInstallation" | "StartStructuringModelInstallation" | "StructuringBatch" | "StructuringModelInstallation" | "StructuringModelInstallations" | "StructuringModelOption" | "StructuringModelOptions" | "StructuringProviderCapability" | "StructuringSemanticBlock" | "StructuringSession" | "SubmitStructuringBatch" | "TimeLocator";
 
 export type CaptureContractInvariant = {
   readonly id: string;
@@ -629,6 +647,11 @@ export const CAPTURE_CONTRACT_INVARIANTS = [
     description: "OCR pages and page locators carry source page numbers in ascending order: every page of the source, or exactly the selected pdfPageNumbers.",
   },
   {
+    id: "ocr-unwritten-lines-stand-on-their-page",
+    models: "OcrPageProjection",
+    description: "only recognized pages carry unwrittenLines; both ends lie inside the raster, boxIndex names a box of the same page and offset lies between 0 and the number of Unicode code points in the text of that box.",
+  },
+  {
     id: "timestamps-timezone-aware",
     models: "RawCapture, CaptureDocument, CaptureOperation, RuntimeInstallation",
     description: "timestamp fields must include a timezone.",
@@ -675,6 +698,8 @@ export const CAPTURE_CONTRACT_EXTRA_POLICIES = {
   "OcrProvenanceResolved": "forbid",
   "OcrProvenanceUnavailable": "forbid",
   "OcrRaster": "forbid",
+  "OcrTextPosition": "forbid",
+  "OcrUnwrittenLine": "forbid",
   "OpenIngestion": "forbid",
   "OpenStructuringSession": "forbid",
   "OperationFailure": "forbid",

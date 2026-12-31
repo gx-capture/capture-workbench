@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,8 +19,13 @@ import pytest
 from PIL import Image, ImageDraw
 
 from capture_runtime.constants.runtime_version import RUNTIME_VERSION
+from capture_runtime.ocr.domain import TextPosition
 from capture_runtime.ocr.domain.page.reading_order import ArticlePlan, ReadingPlan
-from capture_runtime.ocr.infrastructure import ocr_pipeline_session, ocr_upright_page
+from capture_runtime.ocr.infrastructure import (
+    ocr_pipeline_session,
+    ocr_unwritten_lines,
+    ocr_upright_page,
+)
 from capture_runtime.ocr.infrastructure.ocr_composite_regions import (
     CompositeChild,
     CompositeSplit,
@@ -537,6 +543,60 @@ def test_the_adapter_reads_the_upright_page_and_answers_on_the_page_as_given(
     assert result.layout_evidence.parent_regions == result.regions
 
 
+def _page_with_a_blank() -> bytes:
+    """A word of upright bars, and a line with nothing on it."""
+    image = Image.new("RGB", SIZE, "white")
+    draw = ImageDraw.Draw(image)
+    for x in range(20, 100, 12):
+        draw.rectangle((x, 40, x + 4, 59), fill="black")
+    draw.rectangle((120, 60, 189, 61), fill="black")
+    buffer = BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("turn", TURNS)
+def test_the_unwritten_lines_of_a_turned_page_lie_on_the_page_as_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, turn: int
+) -> None:
+    monkeypatch.setattr(ocr_pipeline_session, "PageOrientation", _Orientations(turn))
+    pipeline = _Pipeline({"彼は": _rectangle(18, 38, 102, 62)})
+    adapter = _adapter(tmp_path / "ocr", pipeline)
+
+    result = adapter.extract_png(_turned(_page_with_a_blank(), turn))
+
+    [line] = result.unwritten_lines
+    assert line.text_position == TextPosition(0, 2)
+    # The end that comes first in reading direction stays the first.
+    [start, end] = turn_points(((120, 61), (190, 61)), SIZE, turn)
+    assert line.start == pytest.approx(start, abs=2)
+    assert line.end == pytest.approx(end, abs=2)
+    # The text and its boxes do not know of the line.
+    word = Image.open(BytesIO(_page_with_a_blank())).crop((0, 0, 110, SIZE[1]))
+    blank = Image.new("RGB", SIZE, "white")
+    blank.paste(word)
+    buffer = BytesIO()
+    blank.save(buffer, "PNG")
+    without = adapter.extract_png(_turned(buffer.getvalue(), turn))
+    assert without.unwritten_lines == ()
+    assert replace(result, unwritten_lines=()) == without
+
+
+def test_an_error_while_looking_for_lines_ends_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty list would say that the page was judged."""
+
+    def broken(*_args: object) -> None:
+        raise MemoryError("no memory")
+
+    monkeypatch.setattr(ocr_pipeline_session, "PageOrientation", _Orientations(0))
+    monkeypatch.setattr(ocr_unwritten_lines, "find_unwritten_lines", broken)
+    pipeline = _Pipeline({"彼は": _rectangle(18, 38, 102, 62)})
+    with pytest.raises(MemoryError):
+        _adapter(tmp_path / "ocr", pipeline).extract_png(_page_with_a_blank())
+
+
 def test_the_vertical_reader_gets_the_upright_page(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -569,6 +629,8 @@ def test_the_vertical_reader_gets_the_upright_page(
     assert [region.polygon for region in result.regions] == [
         turn_points(polygon, SIZE, 180) for polygon in lines.values()
     ]
+    # Its pages are not judged: the rule knows horizontal text only.
+    assert result.unwritten_lines == ()
 
 
 def test_the_classifier_is_loaded_once_and_kept_for_the_workers_next_run(

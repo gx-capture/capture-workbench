@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import replace
 
+from capture_runtime.ocr.domain import UnwrittenLine
 from capture_runtime.ocr.infrastructure.ocr_composite_regions import CompositeSplit
 from capture_runtime.ocr.infrastructure.ocr_page_result import (
     OcrLayoutEvidence,
@@ -81,6 +82,18 @@ def _turn_layout(layout: OcrLayoutEvidence, size: Size, turn: int) -> OcrLayoutE
     )
 
 
+def _turn_lines(
+    lines: tuple[UnwrittenLine, ...], size: Size, turn: int
+) -> tuple[UnwrittenLine, ...]:
+    """Each line keeps its start in reading direction, as a box keeps the order of its corners."""
+
+    return tuple(
+        replace(line, start=start, end=end)
+        for line in lines
+        for start, end in [turn_points((line.start, line.end), size, turn)]
+    )
+
+
 def result_as_given(result: OcrTextResult, turn: int) -> OcrTextResult:
     """The result of the upright picture, with every position on the page as given."""
 
@@ -94,6 +107,7 @@ def result_as_given(result: OcrTextResult, turn: int) -> OcrTextResult:
     return replace(
         result,
         regions=_turn_regions(result.regions, size, turn),
+        unwritten_lines=_turn_lines(result.unwritten_lines, size, turn),
         raster_width=width,
         raster_height=height,
         layout_evidence=None if layout is None else _turn_layout(layout, size, turn),

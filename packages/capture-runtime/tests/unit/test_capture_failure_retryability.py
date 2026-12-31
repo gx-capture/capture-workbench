@@ -561,6 +561,7 @@ def _worker_progress_with_a_failed_page(retryable: bool) -> list[dict[str, Any]]
                 "text": "",
                 "boxes": [],
                 "regionConfidences": [],
+                "unwrittenLines": [],
                 "confidence": None,
                 "raster": raster,
                 "failure": {

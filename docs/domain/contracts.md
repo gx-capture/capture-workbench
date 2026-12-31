@@ -77,6 +77,21 @@ sequenceDiagram
 
 `CaptureEngine.device` 與 `CaptureEngine.deviceName` 都是可省略、可為 null 的非空字串。共用的 `device` 欄位記錄執行的後端，對 OCR、語音與主機自訂的值保持開放。runtime 自己啟動的 Windows Ollama 依觀察到的實際執行，記錄 `cuda`、`rocm`、`vulkan` 或 `cpu`；觀察到 GPU 時，把 GPU 的描述寫在 `deviceName`。`cpu`、無法確認執行裝置與外部 Ollama 的 `deviceName` 是 null；無法確認執行裝置與外部 Ollama 的 `device` 也是 null。舊文件的 `device` 為 `local` 或 `remote`，或兩個欄位都沒有，在 `schemaVersion` `"2"` 下仍可讀取。
 
+## 無字橫線
+
+`OcrPageProjection.unwrittenLines` 是最多 10,000 項的清單，省略時為空。每一項（`OcrUnwrittenLine`）是頁面上印在文字旁、上面沒有字的一條橫線：
+
+| 欄位 | 內容 |
+| --- | --- |
+| `start`、`end` | 橫線的兩端，與文字框使用相同的頁面像素座標；`start` 是閱讀方向上先出現的一端 |
+| `textPosition` | `{ boxIndex, offset }`，或 null（同一列沒有文字） |
+
+`boxIndex` 是同一頁 `boxes` 的索引。`offset` 介於 0 與該文字框的字元數之間：橫線位於這個字元之前，等於字元數時位於文字之後。字元以 Unicode code point 計算；JavaScript 字串以 UTF-16 計算長度，遇到基本多文種平面以外的字（例如「𠮷」）時須以 `Array.from(text)` 換算。
+
+清單依橫線在文字中的位置排列，沒有 `textPosition` 的排在最後。只有 `recognized` 的頁面會有內容。清單為空不代表頁面沒有橫線，橫線也不一定是空格；判斷的範圍見[文件 OCR](ocr.md#無字橫線)。文字與文字框不包含橫線。
+
+這個欄位只在 OCR 投影中，`CaptureDocument` 與 `RawCapture` 不變。先前存下、沒有這個欄位的投影仍可讀取。
+
 ## 未完成的語音片段
 
 `RawCapture` 與 `CaptureDocument` 的 `warnings` 提供[未完成語音片段的數量](speech.md#未完成的片段)。
