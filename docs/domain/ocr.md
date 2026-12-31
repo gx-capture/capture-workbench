@@ -97,4 +97,4 @@ CPU（含 CPU 回退）與專用顯示記憶體至少 7 GiB 的 DirectML 獨立�
 
 頁面方向另以 `packages/capture-runtime/scripts/ocr_orientation.py` 量測。分類、讀取文字行、規則與座標轉換都使用產品的模組，腳本沒有自己的一份。`synthesize` 產生正向的頁面（內文、橫向紙張、較大歪斜、表格、直書、直書與橫書並存、幾乎空白、只有圖片或印章）；`turn` 把清單中的頁面各轉成 0、90、180、270 度，供 `ocr_screenshot_eval.py run` 辨識；`detect` 記錄 PaddleOCR 文件方向分類模型的分數，以及抽樣文字行以各種方向辨識的信心值；`published` 執行 PaddleOCR 內建的方向開關，保留它回傳的位置；共同評測的 `run` 會記錄每頁被轉正的度數，候選 `as-given` 則一律不轉。`report` 讀取這兩者與上述結果，彙整產品實際回傳的內容（`--product`），並比較各種判斷規則的正確率、正向頁面被誤轉的件數、字元錯誤率、讀對的數字與位置。方向一律指頁面順時針轉動的度數。結論與數字見 [頁面方向的研究](../../.agents/RESEARCH/text-recognition-page-orientation-2026-12-28.md)。
 
-印在頁面上的空格底線目前不會輸出。`packages/capture-runtime/scripts/ocr_printed_blanks_eval.py` 量測能否補回：`synthesize` 產生含空格、表單與陷阱（詞語底線、表格、分隔線等）的虛構頁面及其正確答案；`run` 以產品的 OCR adapter 辨識，再以腳本自己的規則尋找空格與漏掉的「★」，計算找到、遺漏與誤判的件數，並確認原有的文字、位置與順序不變。規則尚未納入產品。結論與數字見 [印在頁面上的空格](../../.agents/RESEARCH/printed-blanks-2026-12-31.md)。
+印在頁面上的空格底線不會輸出，填空題與句子重組題因此只剩空格前後的文字。補回空格的作法已經量測，但會把一般文件的註腳分隔線與表格橫線當成空格，未達標準，因此沒有採用。結論與數字見 [印在頁面上的空格](../../.agents/RESEARCH/printed-blanks-2026-12-31.md)。
