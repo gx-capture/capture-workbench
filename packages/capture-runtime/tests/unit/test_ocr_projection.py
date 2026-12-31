@@ -1,6 +1,9 @@
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -9,6 +12,7 @@ import capture_runtime.ocr.infrastructure.ocr_projection as ocr_projection_modul
 from capture_runtime.capture.infrastructure.capture_extraction import CaptureExtractionOutcome
 from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
+    MAX_UNWRITTEN_LINES,
     CaptureEngine,
     CaptureOcrProjection,
     CaptureSource,
@@ -23,6 +27,7 @@ from capture_runtime.contracts import (
     RawCapture,
     RawCaptureSegment,
 )
+from capture_runtime.ocr.domain import PageRegion, TextPosition, UnwrittenLine
 from capture_runtime.ocr.infrastructure.ocr_page_result import OcrRegion, OcrTextResult
 from capture_runtime.ocr.infrastructure.ocr_projection import (
     OcrBoxInput,
@@ -36,6 +41,9 @@ from capture_runtime.ocr.infrastructure.ocr_projection import (
     OcrRequest,
     OcrTerminalOutcome,
 )
+
+# Shared with the TypeScript and Python clients.
+UNWRITTEN_LINES_FIXTURE = Path(__file__).parents[1] / "fixtures" / "ocr-unwritten-lines.json"
 
 
 def _source() -> CaptureSource:
@@ -843,6 +851,84 @@ def test_polygon_round_trip_preserves_each_predictor_point_in_wire_order() -> No
             "confidence": 0.93,
         }
     ]
+
+
+def _page_with_unwritten_lines(lines: object, **page: object) -> dict[str, Any]:
+    corpus = json.loads(UNWRITTEN_LINES_FIXTURE.read_text("utf-8"))
+    provenance = _engine().model_dump(mode="json", by_alias=True)
+    box = {
+        "polygon": [{"x": x, "y": y} for x, y in ((1, 1), (90, 1), (90, 20), (1, 20))],
+        "text": corpus["boxText"],
+        "confidence": 0.9,
+    }
+    return {
+        "page": 1,
+        "status": "recognized",
+        "raster": {"width": 120, "height": 80, "scale": 1, "coordinateSystem": "pixel"},
+        "text": corpus["boxText"],
+        "boxes": [box],
+        "confidence": 0.9,
+        "provenance": provenance,
+        "unwrittenLines": lines,
+        **page,
+    }
+
+
+def test_unwritten_lines_stand_on_their_page_and_in_its_text() -> None:
+    corpus = json.loads(UNWRITTEN_LINES_FIXTURE.read_text("utf-8"))
+    lines = corpus["unwrittenLines"]
+    page = OcrPageProjection.model_validate(_page_with_unwritten_lines(lines))
+    assert page.model_dump(mode="json", by_alias=True)["unwrittenLines"] == lines
+    for invalid in corpus["invalid"]:
+        with pytest.raises(ValidationError):
+            OcrPageProjection.model_validate(_page_with_unwritten_lines(invalid["unwrittenLines"]))
+    too_many = [lines[2]] * (MAX_UNWRITTEN_LINES + 1)
+    with pytest.raises(ValidationError):
+        OcrPageProjection.model_validate(_page_with_unwritten_lines(too_many))
+    empty = dict(status="empty", text="", boxes=[], confidence=None)
+    assert OcrPageProjection.model_validate(_page_with_unwritten_lines([], **empty))
+    with pytest.raises(ValidationError):
+        OcrPageProjection.model_validate(_page_with_unwritten_lines(lines[2:], **empty))
+
+
+def test_a_stored_page_without_unwritten_lines_still_reads() -> None:
+    stored = _page_with_unwritten_lines([])
+    del stored["unwrittenLines"]
+    assert OcrPageProjection.model_validate(stored).unwritten_lines == []
+
+
+def test_the_lines_of_an_engine_page_reach_the_projection_beside_unchanged_text() -> None:
+    region = PageRegion("彼は", 0.9, ((1.0, 1.0), (50.0, 1.0), (50.0, 20.0), (1.0, 20.0)))
+    lines = (
+        UnwrittenLine((55.0, 20.5), (90.0, 20.5), TextPosition(0, 2)),
+        UnwrittenLine((10.0, 60.0), (40.0, 61.0)),
+    )
+
+    def projection(unwritten_lines: tuple[UnwrittenLine, ...]) -> CaptureOcrProjection:
+        class Engine:
+            def recognize(self, request: OcrEngineRequest) -> OcrEngineRun:
+                page = SimpleNamespace(
+                    text="彼は", regions=(region,), unwritten_lines=unwritten_lines
+                )
+                observed = request.observe(request.manifest[0], page, _engine())
+                return OcrEngineRun(pages=(observed,), provenance=_engine())
+
+        result = OcrPipeline(runtime_version=RUNTIME_VERSION).extract(
+            _streaming_request((OcrPageManifest(1, 120, 80, 1.0),), [], lambda: False), Engine()
+        )
+        assert isinstance(result, CaptureOcrProjection)
+        return result
+
+    with_lines, without = projection(lines).pages[0], projection(()).pages[0]
+    assert [line.model_dump(by_alias=True) for line in with_lines.unwritten_lines] == [
+        {
+            "start": {"x": 55.0, "y": 20.5},
+            "end": {"x": 90.0, "y": 20.5},
+            "textPosition": {"boxIndex": 0, "offset": 2},
+        },
+        {"start": {"x": 10.0, "y": 60.0}, "end": {"x": 40.0, "y": 61.0}, "textPosition": None},
+    ]
+    assert with_lines.model_copy(update={"unwritten_lines": []}) == without
 
 
 def test_pipeline_rejects_polygon_outside_manifest_raster() -> None:

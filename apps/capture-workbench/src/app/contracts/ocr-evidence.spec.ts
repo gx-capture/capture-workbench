@@ -442,6 +442,14 @@ describe('buildOcrEvidence', () => {
     expect(JSON.stringify(first)).not.toContain('另一段同樣長度');
   });
 
+  it('accepts the unwritten lines of a page and records nothing of them', async () => {
+    const line = { start: { x: 10, y: 20 }, end: { x: 30, y: 20 }, textPosition: null };
+    const withLines = projectionWithPage({ unwrittenLines: [line] });
+    const without = await buildOcrEvidence({ projection: projectionWithPage({}), expected: expectedIdentity() });
+    const evidence = await buildOcrEvidence({ projection: withLines, expected: expectedIdentity() });
+    expect(evidence).toEqual(without);
+  });
+
   it.each([
     ['polygon', () => {
       const base = projection().pages[0].boxes?.[0] as OcrBox;

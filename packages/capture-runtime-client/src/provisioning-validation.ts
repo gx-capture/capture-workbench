@@ -1,4 +1,5 @@
 import { CaptureRuntimeProtocolError } from './errors.js';
+import { isSafeIntegerAtLeast } from './record-validation.js';
 import type { RuntimeInstallKind } from './contracts.js';
 
 const INSTALL_KINDS: ReadonlySet<unknown> = new Set<RuntimeInstallKind>(['install', 'update', 'reuse']);
@@ -56,8 +57,4 @@ function validateInstallKind(
   if (installKind != null && !INSTALL_KINDS.has(installKind)) {
     throw new CaptureRuntimeProtocolError(`Capture Runtime returned invalid ${model} installKind.`);
   }
-}
-
-function isSafeIntegerAtLeast(value: unknown, minimum: number): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
 }

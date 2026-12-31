@@ -12,7 +12,12 @@ from dataclasses import dataclass, replace
 from typing import Literal, cast
 
 from capture_runtime._worker_payloads import SHA256_PROVENANCE, WorkerResultError, WorkerRunResult
-from capture_runtime.contracts import OcrProvenance, OperationFailure
+from capture_runtime.contracts import (
+    MAX_UNWRITTEN_LINES,
+    OcrProvenance,
+    OcrUnwrittenLine,
+    OperationFailure,
+)
 from capture_runtime.ocr.infrastructure.ocr_projection import OcrBoxInput
 from capture_runtime.problem_registry import reported_retryable
 from capture_runtime.worker_process import WorkerExecutionError, WorkerFailureDiagnostics
@@ -37,6 +42,7 @@ class WorkerOcrPage:
     raster_height: int
     raster_scale: float
     region_confidences: tuple[float, ...] = ()
+    unwritten_lines: tuple[OcrUnwrittenLine, ...] = ()
     failure: OperationFailure | None = None
 
 
@@ -171,6 +177,19 @@ def _parse_page_failure(value: object) -> OperationFailure | None:
     )
 
 
+def _parse_unwritten_lines(value: object, status: object) -> tuple[OcrUnwrittenLine, ...]:
+    """The lines of one page. That each stands on its page is checked by the projection."""
+
+    if not isinstance(value, list) or len(value) > MAX_UNWRITTEN_LINES:
+        raise WorkerResultError("worker OCR unwritten lines are invalid")
+    if value and status != "recognized":
+        raise WorkerResultError("only recognized worker OCR pages have unwritten lines")
+    try:
+        return tuple(OcrUnwrittenLine.model_validate(line, strict=True) for line in value)
+    except ValueError as error:
+        raise WorkerResultError("worker OCR unwritten line is invalid") from error
+
+
 def _parse_ocr_page(value: object, *, expected_page: int) -> WorkerOcrPage:
     raw_page = value
     if not isinstance(raw_page, dict) or set(raw_page) != {
@@ -179,6 +198,7 @@ def _parse_ocr_page(value: object, *, expected_page: int) -> WorkerOcrPage:
         "text",
         "boxes",
         "regionConfidences",
+        "unwrittenLines",
         "confidence",
         "raster",
         "failure",
@@ -342,6 +362,7 @@ def _parse_ocr_page(value: object, *, expected_page: int) -> WorkerOcrPage:
         text=text,
         boxes=tuple(boxes),
         region_confidences=tuple(region_confidences),
+        unwritten_lines=_parse_unwritten_lines(raw_page["unwrittenLines"], status),
         confidence=confidence,
         raster_width=width,
         raster_height=height,
@@ -422,6 +443,7 @@ def parse_ocr_progress(payloads: list[dict[str, object]]) -> WorkerOcrProgress |
             "text": "",
             "boxes": [],
             "regionConfidences": [],
+            "unwrittenLines": [],
             "confidence": None,
             "raster": raw_raster,
             "failure": None,
@@ -506,6 +528,7 @@ def _canonical_page(page: WorkerOcrPage) -> tuple[object, ...]:
         page.text,
         tuple(_canonical_box(box) for box in page.boxes),
         tuple(_canonical_number(value) for value in page.region_confidences),
+        tuple(line.model_dump_json() for line in page.unwritten_lines),
         None if page.confidence is None else _canonical_number(page.confidence),
         page.raster_width,
         page.raster_height,

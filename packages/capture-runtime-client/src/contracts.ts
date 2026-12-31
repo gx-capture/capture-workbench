@@ -10,6 +10,8 @@ export interface OperationFailure extends Generated.OperationFailure {}
 export interface OcrRaster extends Generated.OcrRaster {}
 export interface OcrPoint extends Generated.OcrPoint {}
 export interface OcrBox extends Generated.OcrBox {}
+export interface OcrTextPosition extends Generated.OcrTextPosition {}
+export interface OcrUnwrittenLine extends Generated.OcrUnwrittenLine {}
 export type OcrProvenance = Generated.OcrProvenance;
 export type OcrProvenanceResolved = Generated.OcrProvenanceResolved;
 export type OcrProvenanceUnavailable = Generated.OcrProvenanceUnavailable;
@@ -111,7 +113,7 @@ export {
 
 /** Approved current runtime contract-set identity; update only with a release. */
 export const CAPTURE_CONTRACT_SET_SHA256 =
-  'f4ce668ec67c594fd1bf8575d06344f1fbca34ca95e6f60b9fec8d1eafe0b536';
+  '773b197a171e40c76e04d087b6edbad4ec2dc45b514bbdcc70d619f5e42bb028';
 
 export interface RuntimeDiscovery {
   readonly ready: RuntimeReady;

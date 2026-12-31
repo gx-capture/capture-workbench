@@ -77,6 +77,7 @@
           "profileId": "ocr-pipeline-v1",
           "profileSpecSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
+        "unwrittenLines": [],
         "failure": null
       },
       {
@@ -123,6 +124,7 @@
           "profileId": "ocr-pipeline-v1",
           "profileSpecSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
+        "unwrittenLines": [],
         "failure": null
       },
       {
@@ -146,6 +148,7 @@
           "profileId": "ocr-pipeline-v1",
           "profileSpecSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
+        "unwrittenLines": [],
         "failure": null
       },
       {
@@ -192,6 +195,7 @@
           "profileId": "ocr-pipeline-v1",
           "profileSpecSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
+        "unwrittenLines": [],
         "failure": null
       }
     ],

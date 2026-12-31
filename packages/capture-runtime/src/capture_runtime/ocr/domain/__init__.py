@@ -15,6 +15,8 @@ from capture_runtime.ocr.domain.page import (
     OcrPage,
     PageReadingOrder,
     PageRegion,
+    TextPosition,
+    UnwrittenLine,
 )
 
 __all__ = [
@@ -26,4 +28,6 @@ __all__ = [
     "PageReadingOrder",
     "PageRegion",
     "SessionDeviceProof",
+    "TextPosition",
+    "UnwrittenLine",
 ]

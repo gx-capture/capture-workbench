@@ -1,0 +1,24 @@
+{
+  "additionalProperties": false,
+  "description": "A place in the recognized text of a page: a text box, and a place between its characters.",
+  "properties": {
+    "boxIndex": {
+      "description": "Counts from 0 in the boxes of the same page.",
+      "minimum": 0,
+      "title": "Boxindex",
+      "type": "integer"
+    },
+    "offset": {
+      "description": "The place is before the character with this number in the text of that box, counted from 0; the length of the text is the place after its last character. Counted in Unicode code points. A JavaScript string counts UTF-16 units, where characters outside the Basic Multilingual Plane take two.",
+      "minimum": 0,
+      "title": "Offset",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "boxIndex",
+    "offset"
+  ],
+  "title": "OcrTextPosition",
+  "type": "object"
+}

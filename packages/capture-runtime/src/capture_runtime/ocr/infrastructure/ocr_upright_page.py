@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -68,9 +68,29 @@ class UprightPage:
     turn: int = 0
     # Only of a page that stays as given: the boxes found while its turn was in doubt.
     found: FoundLines | None = None
+    # The picture in grey levels, where it was decoded already: that takes 0.2 s on a large scan.
+    levels: Any = field(default=None, compare=False, repr=False)
 
     def detection_reused(self, pipeline: Any) -> AbstractContextManager[None]:
         return nullcontext() if self.found is None else self.found.reused_by(pipeline)
+
+    def gray(self) -> Any:
+        """The picture in grey levels, to look for lines that recognition does not return."""
+
+        return self.levels if self.levels is not None else _gray(_decoded(self.image_png))
+
+
+def _decoded(image_png: bytes) -> Any:
+    """The picture as the pipeline reads the page's file."""
+
+    cv2: Any = importlib.import_module("cv2")
+    np: Any = importlib.import_module("numpy")
+    return cv2.imdecode(np.frombuffer(image_png, np.uint8), cv2.IMREAD_COLOR)
+
+
+def _gray(image: Any) -> Any:
+    cv2: Any = importlib.import_module("cv2")
+    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
 def find_lines(owner: Any, image: Any) -> FoundLines:
@@ -147,20 +167,20 @@ class PageOrientation:
     def upright(self, pipeline: Any, image_png: bytes) -> UprightPage:
         cv2: Any = importlib.import_module("cv2")
         np: Any = importlib.import_module("numpy")
-        # As the pipeline reads the page's file.
-        image = cv2.imdecode(np.frombuffer(image_png, np.uint8), cv2.IMREAD_COLOR)
+        image = _decoded(image_png)
         proposed = classified_turn(self.scores(image))
         if not proposed:
-            return UprightPage(image_png)
+            return UprightPage(image_png, levels=_gray(image))
         owner = pipeline_owner(pipeline)
         found = find_lines(owner, image)
         turn = confirmed_turn(proposed, line_evidence(owner, found))
         if not turn:
-            return UprightPage(image_png, found=found)
-        encoded, png = cv2.imencode(".png", np.rot90(image, turn // 90))
+            return UprightPage(image_png, found=found, levels=_gray(image))
+        upright = np.ascontiguousarray(np.rot90(image, turn // 90))
+        encoded, png = cv2.imencode(".png", upright)
         if not encoded:
             raise RuntimeError("The upright picture of a page could not be encoded.")
-        return UprightPage(png.tobytes(), turn)
+        return UprightPage(png.tobytes(), turn, levels=_gray(upright))
 
 
 __all__ = [

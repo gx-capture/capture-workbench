@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from capture_runtime.contracts import OcrProvenance
-from capture_runtime.ocr.domain import PageRegion
+from capture_runtime.ocr.domain import PageRegion, UnwrittenLine
 from capture_runtime.ocr.infrastructure.ocr_composite_regions import CompositeSplit
 from capture_runtime.ocr.infrastructure.ocr_reading_order import ReadingPlan
 from capture_runtime.ocr.infrastructure.ocr_region_lineage import RegionSource
@@ -31,6 +31,8 @@ class OcrTextResult:
     raster_height: int | None = None
     raster_scale: float = 1
     region_confidences: tuple[float, ...] = ()
+    # Printed lines beside the text with nothing written on them. No part of the text.
+    unwritten_lines: tuple[UnwrittenLine, ...] = ()
     profile_id: str | None = None
     profile_spec_sha256: str | None = None
     provenance: OcrProvenance | None = None

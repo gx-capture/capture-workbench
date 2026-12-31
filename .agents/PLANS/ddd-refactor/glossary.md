@@ -25,6 +25,8 @@
 | OCR 投影   | `CaptureOcrProjection`   | 每頁的文字、區塊、信心值與出處                                   |
 | 閱讀順序   | `reading order`、`PageReadingOrder`、`PageRegion`、`BoundingBox`、`OcrPage` | 依版面決定區塊的先後，含直書與多欄                               |
 | 直書閱讀器 | vertical reader          | 讀直書日文頁面的選用元件（NDLOCR-Lite）                          |
+| 無字橫線   | `unwrittenLines`、`OcrUnwrittenLine`、`UnwrittenLine` | 頁面上印在文字旁、上面沒有字的橫線，例如填空的底線、表單欄位的線、註腳分隔線。只回報位置，不判斷用途，也不寫入文字 |
+| 文字中的位置 | `textPosition`、`OcrTextPosition`、`TextPosition` | 某一頁的第幾個文字框，以及該框文字的第幾個字元之前 |
 
 ## 語音轉寫與說話者分離
 

@@ -7,6 +7,8 @@ from capture_runtime.ocr.domain.page.models import (
     OcrPage,
     PageReadingOrder,
     PageRegion,
+    TextPosition,
+    UnwrittenLine,
 )
 
 __all__ = [
@@ -14,4 +16,6 @@ __all__ = [
     "OcrPage",
     "PageReadingOrder",
     "PageRegion",
+    "TextPosition",
+    "UnwrittenLine",
 ]

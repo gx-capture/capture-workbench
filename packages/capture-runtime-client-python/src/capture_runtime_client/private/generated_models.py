@@ -100,6 +100,9 @@ EXPECTED_TERMS_ADAPTER: Final = TypeAdapter[list[str] | None](
     _OPTIONAL_EXPECTED_TERMS, config=ConfigDict(hide_input_in_errors=True)
 )
 
+# Far above any page seen (27 lines). A page with more reports none rather than a part.
+MAX_UNWRITTEN_LINES: Final = 10_000
+
 
 def _ascending_page_numbers(values: list[int]) -> bool:
     """Each page number is greater than the one before: sorted, without duplicates."""
@@ -1062,6 +1065,38 @@ class OcrBox(StrictModel):
         return max(1, math.ceil(max(point.y for point in self.polygon)) - self.y)
 
 
+class OcrTextPosition(StrictModel):
+    """A place in the recognized text of a page: a text box, and a place between its characters."""
+
+    box_index: int = Field(ge=0, description="Counts from 0 in the boxes of the same page.")
+    offset: int = Field(
+        ge=0,
+        description=(
+            "The place is before the character with this number in the text of that box, "
+            "counted from 0; the length of the text is the place after its last character. "
+            "Counted in Unicode code points. A JavaScript string counts UTF-16 units, where "
+            "characters outside the Basic Multilingual Plane take two."
+        ),
+    )
+
+
+class OcrUnwrittenLine(StrictModel):
+    """A printed horizontal line beside text, with nothing written on it.
+
+    Such a line may be a blank to fill in, the line of a form field, the rule above a
+    footnote or a rule of a table: what it is for is the host's decision.
+    """
+
+    start: OcrPoint = Field(
+        description="The end that comes first in reading direction, on the page as given."
+    )
+    end: OcrPoint = Field(description="The other end of the line, on the page as given.")
+    text_position: OcrTextPosition | None = Field(
+        ...,
+        description="Where the line stands in the recognized text; null without text on its row.",
+    )
+
+
 class OcrPageProjection(StrictModel):
     # Recognized pages carry the pipeline's arithmetic-mean score rounded to
     # four decimal places, or 0.0 when text is legal without numeric region
@@ -1074,6 +1109,16 @@ class OcrPageProjection(StrictModel):
     # ``null`` is a terminal empty/failed-page value; recognized pages are
     # validated below and receive either the rounded mean or the no-score 0.0.
     confidence: float | None = Field(default=None, ge=0, le=1)
+    unwritten_lines: list[OcrUnwrittenLine] = Field(
+        default_factory=list,
+        max_length=MAX_UNWRITTEN_LINES,
+        description=(
+            "Printed horizontal lines beside text with nothing written on them, in the order "
+            "of the text they stand at; those without a textPosition come last. The text and "
+            "the boxes do not contain them. An empty list does not say that the page has none: "
+            "vertical text, light text on a dark ground and small letters are not judged."
+        ),
+    )
     provenance: OcrProvenance
     failure: OperationFailure | None = None
 
@@ -1085,6 +1130,7 @@ class OcrPageProjection(StrictModel):
         for box in self.boxes:
             if any(point.x > raster.width or point.y > raster.height for point in box.polygon):
                 raise ValueError("OCR polygon must stay inside the raw raster bounds")
+        self._validate_unwritten_lines()
         if self.status is OcrPageStatus.RECOGNIZED:
             if not self.text.strip() or self.failure is not None or self.confidence is None:
                 raise ValueError("recognized OCR pages require text, confidence, and no failure")
@@ -1107,6 +1153,22 @@ class OcrPageProjection(StrictModel):
             ):
                 raise ValueError("failed OCR pages require only a typed failure")
         return self
+
+    def _validate_unwritten_lines(self) -> None:
+        if self.unwritten_lines and self.status is not OcrPageStatus.RECOGNIZED:
+            raise ValueError("only recognized OCR pages have unwritten lines")
+        for line in self.unwritten_lines:
+            if any(
+                point.x > self.raster.width or point.y > self.raster.height
+                for point in (line.start, line.end)
+            ):
+                raise ValueError("unwritten lines must stay inside the raw raster bounds")
+            position = line.text_position
+            if position is not None and (
+                position.box_index >= len(self.boxes)
+                or position.offset > len(self.boxes[position.box_index].text)
+            ):
+                raise ValueError("unwritten lines must stand in the text of a box of their page")
 
 
 class CaptureOcrProjection(StrictModel):
@@ -1457,6 +1519,8 @@ __all__ = [
     'OcrRaster',
     'OcrPoint',
     'OcrBox',
+    'OcrTextPosition',
+    'OcrUnwrittenLine',
     'OcrPageProjection',
     'CaptureOcrProjection',
     'ReportStructuringFailure',

@@ -59,6 +59,32 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   GPU. The reading order of 189 real pages with tables or exam questions stays
   the same.
 
+### Printed lines without writing
+
+- **Contract:** the pages of the OCR projection have a new list,
+  `unwrittenLines` (#678): the printed horizontal lines beside text with nothing
+  written on them. An application gets the two ends of each line on the page as
+  given and, in `textPosition`, the text box and the character it stands before,
+  or null when no text is on its row. The recognized text, the boxes, their order
+  and the confidence are the same as without the list.
+- The runtime does not say what a line is for. A blank to fill in, the line of a
+  form field, the rule above a footnote and some rules of tables and charts look
+  alike. An application decides from its own content which of them it uses, and
+  one that uses none sees no difference. An empty list does not say that a page
+  has no lines: vertical text, light text on a dark ground, letters under 12
+  pixels, and dotted and dashed lines are not judged.
+- New types: `OcrUnwrittenLine` and `OcrTextPosition` in both clients. `offset`
+  counts Unicode code points; a JavaScript string counts UTF-16 units.
+- The contract-set digest changes, and the capture document schema stays
+  `8018a3f168269b233116fd3d754245e1f616ae77fe3e982d61404e84e32204e3`. A 0.15
+  client refuses the new contract set, as with every minor release, so the runtime
+  and every application move together. Projections stored without the list still
+  read.
+- A page takes about 0.02 seconds more, a scan of 35 million pixels up to 0.2.
+  The OCR profile and the models do not change with it. The OCR worker archive
+  does, and so does the speech recognition worker archive, which contains the
+  contract types: an update from 0.15.0 downloads both again.
+
 ### Python client
 
 - One `CaptureRuntimeClient` can be shared by several threads (#653). Threads
