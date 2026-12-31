@@ -306,10 +306,11 @@ def _with_their_rows(
         for other in apart:
             if other in found or (other, height) in judged or not other.fits(height):
                 continue
-            if _same_row(other, stroke, height):
-                judged.add((other, height))
-                if printed(other, height):
-                    heappush(waiting, (height, len(beside_text) + len(judged), other))
+            if not _same_row(other, stroke, height):
+                continue
+            judged.add((other, height))
+            if printed(other, height):
+                heappush(waiting, (height, len(beside_text) + len(judged), other))
     return list(found)
 
 
