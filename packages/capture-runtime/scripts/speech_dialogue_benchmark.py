@@ -438,14 +438,11 @@ def windowed_rows(
     # final rows and warnings are the session's private lists after finish.
     rows = []
     for segment in session._segments:
-        locator = segment.locator
-        if not isinstance(locator, TimeLocator):
-            raise RuntimeError("Windowed recognition returned a row without a time span.")
         rows.append(
             {
-                "speaker": segment.speaker,
-                "startMs": locator.start_ms,
-                "endMs": locator.end_ms,
+                "speaker": None,
+                "startMs": segment.start_ms,
+                "endMs": segment.end_ms,
                 "text": segment.text,
             }
         )
@@ -453,7 +450,7 @@ def windowed_rows(
         rows,
         window_boundaries(spans, cuts),
         join_warnings(*session._warnings),
-        session.extraction_engine,
+        session.provenance,
     )
 
 

@@ -62,6 +62,10 @@ sequenceDiagram
 
 擷取使用語音的公開用例；說話者分離只讀取時間對齊結果。模型與 worker 的供應由引擎供應上下文負責。
 
+語音 worker 不含對外合約的模組（#681），只有自己的類別，以及與 runtime 之間的傳輸格式。分窗的事件在 worker 中是 `ProgressiveSessionEvent`，帶有 `SealedSegment` 與 `SpeechProvenance`；runtime 讀取後轉成 `ProgressiveCaptureEvent` 與合約型別，並在此時驗證。整段辨識的結果由 `parse_run_result` 驗證。因此合約變更不會改變 worker 的內容，已安裝的引擎可以沿用，見[引擎供應](provisioning.md#應用更新後的引擎沿用與更新)。
+
+口說語言與預期詞彙的規則只由 runtime 在啟動 worker 之前依 `StartCapture` 檢查；worker 只檢查形式：語言代碼是短字串，詞彙是非空字串的清單且總長度有上限，有詞彙時語言須為中文。worker 回報的失敗代碼帶有自己的 `retryable`，與失敗代碼登錄的值相同，由測試核對；主機收到的仍是登錄的值。
+
 時間對齊保留四捨五入到同一毫秒的詞及其起訖時間。啟用 `identifySpeakers` 時，這些詞依時間點與前後詞指派說話者。見[說話者分離](diarization.md#規則與資料來源)。
 
 ## 規則與資料來源

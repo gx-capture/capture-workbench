@@ -15,7 +15,6 @@ from itertools import chain
 from pathlib import Path
 from typing import Any, cast
 
-from capture_runtime.constants import DIARIZATION_REQUIREMENT_ID
 from capture_runtime.diarization.infrastructure.speaker_turns import SPEAKER_LABEL, SpeakerTurn
 from capture_runtime.worker_probe import (
     EngineProbe,
@@ -390,7 +389,6 @@ def _speaker_turns(
 __all__ = [
     "DIARIZATION_MODEL",
     "DIARIZATION_REQUIRED_FILES",
-    "DIARIZATION_REQUIREMENT_ID",
     "NemotronDiarizationAdapter",
     "SpeakerDiarizationResult",
     "SpeakerTurn",

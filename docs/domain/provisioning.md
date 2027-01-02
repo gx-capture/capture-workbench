@@ -117,6 +117,8 @@ sequenceDiagram
 
 應用程式更新後，引擎目錄裡同一需求的新版本可能與這台電腦已安裝的內容完全相同，也可能已有變動。判斷是否相同依賴內容雜湊（`contentSha256`），只計入 worker 封存檔的 SHA-256、位元組大小與進入點，以及模型的進入點和每個檔案的相對路徑、位元組大小與 SHA-256；下載 URL、修訂號、授權資料與 `artifactVersion` 不計入內容識別。
 
+語音辨識與說話者分離的 worker 不含對外合約的模組（#681）：合約型別、失敗代碼登錄、需求識別碼與 API 版本都不在封存檔內，所以只改合約的版本不會讓這些引擎重新下載。`test_contract_free_workers.py` 依 PyInstaller 的方式追蹤匯入並擋下再次納入。文字辨識的 worker 仍包含合約型別，合約變更時其內容會改變。
+
 `RuntimeRequirement.installKind` 只在 `status` 為 `installable`、且屬於 runtime 目錄供應的引擎（`text-recognition`、`speech-recognition`、`speech-recognition-high-accuracy`、`speaker-diarization`、`vertical-japanese-reader`）時出現，結構化需求不帶這個欄位：
 
 - `install`：這台電腦上尚未安裝該需求的任何交付。

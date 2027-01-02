@@ -36,10 +36,8 @@ from capture_runtime.config import ExtractionRuntimeConfig
 from capture_runtime.constants import (
     DIARIZATION_REQUIREMENT_ID,
     SPEECH_RECOGNITION_REQUIREMENT_ID,
-    SPEECH_TEMP_PREFIX,
     TEXT_RECOGNITION_REQUIREMENT_ID,
     VERTICAL_READER_REQUIREMENT_ID,
-    WORKER_SOURCE_TEMP_PREFIX,
 )
 from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contracts import (
@@ -117,6 +115,7 @@ from capture_runtime.provisioning.infrastructure.engine_installation import (
 )
 from capture_runtime.speech.application.use_cases import SpeechCaptureOptions, TranscribeAudio
 from capture_runtime.worker_client import InstalledEngine
+from capture_runtime.worker_files import SPEECH_TEMP_PREFIX, WORKER_SOURCE_TEMP_PREFIX
 from capture_runtime.worker_probe import EngineRuntimeUnavailableError
 from capture_runtime.worker_process import (
     DEFAULT_RUN_TIMEOUT_SECONDS,

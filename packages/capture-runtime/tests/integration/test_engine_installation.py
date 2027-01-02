@@ -88,9 +88,9 @@ from capture_runtime.provisioning.infrastructure.system_requirement_installer im
 )
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
-    ProgressiveSessionEvent,
 )
 from capture_runtime.speech.infrastructure.progressive_capture import ProgressiveCaptureProcessor
+from capture_runtime.speech.infrastructure.progressive_capture_event import ProgressiveCaptureEvent
 from capture_runtime.worker_client import InstalledEngine, WorkerProbeResult
 from capture_runtime.worker_process import WorkerExecutionError, WorkerTimeoutError
 
@@ -3471,7 +3471,7 @@ def _patch_streaming_session(
                 digest=f"sha256:{'a' * 64}",
                 device="cpu",
             )
-            event = ProgressiveSessionEvent(
+            event = ProgressiveCaptureEvent(
                 CaptureEventType.SEGMENT,
                 "extracting",
                 partial_revision=1,
@@ -3479,7 +3479,7 @@ def _patch_streaming_session(
                 segments=(segment,),
                 extraction_engine=engine,
             )
-            completed = ProgressiveSessionEvent(CaptureEventType.COMPLETED, "completed")
+            completed = ProgressiveCaptureEvent(CaptureEventType.COMPLETED, "completed")
             await on_event(event)
             await on_event(completed)
             return [event, completed]

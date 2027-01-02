@@ -60,10 +60,11 @@ from capture_runtime.problem_registry import (
     DEFAULT_FAILURE_CODE_REGISTRY,
     ProblemRegistryError,
     failure_retryable,
+    registered_failure,
     reported_retryable,
 )
 from capture_runtime.processing_error import (
-    CaptureProcessingError,
+    SpeechGpuUnavailable,
     SpeechRecognitionMemoryExhausted,
 )
 from capture_runtime.provisioning.infrastructure.engine_installation import (
@@ -81,6 +82,7 @@ from capture_runtime.speech.infrastructure.progressive_audio import (
 from capture_runtime.speech.infrastructure.progressive_decoder import ProgressiveDecoderError
 from capture_runtime.speech.infrastructure.speech_session import (
     MAX_SESSION_FRAME_PAYLOAD,
+    SESSION_FAILURE_RETRYABLE,
     SessionFrame,
     SessionFrameDecoder,
     SessionFrameType,
@@ -110,7 +112,7 @@ from tests.unit.test_engine_adapters import (
 from tests.unit.test_ocr_projection import _engine as _ocr_provenance
 from tests.unit.test_ocr_projection import _streaming_request
 from tests.unit.test_progressive_audio import FakeTranscriber
-from tests.unit.test_progressive_audio import _engine as _speech_engine
+from tests.unit.test_progressive_audio import _provenance as _speech_provenance
 from tests.unit.test_recording_worker_failures import _persisted_failure
 from tests.unit.test_speaker_extraction import AUDIO
 
@@ -200,7 +202,7 @@ def test_every_failure_code_has_a_retryability_decision() -> None:
 @pytest.mark.parametrize("code", FIXED)
 def test_a_code_with_one_decision_reports_it(code: str) -> None:
     assert failure_retryable(code) is EXPECTED_RETRYABLE[code]
-    failure = CaptureProcessingError.from_registry("A synthetic failure.", code=code)
+    failure = registered_failure("A synthetic failure.", code=code)
     assert (failure.code, failure.retryable) == (code, EXPECTED_RETRYABLE[code])
 
 
@@ -270,7 +272,7 @@ EXTRACTION_FAILURES: list[tuple[str, Any, str, bool]] = [
     ("unexpected", RuntimeError("x"), "extraction_failed", False),
     (
         "processing",
-        CaptureProcessingError.from_registry("stalled", code="progressive_stall"),
+        registered_failure("stalled", code="progressive_stall"),
         "progressive_stall",
         True,
     ),
@@ -462,12 +464,11 @@ def test_a_capture_service_failure_reports_its_decision(
 
 def test_a_progressive_session_that_hears_nothing_reports_its_decision() -> None:
     session = ProgressiveAudioSession(
-        transcriber=FakeTranscriber({0: WindowTranscript((), _speech_engine())}),
+        transcriber=FakeTranscriber({0: WindowTranscript((), _speech_provenance())}),
     )
     session.consume_window(DecodedAudioWindow(0, 300_000, b"silence"))
     event = session.finish()[-1]
-    assert event.event_type.value == "completed"
-    assert event.error is None
+    assert event.kind.value == "completed"
     assert not event.segments
 
 
@@ -720,6 +721,13 @@ SESSION_PROTOCOL_CODES = [
 @pytest.mark.parametrize("code", SESSION_PROTOCOL_CODES)
 def test_the_session_worker_reports_the_registered_value(code: str) -> None:
     assert _error_frame(_session_failure(code)) == (code, EXPECTED_RETRYABLE[code])
+
+
+def test_the_speech_worker_states_the_registered_values() -> None:
+    # The worker does not contain the registry, so that a new code does not change it.
+    failures = (SpeechGpuUnavailable(), SpeechRecognitionMemoryExhausted())
+    stated = SESSION_FAILURE_RETRYABLE | {error.code: error.retryable for error in failures}
+    assert stated == {code: failure_retryable(code) for code in stated}
 
 
 def test_the_session_frame_decoder_reports_the_registered_value() -> None:

@@ -142,10 +142,11 @@ def in_windows(adapter: TeaAsrAdapter, source: Path, temp_dir: Path) -> dict[str
             }
         )
     session.finish()
-    rows = [
-        _row(segment.locator.start_ms, segment.locator.end_ms, segment.text)  # type: ignore[union-attr]
-        for segment in session._segments
-    ]
+    rows = []
+    for segment in session._segments:
+        # Up to 0.15.0, which this script also measures, a session kept the times in a locator.
+        times = getattr(segment, "locator", segment)
+        rows.append(_row(times.start_ms, times.end_ms, segment.text))
     return {"published": rows, "windows": windows, "results": heard.results}
 
 

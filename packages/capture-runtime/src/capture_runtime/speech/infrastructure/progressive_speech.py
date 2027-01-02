@@ -9,8 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from capture_runtime.constants import PROGRESSIVE_WINDOW_TEMP_PREFIX
-from capture_runtime.contracts import CaptureEngine
+from capture_runtime.speech.domain.transcript.models import SpeechProvenance
 from capture_runtime.speech.domain.window.models import (
     WindowTranscript,
     WindowTranscriptSegment,
@@ -21,6 +20,7 @@ from capture_runtime.speech.infrastructure.progressive_audio import (
     ProgressiveSessionEvent,
 )
 from capture_runtime.speech.infrastructure.speech_transcript import SpeechRecognitionAdapter
+from capture_runtime.worker_files import PROGRESSIVE_WINDOW_TEMP_PREFIX
 
 
 class SpeechRecognitionWindowTranscriber:
@@ -78,8 +78,7 @@ class SpeechRecognitionWindowTranscriber:
                     WindowTranscriptSegment(item.start_ms, item.end_ms, item.text, item.words)
                     for item in result.segments
                 ),
-                extraction_engine=CaptureEngine(
-                    engine="speech-recognition",
+                provenance=SpeechProvenance(
                     model=result.model,
                     digest=result.digest,
                     device=self._recognition_device or result.device,
@@ -132,7 +131,7 @@ class ProgressiveSpeechWorkerBackend:
         events: Iterable[ProgressiveSessionEvent],
     ) -> Iterable[ProgressiveSessionEvent]:
         for event in events:
-            yield replace(event, extraction_engine=self.session.extraction_engine)
+            yield replace(event, provenance=self.session.provenance)
 
 
 __all__ = [

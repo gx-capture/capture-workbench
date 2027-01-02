@@ -35,6 +35,8 @@
 | 逐字稿     | `transcript`、`SpeechTranscript`、`SpeechTranscriptSegment`、`SpeechWord`、`RepetitionLoopPolicy` | 語音轉成的文字與時間                                                                                   |
 | 未完成片段 | `UnfinishedChunk` | 對半切分再試後仍達到生成上限或陷入重複迴圈的辨識片段；語音辨識內部以停止原因與錄音中的起訖位置計算警告的片段數 |
 | 分窗       | `window`、`AudioWindow`、`WindowSlicingPolicy`                                                     | 串流語音時每次送給模型的 120 秒音訊，前後重疊 30 秒                                                    |
+| 封存片段 | `SealedSegment` | 串流語音時已經發布、文字不再變更的一句話，時間以錄音為準；後一個視窗重複聽到同一句時只延長時間 |
+| 語音出處 | `SpeechProvenance` | 語音 worker 記錄辨識所用的模型、摘要、裝置、耗時與預期詞彙數；runtime 轉成合約的 `CaptureEngine` |
 | 暖 worker  | warm worker              | 擷取結束後保留模型、供下一次擷取使用的 worker 行程                                                     |
 | 語音模型   | speech recognition model | 轉寫用的 TEA-ASR 模型（`CAPTURE_SPEECH_RECOGNITION_MODEL`）：`auto` 在 `cuda` 套件且已安裝高準確度語音辨識單元時載入 TEA-ASR 1.1，否則載入 TEA-ASR 1.1 mini |
 | 高準確度語音辨識 | `speech-recognition-high-accuracy` | 僅供 `cuda` 語音辨識使用的選用模型單元（TEA-ASR 1.1）；未安裝時 `auto` 改載入 TEA-ASR 1.1 mini |

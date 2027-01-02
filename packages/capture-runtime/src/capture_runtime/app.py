@@ -23,10 +23,6 @@ from capture_runtime.capture.api.streaming import register_streaming_routes
 from capture_runtime.capture.infrastructure.capture_extraction import CaptureExtractor
 from capture_runtime.clock import Clock
 from capture_runtime.config import RuntimeSettings
-from capture_runtime.constants import (
-    SPEECH_SESSION_TEMP_DIR_PREFIX,
-    WORKER_TEMP_PREFIXES,
-)
 from capture_runtime.constants.runtime_version import RUNTIME_VERSION
 from capture_runtime.contract_set import (
     ContractSet,
@@ -54,6 +50,7 @@ from capture_runtime.structuring.infrastructure.ollama import ProcessController
 from capture_runtime.structuring.infrastructure.structuring_provider import (
     CaptureStructuringProvider,
 )
+from capture_runtime.worker_files import SPEECH_SESSION_TEMP_DIR_PREFIX, WORKER_TEMP_PREFIXES
 
 
 class CandidateBodyLimitMiddleware:

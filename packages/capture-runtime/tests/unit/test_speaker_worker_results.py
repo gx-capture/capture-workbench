@@ -192,8 +192,9 @@ def test_speech_recognition_worker_recognizes_the_requested_language(
     assert transcribe_options[0]["language"] == language
 
 
-@pytest.mark.parametrize("language", ["jp", "JA", None, 7])
-def test_speech_recognition_worker_rejects_a_language_outside_the_list(
+# The runtime checks the language against the contract before it starts the worker.
+@pytest.mark.parametrize("language", ["", None, 7, "z" * 17])
+def test_speech_recognition_worker_rejects_a_language_that_is_no_short_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: object
 ) -> None:
     with pytest.raises(ValueError, match="options"):

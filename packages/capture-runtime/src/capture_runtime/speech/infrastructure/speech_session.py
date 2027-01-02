@@ -1,4 +1,9 @@
-"""Bounded binary session protocol for progressive speech recognition windows."""
+"""Bounded binary session protocol for progressive speech recognition windows.
+
+The frames between the runtime and the speech worker of one release. The worker checks
+only the shape of what it receives: the runtime has checked a capture's options against
+its contract before it starts the worker, and reads the worker's frames into contract types.
+"""
 
 from __future__ import annotations
 
@@ -8,22 +13,42 @@ import struct
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
-from pydantic import ValidationError
-
-from capture_runtime.contracts import EXPECTED_TERMS_ADAPTER, SPOKEN_LANGUAGES, CaptureEventType
-from capture_runtime.problem_registry import failure_retryable
 from capture_runtime.processing_error import SpeechGpuUnavailable, SpeechRecognitionMemoryExhausted
+from capture_runtime.speech.application.use_cases import (
+    looks_like_expected_terms,
+    looks_like_language_code,
+)
+from capture_runtime.speech.domain.transcript.models import SpeechProvenance
+from capture_runtime.speech.domain.window.models import SealedSegment
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
     ProgressiveSessionEvent,
+    SessionEventKind,
 )
 
 SESSION_PROTOCOL_VERSION = "3"
 MAX_SESSION_FRAME_PAYLOAD = 4 * 1024 * 1024
 MAX_SESSION_BUFFER_BYTES = MAX_SESSION_FRAME_PAYLOAD + 5
 MAX_SESSION_CREDITS = 32
+# The codes this protocol reports, with whether trying again can succeed. The values are those
+# of the failure code registry, which the worker does not contain.
+SESSION_FAILURE_RETRYABLE: Final = {
+    "session_backpressure": True,
+    "session_cancelled": True,
+    "session_closed": False,
+    "session_conflict": False,
+    "session_credit_invalid": False,
+    "session_credit_required": False,
+    "session_failed": True,
+    "session_frame_invalid": False,
+    "session_frame_too_large": False,
+    "session_input_invalid": False,
+    "session_json_invalid": False,
+    "session_not_started": False,
+    "session_start_invalid": False,
+}
 _HEADER = struct.Struct(">BI")
 _AUDIO_HEADER = struct.Struct(">QQ")
 
@@ -42,12 +67,12 @@ class SessionFrameType(StrEnum):
 
 
 class SpeechSessionProtocolError(ValueError):
-    """A session failure; whether trying again can succeed is its code's registered value."""
+    """A failure of the session protocol, with one of the codes it reports."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
-        self.retryable = failure_retryable(code)
+        self.retryable = SESSION_FAILURE_RETRYABLE[code]
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,13 +183,13 @@ class SpeechSessionProtocol:
             )
         except SpeechGpuUnavailable as error:
             self._terminal = True
-            return [self._error(error.code, str(error))]
+            return [encode_error(error.code, str(error), retryable=error.retryable)]
         except SpeechRecognitionMemoryExhausted as error:
             self._terminal = True
             # The error that ran out of memory names its number in the diagnostic log.
             if self.failure_reporter is not None and error.__cause__ is not None:
                 self.failure_reporter(error.__cause__)
-            return [self._error(error.code, str(error))]
+            return [encode_error(error.code, str(error), retryable=error.retryable)]
         except SpeechSessionProtocolError as error:
             self._terminal = error.code in {"session_cancelled", "session_failed"}
             return [self._error(error.code, str(error))]
@@ -234,14 +259,20 @@ class SpeechSessionProtocol:
                 "session_start_invalid", "Speech recognition session source is invalid."
             )
         language = metadata.get("spokenLanguage")
-        if "spokenLanguage" in metadata and (
-            not isinstance(language, str) or language not in SPOKEN_LANGUAGES
-        ):
+        if "spokenLanguage" in metadata and not looks_like_language_code(language):
             raise SpeechSessionProtocolError(
                 "session_start_invalid", "Speech recognition session language is invalid."
             )
-        if "expectedTerms" in metadata:
-            metadata["expectedTerms"] = _session_expected_terms(metadata["expectedTerms"], language)
+        terms = metadata.get("expectedTerms")
+        if not looks_like_expected_terms(terms):
+            raise SpeechSessionProtocolError(
+                "session_start_invalid", "Speech recognition session expected terms are invalid."
+            )
+        if terms is not None and language not in (None, "zh"):
+            raise SpeechSessionProtocolError(
+                "session_start_invalid",
+                "Speech recognition session expected terms require Chinese.",
+            )
         self.backend.start(metadata)
         self._started = True
 
@@ -296,7 +327,7 @@ class SpeechSessionProtocol:
 
     @staticmethod
     def _error(code: str, message: str) -> bytes:
-        return encode_error(code, message, retryable=failure_retryable(code))
+        return encode_error(code, message, retryable=SESSION_FAILURE_RETRYABLE[code])
 
 
 def encode_audio_input(window: DecodedAudioWindow) -> bytes:
@@ -341,20 +372,6 @@ def _json_bytes(payload: object) -> bytes:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def _session_expected_terms(value: object, language: str | None) -> list[str] | None:
-    try:
-        terms = EXPECTED_TERMS_ADAPTER.validate_python(value)
-    except ValidationError:
-        raise SpeechSessionProtocolError(
-            "session_start_invalid", "Speech recognition session expected terms are invalid."
-        ) from None
-    if terms is not None and language not in (None, "zh"):
-        raise SpeechSessionProtocolError(
-            "session_start_invalid", "Speech recognition session expected terms require Chinese."
-        )
-    return terms
-
-
 def _json_object(payload: bytes) -> dict[str, Any]:
     try:
         value = json.loads(payload.decode("utf-8"))
@@ -374,22 +391,16 @@ def _safe_stage(value: str) -> bool:
 
 
 def _event_frame(event: ProgressiveSessionEvent) -> bytes:
-    if event.event_type is CaptureEventType.HEARTBEAT:
-        return _frame(SessionFrameType.HEARTBEAT, _json_bytes({"stage": event.stage}))
-    if event.event_type is CaptureEventType.SEGMENT:
+    if event.kind is SessionEventKind.SEGMENT:
         payload: dict[str, Any] = {
             "partialRevision": event.partial_revision,
             "coveredUntilMs": event.covered_until_ms,
-            "segments": [
-                segment.model_dump(mode="json", by_alias=True) for segment in event.segments
-            ],
+            "segments": [_segment_payload(segment) for segment in event.segments],
         }
-        if event.extraction_engine is not None:
-            payload["extractionEngine"] = event.extraction_engine.model_dump(
-                mode="json", by_alias=True
-            )
+        if event.provenance is not None:
+            payload["extractionEngine"] = _provenance_payload(event.provenance)
         return _frame(SessionFrameType.SEALED_SEGMENT, _json_bytes(payload))
-    if event.event_type is CaptureEventType.CHECKPOINT:
+    if event.kind is SessionEventKind.CHECKPOINT:
         return _frame(
             SessionFrameType.CHECKPOINT,
             _json_bytes(
@@ -399,34 +410,55 @@ def _event_frame(event: ProgressiveSessionEvent) -> bytes:
                 }
             ),
         )
-    if event.event_type is CaptureEventType.COMPLETED:
-        return _frame(
-            SessionFrameType.COMPLETED,
-            _json_bytes(
-                {
-                    "stage": event.stage,
-                    "warnings": list(event.warnings),
-                    "extractionEngine": (
-                        event.extraction_engine.model_dump(mode="json", by_alias=True)
-                        if event.extraction_engine is not None
-                        else None
-                    ),
-                }
-            ),
-        )
-    if event.event_type is CaptureEventType.FAILED:
-        assert event.error is not None
-        return _frame(
-            SessionFrameType.ERROR,
-            _json_bytes(event.error.model_dump(mode="json", by_alias=True)),
-        )
-    return _frame(SessionFrameType.HEARTBEAT, _json_bytes({"stage": event.stage}))
+    return _frame(
+        SessionFrameType.COMPLETED,
+        _json_bytes(
+            {
+                "stage": "completed",
+                "warnings": list(event.warnings),
+                "extractionEngine": (
+                    None if event.provenance is None else _provenance_payload(event.provenance)
+                ),
+            }
+        ),
+    )
+
+
+def _segment_payload(segment: SealedSegment) -> dict[str, Any]:
+    """A segment as the runtime reads it. The worker does not know who speaks."""
+
+    return {
+        "segmentId": segment.segment_id,
+        "order": segment.order,
+        "locator": {"kind": "time", "startMs": segment.start_ms, "endMs": segment.end_ms},
+        "text": segment.text,
+        "speaker": None,
+        "speakerOverlap": False,
+    }
+
+
+def _provenance_payload(provenance: SpeechProvenance) -> dict[str, Any]:
+    """The provenance as the runtime reads it. The worker does not report the device's name."""
+
+    payload: dict[str, Any] = {
+        "engine": "speech-recognition",
+        "model": provenance.model,
+        "digest": provenance.digest,
+        "device": provenance.device,
+        "deviceName": None,
+        "elapsedMs": provenance.elapsed_ms,
+        "stageMs": provenance.stage_ms,
+    }
+    if provenance.expected_term_count is not None:
+        payload["expectedTermCount"] = provenance.expected_term_count
+    return payload
 
 
 __all__ = [
     "MAX_SESSION_BUFFER_BYTES",
     "MAX_SESSION_CREDITS",
     "MAX_SESSION_FRAME_PAYLOAD",
+    "SESSION_FAILURE_RETRYABLE",
     "SESSION_PROTOCOL_VERSION",
     "SessionFrame",
     "SessionFrameDecoder",

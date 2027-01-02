@@ -78,7 +78,7 @@ from capture_runtime.ocr.infrastructure.ocr_execution_proof import (
 )
 from capture_runtime.ocr.infrastructure.ocr_projection import OcrPipeline
 from capture_runtime.ocr.infrastructure.ocr_worker_result import OcrWorkerFailure
-from capture_runtime.problem_registry import failure_retryable
+from capture_runtime.problem_registry import failure_retryable, registered_failure
 from capture_runtime.processing_error import CaptureProcessingError
 from capture_runtime.provisioning.infrastructure.engine_installation import (
     ExtractionRuntimeUnavailableError,
@@ -89,11 +89,13 @@ from capture_runtime.speech.application.use_cases import SpeechCaptureOptions
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DEFAULT_CHECKPOINT_MS,
     ProgressiveAudioError,
-    ProgressiveSessionEvent,
 )
 from capture_runtime.speech.infrastructure.progressive_capture import (
     ProgressiveCaptureProcessor,
     ProgressiveWorkerFailure,
+)
+from capture_runtime.speech.infrastructure.progressive_capture_event import (
+    ProgressiveCaptureEvent,
 )
 from capture_runtime.speech.infrastructure.progressive_decoder import (
     ProgressiveDecoderError,
@@ -550,7 +552,7 @@ class StreamingCaptureService:
             if operation.status is CaptureStatus.CANCELLED:
                 return
             if operation.source is None:
-                raise CaptureProcessingError.from_registry(
+                raise registered_failure(
                     "finalized streaming source is unavailable", code="extraction_failed"
                 )
             source_path = self.repository.source_path(operation.ingestion_id)
@@ -598,7 +600,7 @@ class StreamingCaptureService:
                 )
             else:
                 # No extractor for this kind is configured, so a retry fails too.
-                raise CaptureProcessingError.from_registry(
+                raise registered_failure(
                     "The selected capture kind is unavailable in this runtime.",
                     code="extraction_runtime_unavailable",
                 )
@@ -754,7 +756,7 @@ class StreamingCaptureService:
     ) -> CaptureExtractionOutcome:
         extractor = self._extractor
         if extractor is None:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "The capture extractor is unavailable.",
                 code="extraction_runtime_unavailable",
             )
@@ -772,23 +774,23 @@ class StreamingCaptureService:
                 prefix = content[:SNIFF_BYTES]
             sniffed = extractor.sniff(prefix)
         except UnsupportedMediaError as error:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "Uploaded source content is not a supported capture kind.",
                 code="unsupported_media_type",
             ) from error
         except OSError as error:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "Ingested source content could not be opened.",
                 code="ingestion_source_unavailable",
             ) from error
         if sniffed.kind is not declared_kind:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "Uploaded source content does not match its declared capture kind.",
                 code="source_kind_mismatch",
             )
         request = self.repository.capture_request(capture_id)
         if request.pdf_page_numbers is not None and declared_kind is not CaptureSourceKind.PDF:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "PDF page selection is only valid for PDF sources.",
                 code="invalid_pdf_page_selection",
             )
@@ -1052,7 +1054,7 @@ class StreamingCaptureService:
     async def _persist_events(
         self,
         capture_id: str,
-        events: tuple[ProgressiveSessionEvent, ...],
+        events: tuple[ProgressiveCaptureEvent, ...],
         partial: PartialCapture | None,
     ) -> None:
         if partial is not None:
@@ -1128,24 +1130,24 @@ class StreamingCaptureService:
 def _validate_recording_options(request: StartCaptureRequest, kind: CaptureSourceKind) -> None:
     recording = kind is CaptureSourceKind.RECORDING
     if request.require_speech_recognition_gpu and not recording:
-        raise CaptureProcessingError.from_registry(
+        raise registered_failure(
             "GPU speech recognition can only be required for recordings.",
             code="invalid_speech_recognition_gpu_requirement",
         )
     if request.expected_terms is not None and (
         not recording or request.spoken_language not in (None, "zh")
     ):
-        raise CaptureProcessingError.from_registry(
+        raise registered_failure(
             "Expected terms are only valid for Chinese recordings.",
             code="invalid_expected_terms",
         )
     if request.identify_speakers and not recording:
-        raise CaptureProcessingError.from_registry(
+        raise registered_failure(
             "Speaker identification is only valid for recordings.",
             code="invalid_speaker_identification",
         )
     if request.spoken_language is not None and not recording:
-        raise CaptureProcessingError.from_registry(
+        raise registered_failure(
             "A spoken language is only valid for recordings.",
             code="invalid_spoken_language",
         )

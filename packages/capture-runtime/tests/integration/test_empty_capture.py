@@ -24,7 +24,7 @@ from capture_runtime.contracts import (
     StructuringMode,
 )
 from capture_runtime.ocr.infrastructure.ocr_projection import OcrPageInput, OcrPipeline
-from capture_runtime.speech.infrastructure.progressive_audio import ProgressiveSessionEvent
+from capture_runtime.speech.infrastructure.progressive_capture_event import ProgressiveCaptureEvent
 from tests.integration.test_streaming_progressive import FixedClock, _open
 from tests.unit.test_capture_failure_retryability import _png
 from tests.unit.test_speaker_extraction import AUDIO
@@ -104,7 +104,7 @@ def test_empty_capture_completes_with_document_and_no_structuring(
         class Processor:
             async def process(self, *, source: Any, sink: Any, **kwargs: Any) -> RawCapture:
                 await sink(
-                    (ProgressiveSessionEvent(CaptureEventType.COMPLETED, "completed"),), None
+                    (ProgressiveCaptureEvent(CaptureEventType.COMPLETED, "completed"),), None
                 )
                 return RawCapture(
                     source=source,

@@ -10,19 +10,27 @@ import pytest
 import capture_runtime.workers.speech_recognition_main as speech_main
 from capture_runtime.clock import SystemClock
 from capture_runtime.contracts import (
+    CaptureEngine,
     CaptureEventType,
     CaptureSource,
+    RawCaptureSegment,
+    TimeLocator,
 )
 from capture_runtime.processing_error import SpeechGpuUnavailable
+from capture_runtime.speech.domain.transcript.models import SpeechProvenance
+from capture_runtime.speech.domain.window.models import SealedSegment
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
     ProgressiveAudioSession,
     ProgressiveSessionEvent,
+    SessionEventKind,
 )
-from capture_runtime.speech.infrastructure.progressive_capture import (
-    _completion_event,
-    _ProgressiveState,
-    _segment_event,
+from capture_runtime.speech.infrastructure.progressive_capture import _ProgressiveState
+from capture_runtime.speech.infrastructure.progressive_capture_event import (
+    ProgressiveCaptureEvent,
+    checkpoint_event,
+    completion_event,
+    segment_event,
 )
 from capture_runtime.speech.infrastructure.progressive_speech import (
     ProgressiveSpeechWorkerBackend,
@@ -57,7 +65,7 @@ class FakeBackend:
         return []
 
     def finish(self) -> list[ProgressiveSessionEvent]:
-        return [ProgressiveSessionEvent(CaptureEventType.COMPLETED, "completed")]
+        return [ProgressiveSessionEvent(SessionEventKind.COMPLETED)]
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -161,15 +169,99 @@ def test_progressive_completion_carries_the_chunk_count_to_raw_capture(
     state = _ProgressiveState(source, "capture-1", SystemClock())
     for frame in frames:
         if frame.frame_type is SessionFrameType.SEALED_SEGMENT:
-            state.apply(_segment_event(frame.payload))
+            state.apply(segment_event(frame.payload))
     terminal = next(frame for frame in frames if frame.frame_type is SessionFrameType.COMPLETED)
-    completion = _completion_event(terminal.payload)
+    completion = completion_event(terminal.payload)
     state.apply(completion)
     raw = state.raw([completion])
 
     assert raw.source_text == transcript
     assert raw.warnings == ["Speech recognition generation limit reached in 1 chunk(s)."]
     assert list(tmp_path.glob("*.wav")) == []
+
+
+@pytest.mark.parametrize("term_count", [None, 2])
+def test_the_runtime_reads_the_workers_frames_into_contract_types(term_count: int | None) -> None:
+    digest = f"sha256:{'b' * 64}"
+    provenance = SpeechProvenance(
+        model="tea-asr-1.1-mini",
+        digest=digest,
+        device="cuda",
+        elapsed_ms=1_200,
+        stage_ms={"modelLoad": 700, "transcription": 500},
+        expected_term_count=term_count,
+    )
+
+    class HeardBackend(FakeBackend):
+        def input(self, window: DecodedAudioWindow) -> list[ProgressiveSessionEvent]:
+            return [
+                ProgressiveSessionEvent(
+                    SessionEventKind.SEGMENT,
+                    partial_revision=1,
+                    covered_until_ms=window.end_ms,
+                    segments=(SealedSegment("segment-1", 0, 200, 900, "聽見了。"),),
+                    provenance=provenance,
+                ),
+                ProgressiveSessionEvent(
+                    SessionEventKind.CHECKPOINT, partial_revision=1, covered_until_ms=1_000
+                ),
+            ]
+
+        def finish(self) -> list[ProgressiveSessionEvent]:
+            return [
+                ProgressiveSessionEvent(
+                    SessionEventKind.COMPLETED, provenance=provenance, warnings=("one warning",)
+                )
+            ]
+
+    protocol = SpeechSessionProtocol(HeardBackend())
+    decoder = SessionFrameDecoder()
+    wire = (
+        _start()
+        + encode_credit(1)
+        + encode_audio_input(DecodedAudioWindow(0, 1_000, b"pcm"))
+        + encode_control(SessionFrameType.FINISH)
+    )
+    sealed, checkpoint, _acknowledged, completed = (
+        frame
+        for request in decoder.feed(wire)
+        for response in protocol.handle(request)
+        for frame in SessionFrameDecoder().feed(response)
+    )
+
+    engine = CaptureEngine(
+        engine="speech-recognition",
+        model="tea-asr-1.1-mini",
+        digest=digest,
+        device="cuda",
+        elapsed_ms=1_200,
+        stage_ms={"modelLoad": 700, "transcription": 500},
+        expected_term_count=term_count,
+    )
+    assert segment_event(sealed.payload) == ProgressiveCaptureEvent(
+        CaptureEventType.SEGMENT,
+        "extracting",
+        partial_revision=1,
+        covered_until_ms=1_000,
+        segments=(
+            RawCaptureSegment(
+                segment_id="segment-1",
+                order=0,
+                locator=TimeLocator(start_ms=200, end_ms=900),
+                text="聽見了。",
+            ),
+        ),
+        extraction_engine=engine,
+    )
+    assert checkpoint_event(checkpoint.payload) == ProgressiveCaptureEvent(
+        CaptureEventType.CHECKPOINT, "checkpoint", partial_revision=1, covered_until_ms=1_000
+    )
+    assert completion_event(completed.payload) == ProgressiveCaptureEvent(
+        CaptureEventType.COMPLETED,
+        "completed",
+        extraction_engine=engine,
+        warnings=("one warning",),
+    )
 
 
 def test_session_protocol_rejects_a_previous_version_or_a_missing_source() -> None:
@@ -207,8 +299,9 @@ def test_session_start_carries_an_optional_spoken_language() -> None:
         assert backend.started.get("spokenLanguage") == language
 
 
-@pytest.mark.parametrize("language", ["jp", "JA", "", 7, None])
-def test_session_start_rejects_a_spoken_language_outside_the_list(language: object) -> None:
+# The runtime checks the language against the contract before it starts the worker.
+@pytest.mark.parametrize("language", ["", 7, None, "z" * 17])
+def test_session_start_rejects_a_spoken_language_that_is_no_short_text(language: object) -> None:
     backend = FakeBackend()
     wire = _start(spokenLanguage=language)
     error = SpeechSessionProtocol(backend).handle(next(iter(SessionFrameDecoder().feed(wire))))
@@ -220,7 +313,9 @@ def test_session_start_rejects_a_spoken_language_outside_the_list(language: obje
     "extra",
     [
         {"expectedTerms": "霧禾環"},
-        {"expectedTerms": ["霧禾環", "霧禾環 "]},
+        {"expectedTerms": ["霧禾環", 7]},
+        {"expectedTerms": []},
+        {"expectedTerms": ["霧禾環" * 10_000]},
         {"expectedTerms": ["霧禾環"], "spokenLanguage": "ja"},
         {"expectedTerms": ["霧禾環"], "unexpected": True},
     ],

@@ -14,7 +14,7 @@ from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Any
 
-from capture_runtime.constants import RECORDING_MAX_SOURCE_BYTES
+from capture_runtime.worker_files import RECORDING_MAX_SOURCE_BYTES
 
 from capture_runtime.worker_stage_policy import sanitize_worker_stage
 
@@ -36,7 +36,6 @@ _report_stage("worker-entry-start")
 _report_stage("python-import-capture-runtime-start")
 try:
     from capture_runtime.diarization.infrastructure.speaker_diarization import (
-        DIARIZATION_REQUIREMENT_ID,
         NemotronDiarizationAdapter,
     )
     from capture_runtime.workers.server import permille_reporter, serve
@@ -70,7 +69,7 @@ def _import_diarization_runtime() -> None:
 
 
 def _model_dir(payload: dict[str, Any]) -> Path:
-    if payload["requirementId"] != DIARIZATION_REQUIREMENT_ID:
+    if payload["requirementId"] != "speaker-diarization":
         raise ValueError("Diarization requirementId is invalid")
     value = payload["modelPath"]
     if not isinstance(value, str):
@@ -94,7 +93,7 @@ def _probe(request: WorkerRequestModel) -> dict[str, Any]:
         raise ValueError("Diarization probe preferGpu is invalid")
     if payload["modelPath"] is None:
         # The installer checks the unpacked worker before any model exists.
-        if payload["requirementId"] != DIARIZATION_REQUIREMENT_ID:
+        if payload["requirementId"] != "speaker-diarization":
             raise ValueError("Diarization requirementId is invalid")
         ready = all(
             importlib.util.find_spec(name) is not None
@@ -186,7 +185,7 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
         "exclusiveTurns": turns(result.exclusive_turns),
         "durationMs": result.duration_ms,
         "provenance": {
-            "engine": DIARIZATION_REQUIREMENT_ID,
+            "engine": "speaker-diarization",
             "model": result.model,
             "digest": result.digest,
             "device": result.device,

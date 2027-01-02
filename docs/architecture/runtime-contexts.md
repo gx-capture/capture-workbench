@@ -39,6 +39,7 @@ flowchart LR
   n_capture_runtime_testing["capture_runtime.testing"]
   n_capture_runtime_worker_client["capture_runtime.worker_client"]
   n_capture_runtime_worker_contracts["capture_runtime.worker_contracts"]
+  n_capture_runtime_worker_files["capture_runtime.worker_files"]
   n_capture_runtime_worker_probe["capture_runtime.worker_probe"]
   n_capture_runtime_worker_process["capture_runtime.worker_process"]
   n_capture_runtime_worker_stage_policy["capture_runtime.worker_stage_policy"]
@@ -64,6 +65,7 @@ flowchart LR
   n_capture_runtime_app --> n_capture_runtime_provisioning
   n_capture_runtime_app --> n_capture_runtime_routes
   n_capture_runtime_app --> n_capture_runtime_structuring
+  n_capture_runtime_app --> n_capture_runtime_worker_files
   n_capture_runtime_capture --> n_capture_runtime_pdf_source
   n_capture_runtime_capture --> n_capture_runtime_worker_payloads
   n_capture_runtime_capture --> n_capture_runtime_clock
@@ -84,6 +86,7 @@ flowchart LR
   n_capture_runtime_capture --> n_capture_runtime_storage
   n_capture_runtime_capture --> n_capture_runtime_structuring
   n_capture_runtime_capture --> n_capture_runtime_worker_client
+  n_capture_runtime_capture --> n_capture_runtime_worker_files
   n_capture_runtime_capture --> n_capture_runtime_worker_probe
   n_capture_runtime_capture --> n_capture_runtime_worker_process
   n_capture_runtime_config --> n_capture_runtime_constants
@@ -110,7 +113,6 @@ flowchart LR
   n_capture_runtime_diagnostic_log --> n_capture_runtime_worker_process
   n_capture_runtime_diagnostic_log --> n_capture_runtime_worker_stage_policy
   n_capture_runtime_diarization --> n_capture_runtime_worker_payloads
-  n_capture_runtime_diarization --> n_capture_runtime_constants
   n_capture_runtime_diarization --> n_capture_runtime_worker_client
   n_capture_runtime_diarization --> n_capture_runtime_worker_probe
   n_capture_runtime_diarization --> n_capture_runtime_worker_process
@@ -127,7 +129,7 @@ flowchart LR
   n_capture_runtime_ocr --> n_capture_runtime_worker_probe
   n_capture_runtime_ocr --> n_capture_runtime_worker_process
   n_capture_runtime_ocr --> n_capture_runtime_worker_stage_policy
-  n_capture_runtime_processing_error --> n_capture_runtime_problem_registry
+  n_capture_runtime_problem_registry --> n_capture_runtime_processing_error
   n_capture_runtime_provisioning --> n_capture_runtime_worker_payloads
   n_capture_runtime_provisioning --> n_capture_runtime_clock
   n_capture_runtime_provisioning --> n_capture_runtime_config
@@ -159,6 +161,7 @@ flowchart LR
   n_capture_runtime_speech --> n_capture_runtime_processing_error
   n_capture_runtime_speech --> n_capture_runtime_provisioning
   n_capture_runtime_speech --> n_capture_runtime_worker_client
+  n_capture_runtime_speech --> n_capture_runtime_worker_files
   n_capture_runtime_speech --> n_capture_runtime_worker_probe
   n_capture_runtime_speech --> n_capture_runtime_worker_process
   n_capture_runtime_speech --> n_capture_runtime_worker_stage_policy
@@ -198,5 +201,6 @@ flowchart LR
   n_capture_runtime_workers --> n_capture_runtime_processing_error
   n_capture_runtime_workers --> n_capture_runtime_speech
   n_capture_runtime_workers --> n_capture_runtime_worker_contracts
+  n_capture_runtime_workers --> n_capture_runtime_worker_files
   n_capture_runtime_workers --> n_capture_runtime_worker_stage_policy
 ```

@@ -420,7 +420,7 @@ def test_startup_removes_legacy_spools_and_uploads_but_preserves_unrelated_files
 
 
 def test_startup_cleans_only_owned_worker_temporary_files(settings_factory, tmp_path):
-    from capture_runtime.constants import WORKER_TEMP_PREFIXES
+    from capture_runtime.worker_files import WORKER_TEMP_PREFIXES
 
     settings = settings_factory()
     temporary = settings.extraction.temp_dir
