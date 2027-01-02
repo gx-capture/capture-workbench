@@ -21,6 +21,39 @@ Capture Workbench follows an explicit 0.x compatibility policy:
 The consumer consistency check is a permanent CI gate for the declared
 runtime, package lock, Python host, desktop host, and browser host versions.
 
+## 0.16.0
+
+A minor release that changes the contract: the runtime reports the printed lines
+of a page that have nothing written on them (#678), pages scanned on their side
+or upside down are put upright before recognition (#669), two columns are read
+one after the other when one of them holds a table (#665), and the audio engines
+no longer contain the published contract, so a later release that changes only
+the contract keeps them (#681). The runtime and every host upgrade together.
+
+The contract set moves from
+`f4ce668ec67c594fd1bf8575d06344f1fbca34ca95e6f60b9fec8d1eafe0b536` to
+`773b197a171e40c76e04d087b6edbad4ec2dc45b514bbdcc70d619f5e42bb028`. The capture
+document schema stays
+`8018a3f168269b233116fd3d754245e1f616ae77fe3e982d61404e84e32204e3`,
+`schemaVersion` stays `"2"` and `runtimeApiVersion` stays `"2.0"`.
+
+The text recognition sources are pinned to the snapshot for
+`capture-runtime-model-sources-v0.16.0` (OCR profile `ocr-24d99d5eac046099`).
+The speech models, the speaker models and the private speech fixture's frozen
+transcript are unchanged.
+
+### Breaking for clients and hosts: moving from 0.15.0
+
+- The pages of the OCR projection have the new list `unwrittenLines`. Hosts that
+  compare the contract set or list the fields of a page exhaustively add it; a
+  host that uses the text only changes nothing else.
+- The runtime minor is 16. The Web Component and both 0.16.0 clients require the
+  same runtime major and minor at the readiness handshake (see "Compatibility
+  policy"), so they refuse a 0.15.x runtime, and 0.15.x clients refuse this one.
+- An update from 0.15.0 downloads the text recognition, speech recognition and
+  speaker diarization workers again. Speech and speaker models that are still in
+  the shared download cache are not downloaded again.
+
 ### Text recognition
 
 - The recognizers of the optional vertical Japanese reader now need the same
