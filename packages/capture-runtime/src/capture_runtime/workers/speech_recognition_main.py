@@ -14,7 +14,7 @@ from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Any
 
-from capture_runtime.constants import RECORDING_MAX_SOURCE_BYTES
+from capture_runtime.worker_files import RECORDING_MAX_SOURCE_BYTES
 
 from capture_runtime.worker_stage_policy import (
     sanitize_worker_stage,
@@ -233,17 +233,13 @@ def _probe(request: WorkerRequestModel) -> dict[str, Any]:
 
 
 def _run_expected_terms(value: object, language: str | None) -> list[str] | None:
-    from pydantic import ValidationError
+    from capture_runtime.speech.application.use_cases import looks_like_expected_terms
 
-    from capture_runtime.contracts import EXPECTED_TERMS_ADAPTER
-
-    try:
-        terms = EXPECTED_TERMS_ADAPTER.validate_python(value)
-    except ValidationError:
-        raise ValueError("Speech recognition expected terms are invalid.") from None
-    if terms is not None and language not in (None, "zh"):
+    if not looks_like_expected_terms(value):
+        raise ValueError("Speech recognition expected terms are invalid.")
+    if value is not None and language not in (None, "zh"):
         raise ValueError("Speech recognition expected terms require Chinese.")
-    return terms
+    return value
 
 
 _RUN_FIELDS = frozenset(
@@ -285,11 +281,9 @@ def _run(request: WorkerRequestModel, cancellation: Event, progress: Any = None)
     model = options.get("model")
     content = _content_option(options)
     high_accuracy_dir = _high_accuracy_models_dir(payload.get("highAccuracyModelPath"), content)
-    from capture_runtime.contracts import SPOKEN_LANGUAGES
+    from capture_runtime.speech.application.use_cases import looks_like_language_code
 
-    language_valid = "language" not in options or (
-        isinstance(language, str) and language in SPOKEN_LANGUAGES
-    )
+    language_valid = "language" not in options or looks_like_language_code(language)
     model_valid = "model" not in options or (
         isinstance(model, str) and model in ("tea-asr-1.1", "tea-asr-1.1-mini")
     )

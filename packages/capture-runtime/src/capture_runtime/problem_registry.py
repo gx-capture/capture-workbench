@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from capture_runtime.processing_error import CaptureProcessingError
+
 
 class ProblemRegistryError(ValueError):
     """Raised when a problem catalog contains invalid or duplicate entries."""
@@ -657,6 +659,16 @@ def failure_retryable(code: str) -> bool:
     return DEFAULT_FAILURE_CODE_REGISTRY.retryable(code)
 
 
+def registered_failure(
+    message: str, *, code: str, stage: str = "extraction"
+) -> CaptureProcessingError:
+    """A failure whose retryability is the registered value of its code."""
+
+    return CaptureProcessingError(
+        message, code=code, retryable=failure_retryable(code), stage=stage
+    )
+
+
 def reported_retryable(code: str, worker_value: bool) -> bool:
     """The value a host reads for a failure a worker process reported.
 
@@ -681,5 +693,6 @@ __all__ = [
     "ProblemRegistry",
     "ProblemRegistryError",
     "failure_retryable",
+    "registered_failure",
     "reported_retryable",
 ]

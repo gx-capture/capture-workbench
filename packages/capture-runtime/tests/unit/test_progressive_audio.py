@@ -3,12 +3,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from capture_runtime.contracts import (
-    CaptureEngine,
-    CaptureEventType,
-    TimeLocator,
+from capture_runtime.speech.domain.transcript.models import (
+    SpeechProvenance,
+    SpeechWord,
+    UnfinishedChunk,
 )
-from capture_runtime.speech.domain.transcript.models import SpeechWord, UnfinishedChunk
 from capture_runtime.speech.domain.window.models import (
     WindowTranscript,
     WindowTranscriptSegment,
@@ -17,6 +16,7 @@ from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
     ProgressiveAudioSession,
     ProgressiveSessionEvent,
+    SessionEventKind,
 )
 from capture_runtime.speech.infrastructure.progressive_speech import (
     SpeechRecognitionWindowTranscriber,
@@ -41,9 +41,9 @@ def test_mostly_silent_windows_keep_the_original_overlap_midpoint(tmp_path, monk
     events = session.consume_window(DecodedAudioWindow(90000, 210000, b"second"))
     events.extend(session.finish())
     (row,) = [row for event in events for row in event.segments]
-    assert row.locator == TimeLocator(start_ms=110000, end_ms=110200)
+    assert (row.start_ms, row.end_ms) == (110000, 110200)
     assert events[-2].covered_until_ms == 210000
-    assert events[-1].event_type is CaptureEventType.COMPLETED
+    assert events[-1].kind is SessionEventKind.COMPLETED
 
 
 def test_a_sentence_across_removed_silence_is_published_by_one_window_only(tmp_path, monkeypatch):
@@ -77,7 +77,7 @@ def test_a_sentence_across_removed_silence_is_published_by_one_window_only(tmp_p
     events.extend(session.consume_window(DecodedAudioWindow(90000, 210000, b"second")))
     events.extend(session.finish())
     rows = [row for event in events for row in event.segments]
-    assert [(row.locator.start_ms, row.text) for row in rows] == [
+    assert [(row.start_ms, row.text) for row in rows] == [
         (88100, "前一句，"),
         (111100, "那後一句。"),
     ]
@@ -91,9 +91,8 @@ class FakeTranscriber:
         return self.results[window.start_ms]
 
 
-def _engine(device: str = "cuda") -> CaptureEngine:
-    return CaptureEngine(
-        engine="speech-recognition",
+def _provenance(device: str = "cuda") -> SpeechProvenance:
+    return SpeechProvenance(
         model="tea-asr-1.1" if device == "cuda" else "tea-asr-1.1-mini",
         digest=f"sha256:{'b' * 64}",
         device=device,
@@ -112,20 +111,20 @@ def test_progressive_session_merges_overlap_and_emits_checkpoint() -> None:
     transcriber = FakeTranscriber(
         {
             0: WindowTranscript(
-                (WindowTranscriptSegment(80_000, 120_000, "same words"),), _engine()
+                (WindowTranscriptSegment(80_000, 120_000, "same words"),), _provenance()
             ),
             90_000: WindowTranscript(
                 (
                     WindowTranscriptSegment(0, 40_000, "SAME   WORDS"),
                     WindowTranscriptSegment(45_000, 65_000, "later words"),
                 ),
-                _engine(),
+                _provenance(),
             ),
-            210_000: WindowTranscript((), _engine()),
-            330_000: WindowTranscript((), _engine()),
-            450_000: WindowTranscript((), _engine()),
+            210_000: WindowTranscript((), _provenance()),
+            330_000: WindowTranscript((), _provenance()),
+            450_000: WindowTranscript((), _provenance()),
             510_000: WindowTranscript(
-                (WindowTranscriptSegment(80_000, 100_000, "five minute words"),), _engine()
+                (WindowTranscriptSegment(80_000, 100_000, "five minute words"),), _provenance()
             ),
         }
     )
@@ -137,12 +136,12 @@ def test_progressive_session_merges_overlap_and_emits_checkpoint() -> None:
     for window in windows:
         events.extend(session.consume_window(window))
 
-    assert [event.event_type for event in events] == [
-        CaptureEventType.SEGMENT,
-        CaptureEventType.SEGMENT,
-        CaptureEventType.CHECKPOINT,
-        CaptureEventType.SEGMENT,
-        CaptureEventType.CHECKPOINT,
+    assert [event.kind for event in events] == [
+        SessionEventKind.SEGMENT,
+        SessionEventKind.SEGMENT,
+        SessionEventKind.CHECKPOINT,
+        SessionEventKind.SEGMENT,
+        SessionEventKind.CHECKPOINT,
     ]
     assert [segment.text for event in events for segment in event.segments] == [
         "same words",
@@ -171,8 +170,10 @@ def test_progressive_session_counts_distinct_chunks_and_deduplicates_overlap(
     session = ProgressiveAudioSession(
         transcriber=FakeTranscriber(
             {
-                0: WindowTranscript((), _engine(), unfinished_chunks=(first,)),
-                90_000: WindowTranscript((), _engine(), unfinished_chunks=(duplicate, distinct)),
+                0: WindowTranscript((), _provenance(), unfinished_chunks=(first,)),
+                90_000: WindowTranscript(
+                    (), _provenance(), unfinished_chunks=(duplicate, distinct)
+                ),
             }
         ),
     )
@@ -198,7 +199,7 @@ def test_progressive_session_keeps_each_moment_of_an_overlap_from_one_window() -
                     WindowTranscriptSegment(95_000, 100_000, "有一個本於事實的陳述"),
                     WindowTranscriptSegment(110_000, 115_000, "對對對 那如果都是讀字的話"),
                 ),
-                _engine(),
+                _provenance(),
             ),
             90_000: WindowTranscript(
                 (
@@ -206,7 +207,7 @@ def test_progressive_session_keeps_each_moment_of_an_overlap_from_one_window() -
                     WindowTranscriptSegment(20_000, 25_000, "对对对那如果都是读字的话"),
                     WindowTranscriptSegment(40_000, 45_000, "下一句"),
                 ),
-                _engine(),
+                _provenance(),
             ),
         }
     )
@@ -228,7 +229,7 @@ def test_progressive_session_keeps_each_moment_of_an_overlap_from_one_window() -
         "下一句",
     ]
     assert [segment.order for segment in segments] == [0, 1, 2]
-    assert [segment.locator.start_ms for segment in segments] == [
+    assert [segment.start_ms for segment in segments] == [
         95_000,
         110_000,
         130_000,
@@ -238,7 +239,11 @@ def test_progressive_session_keeps_each_moment_of_an_overlap_from_one_window() -
 def test_progressive_session_keeps_the_last_window_text_at_the_end() -> None:
     windows = [DecodedAudioWindow(0, 120_000, b"only")]
     transcriber = FakeTranscriber(
-        {0: WindowTranscript((WindowTranscriptSegment(115_000, 119_000, "goodbye"),), _engine())}
+        {
+            0: WindowTranscript(
+                (WindowTranscriptSegment(115_000, 119_000, "goodbye"),), _provenance()
+            )
+        }
     )
     session = ProgressiveAudioSession(
         transcriber=transcriber,
@@ -247,7 +252,7 @@ def test_progressive_session_keeps_the_last_window_text_at_the_end() -> None:
     session.consume_window(windows[0])
     events = session.finish()
 
-    assert events[-1].event_type is CaptureEventType.COMPLETED
+    assert events[-1].kind is SessionEventKind.COMPLETED
     assert [segment.text for event in events for segment in event.segments] == ["goodbye"]
 
 
@@ -258,9 +263,9 @@ def test_progressive_session_keeps_listening_past_a_silent_opening() -> None:
     ]
     transcriber = FakeTranscriber(
         {
-            0: WindowTranscript((), _engine()),
+            0: WindowTranscript((), _provenance()),
             270_000: WindowTranscript(
-                (WindowTranscriptSegment(40_000, 45_000, "Please state your name."),), _engine()
+                (WindowTranscriptSegment(40_000, 45_000, "Please state your name."),), _provenance()
             ),
         }
     )
@@ -274,37 +279,36 @@ def test_progressive_session_keeps_listening_past_a_silent_opening() -> None:
         *session.finish(),
     ]
 
-    assert events[0].event_type is CaptureEventType.CHECKPOINT
+    assert events[0].kind is SessionEventKind.CHECKPOINT
     assert events[0].covered_until_ms == 300_000
-    assert events[-1].event_type is CaptureEventType.COMPLETED
+    assert events[-1].kind is SessionEventKind.COMPLETED
     segments = [segment for event in events for segment in event.segments]
     assert [segment.text for segment in segments] == ["Please state your name."]
-    assert segments[0].locator.start_ms == 310_000
+    assert segments[0].start_ms == 310_000
 
 
 def test_progressive_session_completes_audio_without_speech_once_it_is_all_heard() -> None:
     windows = [DecodedAudioWindow(0, 300_000, b"silence")]
-    transcriber = FakeTranscriber({0: WindowTranscript((), _engine())})
+    transcriber = FakeTranscriber({0: WindowTranscript((), _provenance())})
     session = ProgressiveAudioSession(
         transcriber=transcriber,
     )
 
-    assert session.consume_window(windows[0])[-1].event_type is CaptureEventType.CHECKPOINT
+    assert session.consume_window(windows[0])[-1].kind is SessionEventKind.CHECKPOINT
     events = session.finish()
 
-    assert events[-1].event_type is CaptureEventType.COMPLETED
-    assert events[-1].error is None
+    assert events[-1].kind is SessionEventKind.COMPLETED
     assert not any(event.segments for event in events)
 
 
 def test_progressive_whitespace_is_not_published_as_a_raw_segment() -> None:
     session = ProgressiveAudioSession(
         transcriber=FakeTranscriber(
-            {0: WindowTranscript((WindowTranscriptSegment(0, 1000, " \t\n"),), _engine())}
+            {0: WindowTranscript((WindowTranscriptSegment(0, 1000, " \t\n"),), _provenance())}
         )
     )
     events = session.consume_window(DecodedAudioWindow(0, 2000, b"silence")) + session.finish()
-    assert events[-1].event_type is CaptureEventType.COMPLETED
+    assert events[-1].kind is SessionEventKind.COMPLETED
     assert not any(event.segments for event in events)
 
 
@@ -329,7 +333,7 @@ def _published(
     session = ProgressiveAudioSession(
         transcriber=FakeTranscriber(
             {
-                round(start * 1000): WindowTranscript(tuple(heard), _engine())
+                round(start * 1000): WindowTranscript(tuple(heard), _provenance())
                 for start, _, heard in windows
             }
         )
@@ -342,8 +346,7 @@ def _published(
     rows = []
     for row in (row for event in events for row in event.segments):
         assert row.order == len(rows)
-        assert isinstance(row.locator, TimeLocator)
-        rows.append((row.locator.start_ms, row.locator.end_ms, row.text))
+        rows.append((row.start_ms, row.end_ms, row.text))
     return rows
 
 

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
-from capture_runtime.contracts import CaptureEngine
 from capture_runtime.speech.application.use_cases import (
     DetectRepetitionLoop,
     SliceAudioStream,
@@ -25,8 +25,12 @@ from capture_runtime.speech.domain import (
     SpeechWord,
     WindowSlicingPolicy,
 )
-from capture_runtime.speech.domain.transcript.models import SpeechRecognitionResult
+from capture_runtime.speech.domain.transcript.models import (
+    SpeechProvenance,
+    SpeechRecognitionResult,
+)
 from capture_runtime.speech.domain.window.models import (
+    SealedSegment,
     WindowTranscript,
     WindowTranscriptSegment,
 )
@@ -195,13 +199,10 @@ def test_use_cases() -> None:
 
     # 2. TranscribeAudioWindow
     mock_window_transcriber = Mock()
-    digest = "sha256:" + "0" * 64
-    engine = CaptureEngine(
-        engine="speech-recognition", model="tea-asr", digest=digest, device="cuda"
-    )
+    provenance = SpeechProvenance(model="tea-asr", digest="sha256:" + "0" * 64, device="cuda")
     mock_window_transcriber.transcribe.return_value = WindowTranscript(
         segments=(WindowTranscriptSegment(start_ms=0, end_ms=1000, text="Window text"),),
-        extraction_engine=engine,
+        provenance=provenance,
     )
     uc_window = TranscribeAudioWindow(mock_window_transcriber)
     window = AudioWindow(start_ms=0, end_ms=1000, payload=b"pcm_bytes")
@@ -217,3 +218,32 @@ def test_use_cases() -> None:
     # 4. DetectRepetitionLoop
     uc_loop = DetectRepetitionLoop(RepetitionLoopPolicy(repeats=4, max_period=2))
     assert uc_loop.execute([1, 1, 1, 1])
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"model": ""},
+        {"device": ""},
+        {"digest": "sha256:" + "B" * 64},
+        {"elapsed_ms": -1},
+        {"stage_ms": {"modelLoad": 1, "transcription": -1}},
+    ],
+)
+def test_speech_provenance_rejects_what_the_runtime_could_not_report(
+    invalid: dict[str, Any],
+) -> None:
+    valid: dict[str, Any] = {"model": "tea-asr", "digest": "sha256:" + "b" * 64, "device": "cpu"}
+    SpeechProvenance(**valid, elapsed_ms=0, stage_ms={"modelLoad": 0})
+    with pytest.raises(ValueError, match="speech provenance"):
+        SpeechProvenance(**{**valid, **invalid})
+
+
+@pytest.mark.parametrize(
+    "invalid", [{"start_ms": -1}, {"end_ms": 0}, {"start_ms": 5, "end_ms": 5}, {"text": ""}]
+)
+def test_a_sealed_segment_has_a_time_span_and_text(invalid: dict[str, Any]) -> None:
+    valid: dict[str, Any] = {"segment_id": "segment-1", "order": 0, "start_ms": 0, "end_ms": 5}
+    SealedSegment(**valid, text="聽見了")
+    with pytest.raises(ValueError, match="sealed segment"):
+        SealedSegment(**{**valid, "text": "聽見了", **invalid})

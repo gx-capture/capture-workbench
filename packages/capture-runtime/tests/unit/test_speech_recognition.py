@@ -204,7 +204,7 @@ def test_a_silent_window_names_the_device_that_recognized_the_windows_before_it(
     transcriber = SpeechRecognitionWindowTranscriber(recognizer, temp_dir=tmp_path)
     heard = transcriber.transcribe(DecodedAudioWindow(0, 1000, b"first"))
     silent = transcriber.transcribe(DecodedAudioWindow(1000, 2000, b"second"))
-    assert heard.extraction_engine.device == silent.extraction_engine.device == "cpu"
+    assert heard.provenance.device == silent.provenance.device == "cpu"
 
     next_capture = recognizer.transcribe(tmp_path / "silent.wav", should_cancel=lambda: False)
     assert next_capture.device == "cuda"

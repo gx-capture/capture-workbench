@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 # The length at which recognition cuts a recording into chunks.
@@ -11,6 +12,7 @@ CHUNK_CUT_MARGIN_SECONDS = 5
 LOOP_REPEATS = 32
 LOOP_MAX_PERIOD = 16
 MAX_UNFINISHED_CHUNKS = 1_000
+MODEL_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SENTENCE_ENDINGS = ("。", "！", "？", "!", "?", "；", ";", "…", ".")
 
 
@@ -95,6 +97,27 @@ class SpeechTranscript:
     @property
     def text(self) -> str:
         return "".join(segment.text for segment in self.segments)
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechProvenance:
+    """What recognized a recording: the model and its digest, the device, and the time it took."""
+
+    model: str
+    digest: str
+    device: str
+    elapsed_ms: int | None = None
+    stage_ms: dict[str, int] | None = None
+    # None when the recognizer was given no expected terms.
+    expected_term_count: int | None = None
+
+    def __post_init__(self) -> None:
+        if not self.model or not self.device:
+            raise ValueError("speech provenance must name a model and a device")
+        if MODEL_DIGEST.fullmatch(self.digest) is None:
+            raise ValueError("speech provenance digest is invalid")
+        if min((self.elapsed_ms or 0, *(self.stage_ms or {}).values())) < 0:
+            raise ValueError("speech provenance times must not be negative")
 
 
 @dataclass(frozen=True, slots=True)

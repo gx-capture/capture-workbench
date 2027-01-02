@@ -204,7 +204,10 @@ def test_one_pass_worker_prompts_speech_recognition_with_speaker_timestamps(
     ("options", "message"),
     [
         ({"expectedTerms": "霧禾環"}, "expected terms are invalid"),
-        ({"expectedTerms": ["霧禾環", " 霧禾環"]}, "expected terms are invalid"),
+        ({"expectedTerms": ["霧禾環", 7]}, "expected terms are invalid"),
+        ({"expectedTerms": ["霧禾環", ""]}, "expected terms are invalid"),
+        ({"expectedTerms": []}, "expected terms are invalid"),
+        ({"expectedTerms": ["霧禾環" * 10_000]}, "expected terms are invalid"),
         ({"expectedTerms": ["霧禾環"], "language": "ja"}, "expected terms require Chinese"),
         ({"expectedTerms": ["霧禾環"], "unexpected": True}, "run options are invalid"),
     ],

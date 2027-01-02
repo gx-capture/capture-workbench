@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import shutil
 import stat
@@ -15,27 +14,23 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Unpack
+from typing import Unpack
 from uuid import uuid4
 
 from capture_runtime.clock import Clock
 from capture_runtime.config import ExtractionRuntimeConfig, worker_child_environment
-from capture_runtime.constants import (
-    SPEECH_RECOGNITION_REQUIREMENT_ID,
-    SPEECH_SESSION_TEMP_DIR_PREFIX,
-)
+from capture_runtime.constants import SPEECH_RECOGNITION_REQUIREMENT_ID
 from capture_runtime.contracts import (
     CaptureEngine,
     CaptureEventType,
     CaptureSource,
-    OperationFailure,
     PartialCapture,
     RawCapture,
     RawCaptureSegment,
     TimeLocator,
     project_source_text,
 )
-from capture_runtime.problem_registry import reported_retryable
+from capture_runtime.problem_registry import registered_failure, reported_retryable
 from capture_runtime.processing_error import CaptureProcessingError, SpeechGpuUnavailable
 from capture_runtime.provisioning.infrastructure.engine_content_selection import (
     installed_high_accuracy_models,
@@ -54,7 +49,14 @@ from capture_runtime.speech.infrastructure.progressive_audio import (
     DEFAULT_STALL_TIMEOUT_MS,
     DEFAULT_WINDOW_MS,
     DecodedAudioWindow,
-    ProgressiveSessionEvent,
+)
+from capture_runtime.speech.infrastructure.progressive_capture_event import (
+    ProgressiveCaptureEvent,
+    checkpoint_event,
+    completion_event,
+    failure_event,
+    frame_object,
+    segment_event,
 )
 from capture_runtime.speech.infrastructure.progressive_decoder import (
     AudioDurationExceededError,
@@ -68,10 +70,8 @@ from capture_runtime.speech.infrastructure.speech_session import (
     encode_control,
     encode_credit,
 )
-from capture_runtime.speech.infrastructure.speech_worker_result import (
-    parse_speech_warnings,
-)
 from capture_runtime.worker_client import InstalledEngine
+from capture_runtime.worker_files import SPEECH_SESSION_TEMP_DIR_PREFIX
 from capture_runtime.worker_process import (
     WorkerFailureClass,
     WorkerFailureDiagnostics,
@@ -84,7 +84,7 @@ from capture_runtime.worker_stage_policy import (
     sanitize_worker_stage_sequence,
 )
 
-EventSink = Callable[[tuple[ProgressiveSessionEvent, ...], PartialCapture | None], Awaitable[None]]
+EventSink = Callable[[tuple[ProgressiveCaptureEvent, ...], PartialCapture | None], Awaitable[None]]
 
 _WORKER_FAILURE_CLASSES: dict[str, WorkerFailureClass] = {
     "progressive_stall": "timeout",
@@ -139,7 +139,7 @@ class _ProgressiveState:
             updated_at=self.clock.now(),
         )
 
-    def apply(self, event: ProgressiveSessionEvent) -> None:
+    def apply(self, event: ProgressiveCaptureEvent) -> None:
         if event.extraction_engine is not None:
             self.extraction_engine = event.extraction_engine
         if event.partial_revision is not None:
@@ -161,18 +161,18 @@ class _ProgressiveState:
             for order, segment in enumerate(self.segments):
                 segment.order = order
 
-    def raw(self, events: list[ProgressiveSessionEvent]) -> RawCapture:
+    def raw(self, events: list[ProgressiveCaptureEvent]) -> RawCapture:
         completion = next(
             (event for event in events if event.event_type is CaptureEventType.COMPLETED),
             None,
         )
         if completion is None:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "Progressive audio worker ended without completion.", code="extraction_failed"
             )
         partial = self.partial
         if partial is None:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "Progressive audio produced no extraction provenance.",
                 code="extraction_output_invalid",
                 stage="checkpoint",
@@ -191,7 +191,7 @@ class _ProgressiveState:
 def _state_segment_start(segment: RawCaptureSegment) -> int:
     locator = segment.locator
     if not isinstance(locator, TimeLocator):
-        raise CaptureProcessingError.from_registry(
+        raise registered_failure(
             "progressive audio segment locator is not time-based", code="extraction_failed"
         )
     return locator.start_ms
@@ -200,7 +200,7 @@ def _state_segment_start(segment: RawCaptureSegment) -> int:
 def _state_segment_end(segment: RawCaptureSegment) -> int:
     locator = segment.locator
     if not isinstance(locator, TimeLocator):
-        raise CaptureProcessingError.from_registry(
+        raise registered_failure(
             "progressive audio segment locator is not time-based", code="extraction_failed"
         )
     return locator.end_ms
@@ -214,8 +214,8 @@ class _WarmWorker:
 
 
 def _with_progress(
-    event: ProgressiveSessionEvent, duration_ms: int | None
-) -> ProgressiveSessionEvent:
+    event: ProgressiveCaptureEvent, duration_ms: int | None
+) -> ProgressiveCaptureEvent:
     """Progress from covered time: 5-90%, the last 10% left for structuring as for OCR.
 
     The event also carries the recording's length, so a host can show covered
@@ -332,14 +332,14 @@ class ProgressiveCaptureProcessor:
                 overlap_ms=DEFAULT_OVERLAP_MS,
             )
         except (ProgressiveDecoderError, ValueError) as error:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "Progressive audio decoder could not be prepared.",
                 code="progressive_decoder_init_failed",
             ) from error
         state = _ProgressiveState(source, capture_id, self.clock)
-        events: list[ProgressiveSessionEvent] = []
+        events: list[ProgressiveCaptureEvent] = []
 
-        async def emit_event(event: ProgressiveSessionEvent) -> None:
+        async def emit_event(event: ProgressiveCaptureEvent) -> None:
             event = _with_progress(event, decoder.duration_ms)
             state.apply(event)
             try:
@@ -349,7 +349,7 @@ class ProgressiveCaptureProcessor:
                     else None
                 )
             except Exception as error:
-                raise CaptureProcessingError.from_registry(
+                raise registered_failure(
                     "Progressive partial output failed strict schema validation.",
                     code="progressive_partial_invalid",
                 ) from error
@@ -358,7 +358,7 @@ class ProgressiveCaptureProcessor:
             except CaptureProcessingError:
                 raise
             except Exception as error:
-                raise CaptureProcessingError.from_registry(
+                raise registered_failure(
                     "Progressive event could not be persisted.",
                     code="progressive_event_persist_failed",
                 ) from error
@@ -368,7 +368,7 @@ class ProgressiveCaptureProcessor:
         except CaptureProcessingError:
             raise
         except Exception as error:
-            startup_failure = CaptureProcessingError.from_registry(
+            startup_failure = registered_failure(
                 "Progressive speech recognition worker could not be started.",
                 code="progressive_worker_start_failed",
             )
@@ -380,7 +380,7 @@ class ProgressiveCaptureProcessor:
             try:
                 await worker.begin(capture_id=capture_id, source=source, **speech_options)
             except Exception as error:
-                raise CaptureProcessingError.from_registry(
+                raise registered_failure(
                     "Progressive speech recognition worker could not be started.",
                     code="progressive_worker_start_failed",
                 ) from error
@@ -403,7 +403,7 @@ class ProgressiveCaptureProcessor:
                             raise asyncio.CancelledError from None
                         raise
                     except AudioDurationExceededError as error:
-                        raise CaptureProcessingError.from_registry(
+                        raise registered_failure(
                             "Worker operation failed.",
                             code="worker_failed",
                             stage="extraction",
@@ -416,7 +416,7 @@ class ProgressiveCaptureProcessor:
                     except CaptureProcessingError:
                         raise
                     except Exception as error:
-                        raise CaptureProcessingError.from_registry(
+                        raise registered_failure(
                             "Progressive speech recognition worker failed while processing a "
                             "window.",
                             code="progressive_worker_input_failed",
@@ -429,7 +429,7 @@ class ProgressiveCaptureProcessor:
                 except CaptureProcessingError:
                     raise
                 except Exception as error:
-                    raise CaptureProcessingError.from_registry(
+                    raise registered_failure(
                         "Progressive speech recognition worker failed while finishing the session.",
                         code="progressive_worker_finish_failed",
                     ) from error
@@ -475,7 +475,7 @@ class ProgressiveCaptureProcessor:
         except TimeoutError as error:
             raise RequirementResolutionTimeoutError(SPEECH_RECOGNITION_REQUIREMENT_ID) from error
         except Exception as error:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "Progressive speech recognition engine could not be prepared.",
                 code="progressive_engine_resolution_failed",
             ) from error
@@ -677,8 +677,8 @@ class _SessionWorker:
         self,
         window: DecodedAudioWindow,
         cancellation: asyncio.Event,
-        on_event: Callable[[ProgressiveSessionEvent], Awaitable[None]],
-    ) -> list[ProgressiveSessionEvent]:
+        on_event: Callable[[ProgressiveCaptureEvent], Awaitable[None]],
+    ) -> list[ProgressiveCaptureEvent]:
         await self._send(encode_credit(1))
         await self._send(encode_audio_input(window))
         return await self._read_batch(cancellation, until_ack=True, on_event=on_event)
@@ -686,8 +686,8 @@ class _SessionWorker:
     async def finish(
         self,
         cancellation: asyncio.Event,
-        on_event: Callable[[ProgressiveSessionEvent], Awaitable[None]],
-    ) -> list[ProgressiveSessionEvent]:
+        on_event: Callable[[ProgressiveCaptureEvent], Awaitable[None]],
+    ) -> list[ProgressiveCaptureEvent]:
         await self._send(encode_control(SessionFrameType.FINISH))
         return await self._read_batch(cancellation, until_ack=False, on_event=on_event)
 
@@ -696,9 +696,9 @@ class _SessionWorker:
         cancellation: asyncio.Event,
         *,
         until_ack: bool,
-        on_event: Callable[[ProgressiveSessionEvent], Awaitable[None]],
-    ) -> list[ProgressiveSessionEvent]:
-        events: list[ProgressiveSessionEvent] = []
+        on_event: Callable[[ProgressiveCaptureEvent], Awaitable[None]],
+    ) -> list[ProgressiveCaptureEvent]:
+        events: list[ProgressiveCaptureEvent] = []
         last_observable = time.monotonic()
         read_task = asyncio.create_task(self._read_frame())
         try:
@@ -709,19 +709,19 @@ class _SessionWorker:
                 done, _ = await asyncio.wait({read_task}, timeout=DEFAULT_HEARTBEAT_MS / 1000)
                 if not done:
                     if time.monotonic() - last_observable >= DEFAULT_STALL_TIMEOUT_MS / 1000:
-                        raise CaptureProcessingError.from_registry(
+                        raise registered_failure(
                             "Progressive audio extraction stopped producing observable progress.",
                             code="progressive_stall",
                             stage="watchdog",
                         )
-                    heartbeat = ProgressiveSessionEvent(CaptureEventType.HEARTBEAT, self._stage)
+                    heartbeat = ProgressiveCaptureEvent(CaptureEventType.HEARTBEAT, self._stage)
                     events.append(heartbeat)
                     await on_event(heartbeat)
                     continue
                 try:
                     frame_type, payload = read_task.result()
                 except asyncio.IncompleteReadError as error:
-                    raise CaptureProcessingError.from_registry(
+                    raise registered_failure(
                         "Progressive audio worker exited before completing the session.",
                         code="progressive_worker_exit",
                         stage="extraction",
@@ -729,7 +729,7 @@ class _SessionWorker:
                 except CaptureProcessingError:
                     raise
                 except Exception as error:
-                    raise CaptureProcessingError.from_registry(
+                    raise registered_failure(
                         "Progressive audio worker frame could not be read.",
                         code="progressive_worker_frame_read_failed",
                         stage="extraction",
@@ -737,23 +737,23 @@ class _SessionWorker:
                 read_task = asyncio.create_task(self._read_frame())
                 if frame_type is SessionFrameType.HEARTBEAT:
                     last_observable = time.monotonic()
-                    payload_object = _json_object(payload)
+                    payload_object = frame_object(payload)
                     if until_ack and payload_object.get("stage") == "input_ack":
                         return events
                     if payload_object.get("stage") not in (None, "", "input_ack"):
                         self._stage = str(payload_object["stage"])
-                    heartbeat = ProgressiveSessionEvent(CaptureEventType.HEARTBEAT, self._stage)
+                    heartbeat = ProgressiveCaptureEvent(CaptureEventType.HEARTBEAT, self._stage)
                     events.append(heartbeat)
                     await on_event(heartbeat)
                     continue
                 last_observable = time.monotonic()
                 if frame_type is SessionFrameType.SEALED_SEGMENT:
                     try:
-                        event = _segment_event(payload)
+                        event = segment_event(payload)
                     except CaptureProcessingError:
                         raise
                     except Exception as error:
-                        raise CaptureProcessingError.from_registry(
+                        raise registered_failure(
                             "Progressive worker returned an invalid segment event.",
                             code="progressive_worker_event_invalid",
                         ) from error
@@ -762,11 +762,11 @@ class _SessionWorker:
                     continue
                 if frame_type is SessionFrameType.CHECKPOINT:
                     try:
-                        event = _checkpoint_event(payload)
+                        event = checkpoint_event(payload)
                     except CaptureProcessingError:
                         raise
                     except Exception as error:
-                        raise CaptureProcessingError.from_registry(
+                        raise registered_failure(
                             "Progressive worker returned an invalid checkpoint event.",
                             code="progressive_worker_event_invalid",
                         ) from error
@@ -775,11 +775,11 @@ class _SessionWorker:
                     continue
                 if frame_type is SessionFrameType.ERROR:
                     try:
-                        event = _failure_event(payload)
+                        event = failure_event(payload)
                         if event.error is not None and event.error.code == "session_failed":
                             stage_sequence = ">".join(await self._worker_stage_sequence())
                             if stage_sequence:
-                                event = ProgressiveSessionEvent(
+                                event = ProgressiveCaptureEvent(
                                     event.event_type,
                                     event.stage,
                                     error=event.error.model_copy(
@@ -794,7 +794,7 @@ class _SessionWorker:
                     except CaptureProcessingError:
                         raise
                     except Exception as error:
-                        raise CaptureProcessingError.from_registry(
+                        raise registered_failure(
                             "Progressive worker returned an invalid failure event.",
                             code="progressive_worker_event_invalid",
                         ) from error
@@ -802,11 +802,11 @@ class _SessionWorker:
                     await on_event(event)
                     return events
                 if frame_type is SessionFrameType.COMPLETED:
-                    event = _completion_event(payload)
+                    event = completion_event(payload)
                     events.append(event)
                     await on_event(event)
                     return events
-                raise CaptureProcessingError.from_registry(
+                raise registered_failure(
                     "Progressive worker returned an invalid frame.", code="extraction_failed"
                 )
         finally:
@@ -819,14 +819,14 @@ class _SessionWorker:
         header = await self.stdout.readexactly(5)
         raw_type, payload_size = struct.unpack(">BI", header)
         if payload_size > 4 * 1024 * 1024:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "Progressive worker frame exceeded the safety limit.", code="extraction_failed"
             )
         payload = await self.stdout.readexactly(payload_size)
         try:
             return SessionFrameType(chr(raw_type)), payload
         except ValueError as error:
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 "Progressive worker frame type was invalid.", code="extraction_failed"
             ) from error
 
@@ -841,7 +841,7 @@ class _SessionWorker:
                 if not stage_sequence
                 else f"Source extraction worker failed at stages {stage_sequence}."
             )
-            raise CaptureProcessingError.from_registry(
+            raise registered_failure(
                 message,
                 code="progressive_worker_exit",
                 stage="extraction",
@@ -933,59 +933,8 @@ def _stderr_stages(captured: bytearray) -> tuple[str, ...]:
     return stages[-MAX_WORKER_DIAGNOSTIC_STAGES:]
 
 
-def _segment_event(payload: bytes) -> ProgressiveSessionEvent:
-    value = _json_object(payload)
-    return ProgressiveSessionEvent(
-        CaptureEventType.SEGMENT,
-        "extracting",
-        partial_revision=int(value["partialRevision"]),
-        covered_until_ms=int(value["coveredUntilMs"]),
-        segments=tuple(RawCaptureSegment.model_validate(item) for item in value["segments"]),
-        extraction_engine=_event_engine(value.get("extractionEngine")),
-    )
-
-
-def _checkpoint_event(payload: bytes) -> ProgressiveSessionEvent:
-    value = _json_object(payload)
-    return ProgressiveSessionEvent(
-        CaptureEventType.CHECKPOINT,
-        "checkpoint",
-        partial_revision=int(value["partialRevision"]),
-        covered_until_ms=int(value["coveredUntilMs"]),
-    )
-
-
-def _completion_event(payload: bytes) -> ProgressiveSessionEvent:
-    value = _json_object(payload)
-    try:
-        return ProgressiveSessionEvent(
-            CaptureEventType.COMPLETED,
-            "completed",
-            extraction_engine=_event_engine(value.get("extractionEngine")),
-            warnings=parse_speech_warnings(value.get("warnings", []), maximum=1_000),
-        )
-    except ValueError as error:
-        raise CaptureProcessingError.from_registry(
-            "Progressive worker returned an invalid completion event.",
-            code="progressive_worker_event_invalid",
-        ) from error
-
-
-def _event_engine(value: object) -> CaptureEngine | None:
-    return None if value is None else CaptureEngine.model_validate(value)
-
-
-def _failure_event(payload: bytes) -> ProgressiveSessionEvent:
-    value = _json_object(payload)
-    return ProgressiveSessionEvent(
-        CaptureEventType.FAILED,
-        str(value.get("stage") or "extraction"),
-        error=OperationFailure.model_validate(value),
-    )
-
-
 def _terminal_event(
-    events: list[ProgressiveSessionEvent] | tuple[ProgressiveSessionEvent, ...],
+    events: list[ProgressiveCaptureEvent] | tuple[ProgressiveCaptureEvent, ...],
 ) -> bool:
     return any(
         event.event_type
@@ -996,20 +945,6 @@ def _terminal_event(
         }
         for event in events
     )
-
-
-def _json_object(payload: bytes) -> dict[str, Any]:
-    try:
-        value = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise CaptureProcessingError.from_registry(
-            "Progressive worker event was invalid.", code="extraction_failed"
-        ) from error
-    if not isinstance(value, dict):
-        raise CaptureProcessingError.from_registry(
-            "Progressive worker event was not an object.", code="extraction_failed"
-        )
-    return value
 
 
 __all__ = ["ProgressiveCaptureProcessor", "ProgressiveWorkerFailure"]

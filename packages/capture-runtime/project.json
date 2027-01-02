@@ -929,6 +929,7 @@
       "{projectRoot}/src/capture_runtime/provisioning/infrastructure/engine_installation.py",
       "{projectRoot}/src/capture_runtime/worker_client.py",
       "{projectRoot}/src/capture_runtime/worker_contracts.py",
+      "{projectRoot}/src/capture_runtime/worker_files.py",
       "{projectRoot}/src/capture_runtime/worker_process.py",
       "{projectRoot}/src/capture_runtime/worker_stage_policy.py",
       "{projectRoot}/pyproject.toml",

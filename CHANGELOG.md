@@ -81,9 +81,17 @@ runtime, package lock, Python host, desktop host, and browser host versions.
   and every application move together. Projections stored without the list still
   read.
 - A page takes about 0.02 seconds more, a scan of 35 million pixels up to 0.2.
-  The OCR profile and the models do not change with it. The OCR worker archive
-  does, and so does the speech recognition worker archive, which contains the
-  contract types: an update from 0.15.0 downloads both again.
+  The OCR profile and the models do not change with it. The OCR worker archive,
+  which contains the contract types, does.
+
+### Audio engines
+
+- The speech recognition and speaker diarization engines no longer contain the
+  published contract (#681). A release that changes only the contract leaves
+  their content the same, so an installed engine is kept instead of downloaded
+  again. The transcripts, the provenance, the warnings and the failure codes do
+  not change. An update from 0.15.0 downloads both worker archives once more,
+  because this change is in them.
 
 ### Python client
 

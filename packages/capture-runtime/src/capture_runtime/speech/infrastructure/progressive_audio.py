@@ -4,15 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import Enum
 from typing import Protocol
 
-from capture_runtime.contracts import (
-    CaptureEngine,
-    CaptureEventType,
-    OperationFailure,
-    RawCaptureSegment,
-    TimeLocator,
-)
 from capture_runtime.speech.application.use_cases import TranscribeAudioWindow
 from capture_runtime.speech.domain import (
     DEFAULT_OVERLAP_MS,
@@ -22,11 +16,16 @@ from capture_runtime.speech.domain import (
 )
 from capture_runtime.speech.domain.transcript.models import (
     MAX_UNFINISHED_CHUNKS,
+    SpeechProvenance,
     SpeechWord,
     UnfinishedChunk,
     unfinished_chunk_warning,
 )
-from capture_runtime.speech.domain.window.models import WindowTranscript, WindowTranscriptSegment
+from capture_runtime.speech.domain.window.models import (
+    SealedSegment,
+    WindowTranscript,
+    WindowTranscriptSegment,
+)
 from capture_runtime.speech.domain.window.overlap import Sentence, join_overlap
 
 DEFAULT_CHECKPOINT_MS = 300_000
@@ -50,19 +49,23 @@ class WindowTranscriber(Protocol):
     def transcribe(self, window: DecodedAudioWindow) -> WindowTranscript: ...
 
 
+class SessionEventKind(Enum):
+    """What a window, or the end of the recording, brought."""
+
+    SEGMENT = "segment"
+    CHECKPOINT = "checkpoint"
+    COMPLETED = "completed"
+
+
 @dataclass(frozen=True, slots=True)
 class ProgressiveSessionEvent:
-    event_type: CaptureEventType
-    stage: str
+    """What the worker's session reports; the runtime reads it as a `ProgressiveCaptureEvent`."""
+
+    kind: SessionEventKind
     partial_revision: int | None = None
     covered_until_ms: int | None = None
-    segments: tuple[RawCaptureSegment, ...] = ()
-    error: OperationFailure | None = None
-    extraction_engine: CaptureEngine | None = None
-    # The capture's progress, which the runtime sets from covered time.
-    progress: float | None = None
-    # The recording's length, which the runtime sets from its container probe.
-    duration_ms: int | None = None
+    segments: tuple[SealedSegment, ...] = ()
+    provenance: SpeechProvenance | None = None
     warnings: tuple[str, ...] = ()
 
 
@@ -88,11 +91,11 @@ class ProgressiveAudioSession:
         self._last_window_text_end_ms = 0
         self._next_checkpoint_ms = checkpoint_ms
         self._partial_revision = 0
-        self._segments: list[RawCaptureSegment] = []
+        self._segments: list[SealedSegment] = []
         # Sentences that reach into the last half overlap of the latest window, until the
         # next window arrives (see _release_held_tail).
         self._held_tail: list[Sentence] = []
-        self._engine: CaptureEngine | None = None
+        self._provenance: SpeechProvenance | None = None
         self._warnings: dict[str, None] = {}
         self._unfinished_chunks: set[UnfinishedChunk] = set()
         self._pending_events: list[ProgressiveSessionEvent] = []
@@ -100,8 +103,8 @@ class ProgressiveAudioSession:
         self._finished = False
 
     @property
-    def extraction_engine(self) -> CaptureEngine | None:
-        return self._engine
+    def provenance(self) -> SpeechProvenance | None:
+        return self._provenance
 
     def consume_window(self, window: DecodedAudioWindow) -> list[ProgressiveSessionEvent]:
         """Consume an already decoded bounded window from the worker seam."""
@@ -122,21 +125,12 @@ class ProgressiveAudioSession:
         if self._unfinished_chunks:
             warnings += (unfinished_chunk_warning(len(self._unfinished_chunks)),)
         self._pending_events.append(
-            ProgressiveSessionEvent(
-                CaptureEventType.COMPLETED,
-                "completed",
-                warnings=warnings,
-            )
+            ProgressiveSessionEvent(SessionEventKind.COMPLETED, warnings=warnings)
         )
         return self.drain_events()
 
-    def cancel(self) -> list[ProgressiveSessionEvent]:
-        if not self._terminal:
-            self._terminal = True
-            self._pending_events.append(
-                ProgressiveSessionEvent(CaptureEventType.CANCELLED, "cancelled")
-            )
-        return self.drain_events()
+    def cancel(self) -> None:
+        self._terminal = True
 
     def drain_events(self) -> list[ProgressiveSessionEvent]:
         events = self._pending_events
@@ -144,7 +138,7 @@ class ProgressiveAudioSession:
         return events
 
     def _consume_result(self, window: DecodedAudioWindow, result: WindowTranscript) -> None:
-        self._engine = result.extraction_engine
+        self._provenance = result.provenance
         self._warnings.update(dict.fromkeys(result.warnings))
         self._collect_unfinished_chunks(window, result.unfinished_chunks)
         heard = _sentences(window, result.segments)
@@ -210,7 +204,7 @@ class ProgressiveAudioSession:
         self._seal(sealed)
 
     def _seal(self, heard: list[Sentence]) -> None:
-        newly_sealed: list[RawCaptureSegment] = []
+        newly_sealed: list[SealedSegment] = []
         for sentence in heard:
             text = "".join(word.text for word in sentence)
             if not text.strip():
@@ -223,22 +217,19 @@ class ProgressiveAudioSession:
                     current
                     for current in reversed(self._segments)
                     if _normalize_text(current.text) == normalized
-                    and _segment_overlaps(current, start_ms, end_ms)
+                    and _overlaps(current.start_ms, current.end_ms, start_ms, end_ms)
                 ),
                 None,
             )
             if duplicate is not None:
-                locator = duplicate.locator
-                assert isinstance(locator, TimeLocator)
-                duplicate.locator = TimeLocator(
-                    start_ms=min(locator.start_ms, start_ms),
-                    end_ms=max(locator.end_ms, end_ms),
-                )
+                duplicate.start_ms = min(duplicate.start_ms, start_ms)
+                duplicate.end_ms = max(duplicate.end_ms, end_ms)
                 continue
-            sealed = RawCaptureSegment(
+            sealed = SealedSegment(
                 segment_id=f"segment-{len(self._segments) + 1}",
                 order=len(self._segments),
-                locator=TimeLocator(start_ms=start_ms, end_ms=end_ms),
+                start_ms=start_ms,
+                end_ms=end_ms,
                 text=text.strip(),
             )
             self._segments.append(sealed)
@@ -248,8 +239,7 @@ class ProgressiveAudioSession:
             self._partial_revision += 1
             self._pending_events.append(
                 ProgressiveSessionEvent(
-                    CaptureEventType.SEGMENT,
-                    "extracting",
+                    SessionEventKind.SEGMENT,
                     partial_revision=self._partial_revision,
                     covered_until_ms=self._covered_until_ms,
                     segments=tuple(sorted(newly_sealed, key=lambda segment: segment.order)),
@@ -260,11 +250,7 @@ class ProgressiveAudioSession:
         """Keep durable raw segments ordered when overlap windows arrive out of order."""
 
         self._segments.sort(
-            key=lambda segment: (
-                _segment_start(segment),
-                _segment_end(segment),
-                segment.segment_id,
-            )
+            key=lambda segment: (segment.start_ms, segment.end_ms, segment.segment_id)
         )
         for order, segment in enumerate(self._segments):
             segment.order = order
@@ -279,8 +265,7 @@ class ProgressiveAudioSession:
     def _emit_checkpoint(self, covered_until_ms: int) -> None:
         self._pending_events.append(
             ProgressiveSessionEvent(
-                CaptureEventType.CHECKPOINT,
-                "checkpoint",
+                SessionEventKind.CHECKPOINT,
                 partial_revision=self._partial_revision,
                 covered_until_ms=covered_until_ms,
             )
@@ -320,27 +305,6 @@ def _overlaps(first_start: int, first_end: int, second_start: int, second_end: i
     return max(first_start, second_start) < min(first_end, second_end)
 
 
-def _segment_overlaps(segment: RawCaptureSegment, start_ms: int, end_ms: int) -> bool:
-    locator = segment.locator
-    return isinstance(locator, TimeLocator) and _overlaps(
-        locator.start_ms, locator.end_ms, start_ms, end_ms
-    )
-
-
-def _segment_start(segment: RawCaptureSegment) -> int:
-    locator = segment.locator
-    if not isinstance(locator, TimeLocator):
-        raise ProgressiveAudioError("progressive audio segment locator is not time-based")
-    return locator.start_ms
-
-
-def _segment_end(segment: RawCaptureSegment) -> int:
-    locator = segment.locator
-    if not isinstance(locator, TimeLocator):
-        raise ProgressiveAudioError("progressive audio segment locator is not time-based")
-    return locator.end_ms
-
-
 __all__ = [
     "DEFAULT_CHECKPOINT_MS",
     "DEFAULT_HEARTBEAT_MS",
@@ -353,5 +317,6 @@ __all__ = [
     "ProgressiveAudioSession",
     "ProgressiveSessionClosedError",
     "ProgressiveSessionEvent",
+    "SessionEventKind",
     "WindowTranscriber",
 ]

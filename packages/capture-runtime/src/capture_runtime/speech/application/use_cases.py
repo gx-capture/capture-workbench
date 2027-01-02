@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Protocol, TypedDict
+from typing import Protocol, TypedDict, TypeGuard
 
 from capture_runtime.speech.domain.transcript import (
     RepetitionLoopPolicy,
@@ -18,6 +18,24 @@ from capture_runtime.speech.domain.window import (
     WindowSlicingPolicy,
 )
 from capture_runtime.speech.domain.window.models import WindowTranscript
+
+# Bounds of what a worker accepts, far above what a capture can ask for. Which languages there
+# are and what a term may contain is the contract's; the runtime checks it before a worker starts.
+MAX_LANGUAGE_CODE_LENGTH = 16
+MAX_EXPECTED_TERMS_LENGTH = 16_384
+
+
+def looks_like_language_code(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and 0 < len(value) <= MAX_LANGUAGE_CODE_LENGTH
+
+
+def looks_like_expected_terms(value: object) -> TypeGuard[list[str] | None]:
+    return value is None or (
+        isinstance(value, list)
+        and len(value) > 0
+        and all(isinstance(term, str) and term for term in value)
+        and sum(map(len, value)) <= MAX_EXPECTED_TERMS_LENGTH
+    )
 
 
 class SpeechCaptureOptions(TypedDict, total=False):

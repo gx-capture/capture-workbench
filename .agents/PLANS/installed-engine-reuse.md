@@ -34,6 +34,8 @@ Interruption: the only write is the final atomic `active.json` replace, so an in
 
 Migration of `"1"`/`"2"` records needs no separate step: step 2 of the reuse path computes identity from the files themselves. The first update after step 2 ships (0.14.x to 0.15.0) still replaces every worker, because the 0.14.x archives were built with the version inside; reuse applies from 0.15.0 to the next release on.
 
+What a worker contains decides how often this applies. Until 0.15.0 the speech recognition worker contained `capture_runtime.contracts`, and both audio workers the failure code registry and the requirement ids, so a contract change replaced engines that did the same as before. From 0.16.0 the speech recognition and diarization workers contain none of them (#681, guarded by `tests/unit/test_contract_free_workers.py`); the runtime converts the worker's frames into contract types. The text recognition worker still contains the contract types.
+
 ## 4. Update versus install
 
 When the content differs and a record exists, the requirement is an **update**: the old directory stays usable as files on disk until the new version activates; the new version is downloaded into a new `installDirectory`; activation switches `active.json`; the old directory is removed afterwards (today's order). Partial changes (one model file, one part of a parted archive, the `cuda`/`cpu` switch) take this path; the download cache already avoids downloading unchanged files, and `downloadBytes` already reports only what is missing.

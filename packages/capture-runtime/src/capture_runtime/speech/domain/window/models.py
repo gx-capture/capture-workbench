@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from capture_runtime.contracts import CaptureEngine
-from capture_runtime.speech.domain.transcript.models import SpeechWord, UnfinishedChunk
+from capture_runtime.speech.domain.transcript.models import (
+    SpeechProvenance,
+    SpeechWord,
+    UnfinishedChunk,
+)
 
 MAX_PROGRESSIVE_WINDOW_BYTES = 4 * 1024 * 1024
 DEFAULT_WINDOW_MS = 120_000
@@ -81,6 +84,27 @@ class WindowTranscriptSegment:
 @dataclass(frozen=True, slots=True)
 class WindowTranscript:
     segments: tuple[WindowTranscriptSegment, ...]
-    extraction_engine: CaptureEngine
+    provenance: SpeechProvenance
     warnings: tuple[str, ...] = ()
     unfinished_chunks: tuple[UnfinishedChunk, ...] = ()
+
+
+@dataclass(slots=True)
+class SealedSegment:
+    """A sentence in the time of the recording whose text no later window changes.
+
+    Not frozen: a later window that repeats the sentence extends its time, and segments are
+    numbered again by start time. Both also reach an event that was not sent yet.
+    """
+
+    segment_id: str
+    order: int
+    start_ms: int
+    end_ms: int
+    text: str
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.start_ms < self.end_ms:
+            raise ValueError("sealed segment interval is invalid")
+        if not self.text:
+            raise ValueError("sealed segment text must not be empty")

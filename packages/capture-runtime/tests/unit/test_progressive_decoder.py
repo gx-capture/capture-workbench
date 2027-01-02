@@ -293,9 +293,8 @@ def test_progressive_speech_adapter_cleans_window_and_preserves_provenance(
 
     result = transcriber.transcribe(DecodedAudioWindow(0, 100, b"\x00\x00" * 100))
 
-    assert result.extraction_engine.engine == "speech-recognition"
-    assert result.extraction_engine.model == "tea-asr-1.1-mini"
-    assert result.extraction_engine.device == "cpu"
+    assert result.provenance.model == "tea-asr-1.1-mini"
+    assert result.provenance.device == "cpu"
     assert not list(tmp_path.glob("capture-progressive-window-*.wav"))
 
 
@@ -324,7 +323,7 @@ def test_progressive_speech_adapter_times_the_whole_recording(tmp_path: Path) ->
     window = DecodedAudioWindow(0, 100, b"\x00\x00" * 100)
 
     transcriber.transcribe(window)
-    engine = transcriber.transcribe(window).extraction_engine
+    engine = transcriber.transcribe(window).provenance
 
     assert engine.elapsed_ms == 1200
     assert engine.stage_ms == {"modelLoad": 600, "transcription": 600}
@@ -460,7 +459,7 @@ def test_fractional_millisecond_frames_keep_sample_time_and_every_sample(
 
 
 def test_second_decoded_window_segments_use_its_true_sample_start(tmp_path):
-    from capture_runtime.contracts import CaptureEngine
+    from capture_runtime.speech.domain.transcript.models import SpeechProvenance
     from capture_runtime.speech.domain.window.models import (
         WindowTranscript,
         WindowTranscriptSegment,
@@ -482,8 +481,7 @@ def test_second_decoded_window_segments_use_its_true_sample_start(tmp_path):
         def transcribe(self, window):
             return WindowTranscript(
                 (WindowTranscriptSegment(200, 300, str(window.start_ms)),),
-                CaptureEngine(
-                    engine="speech-recognition",
+                SpeechProvenance(
                     model="tea-asr-1.1-mini",
                     device="cpu",
                     digest=f"sha256:{'c' * 64}",
@@ -498,5 +496,5 @@ def test_second_decoded_window_segments_use_its_true_sample_start(tmp_path):
     assert len(second.payload) == (second.end_ms - second.start_ms) * 32
     events = session.consume_window(second)
     [segment] = [segment for event in events for segment in event.segments]
-    assert segment.locator.start_ms == second.start_ms + 200 == 1_000
+    assert segment.start_ms == second.start_ms + 200 == 1_000
     windows.close()

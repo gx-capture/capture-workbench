@@ -34,7 +34,6 @@ from capture_runtime.contracts import (
 from capture_runtime.diagnostic_log import configure_diagnostic_log
 from capture_runtime.speech.infrastructure.progressive_audio import (
     DecodedAudioWindow,
-    ProgressiveSessionEvent,
 )
 from capture_runtime.speech.infrastructure.progressive_capture import (
     ProgressiveCaptureProcessor,
@@ -44,6 +43,7 @@ from capture_runtime.speech.infrastructure.progressive_capture import (
     _with_progress,
     _worker_key,
 )
+from capture_runtime.speech.infrastructure.progressive_capture_event import ProgressiveCaptureEvent
 from capture_runtime.speech.infrastructure.progressive_decoder import ProgressiveDecoderError
 from capture_runtime.speech.infrastructure.speech_session import (
     SessionFrameDecoder,
@@ -70,14 +70,14 @@ def test_progressive_worker_launch_strips_windows_extended_path_prefix(
 
 def test_streaming_progress_follows_the_covered_time() -> None:
     # 0.7.1 left a streaming capture's progress unchanged until it ended.
-    checkpoint = ProgressiveSessionEvent(
+    checkpoint = ProgressiveCaptureEvent(
         CaptureEventType.CHECKPOINT, "checkpoint", covered_until_ms=60_000
     )
 
     assert _with_progress(checkpoint, 120_000).progress == 0.475
     assert _with_progress(checkpoint, 30_000).progress == 0.9
     assert _with_progress(checkpoint, None).progress is None
-    heartbeat = ProgressiveSessionEvent(CaptureEventType.HEARTBEAT, "transcribing")
+    heartbeat = ProgressiveCaptureEvent(CaptureEventType.HEARTBEAT, "transcribing")
     assert _with_progress(heartbeat, 120_000).progress is None
 
 
@@ -110,9 +110,9 @@ def test_runtime_heartbeats_repeat_the_workers_last_stage() -> None:
                 return 0
 
         worker = _SessionWorker(Process(), asyncio.create_task(asyncio.sleep(0)))
-        seen: list[ProgressiveSessionEvent] = []
+        seen: list[ProgressiveCaptureEvent] = []
 
-        async def on_event(event: ProgressiveSessionEvent) -> None:
+        async def on_event(event: ProgressiveCaptureEvent) -> None:
             seen.append(event)
 
         await worker.input(DecodedAudioWindow(0, 1_000, b"pcm"), asyncio.Event(), on_event)
@@ -548,7 +548,7 @@ def test_progressive_state_reorders_segments_from_overlapping_worker_events() ->
         device="cpu",
     )
     state.apply(
-        ProgressiveSessionEvent(
+        ProgressiveCaptureEvent(
             CaptureEventType.SEGMENT,
             "extracting",
             partial_revision=1,
@@ -565,7 +565,7 @@ def test_progressive_state_reorders_segments_from_overlapping_worker_events() ->
         )
     )
     state.apply(
-        ProgressiveSessionEvent(
+        ProgressiveCaptureEvent(
             CaptureEventType.SEGMENT,
             "extracting",
             partial_revision=2,
@@ -625,7 +625,7 @@ class FakeProgressiveProcessor:
         )
         await sink(
             (
-                ProgressiveSessionEvent(
+                ProgressiveCaptureEvent(
                     CaptureEventType.SEGMENT,
                     "extracting",
                     partial_revision=1,
@@ -656,7 +656,7 @@ class SessionEndingProcessor(FakeProgressiveProcessor):
             cancellation=cancellation,
             sink=sink,
         )
-        await sink((ProgressiveSessionEvent(CaptureEventType.COMPLETED, "completed"),), None)
+        await sink((ProgressiveCaptureEvent(CaptureEventType.COMPLETED, "completed"),), None)
         return raw
 
 
@@ -1681,9 +1681,9 @@ def test_session_worker_sinks_worker_heartbeat_before_input_ack() -> None:
                 return 0
 
         worker = _SessionWorker(Process(), asyncio.create_task(asyncio.sleep(0)))
-        seen: list[ProgressiveSessionEvent] = []
+        seen: list[ProgressiveCaptureEvent] = []
 
-        async def on_event(event: ProgressiveSessionEvent) -> None:
+        async def on_event(event: ProgressiveCaptureEvent) -> None:
             seen.append(event)
 
         events = await worker.input(
@@ -1796,7 +1796,7 @@ class _ScriptedSessionWorker:
             locator=TimeLocator(start_ms=window.start_ms, end_ms=window.end_ms),
             text=f"words until {window.end_ms}",
         )
-        event = ProgressiveSessionEvent(
+        event = ProgressiveCaptureEvent(
             CaptureEventType.SEGMENT,
             "extracting",
             partial_revision=window.end_ms // 1_000,
@@ -1808,7 +1808,7 @@ class _ScriptedSessionWorker:
         return [event]
 
     async def finish(self, cancellation, on_event):
-        events = [ProgressiveSessionEvent(CaptureEventType.COMPLETED, "completed")]
+        events = [ProgressiveCaptureEvent(CaptureEventType.COMPLETED, "completed")]
         await on_event(events[0])
         return events
 
