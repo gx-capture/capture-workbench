@@ -306,19 +306,12 @@ class SpeechSessionProtocol:
 
     def _finish(self) -> list[bytes]:
         output = self._event_frames(self.backend.finish())
-        terminal_frames = {
-            ord(SessionFrameType.COMPLETED.value),
-            ord(SessionFrameType.ERROR.value),
-        }
-        if not output or not any(frame[0] in terminal_frames for frame in output):
+        if not any(frame[0] == ord(SessionFrameType.COMPLETED.value) for frame in output):
             output.append(_frame(SessionFrameType.COMPLETED, b"{}"))
-        if any(frame[0] == ord(SessionFrameType.ERROR.value) for frame in output):
-            self._terminal = True
-        else:
-            # A completed session leaves the worker ready for the next START, so
-            # a warm worker keeps its loaded models for the next capture.
-            self._started = False
-            self._credits = 0
+        # A completed session leaves the worker ready for the next START, so
+        # a warm worker keeps its loaded models for the next capture.
+        self._started = False
+        self._credits = 0
         return output
 
     @staticmethod

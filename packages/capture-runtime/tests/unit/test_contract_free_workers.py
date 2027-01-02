@@ -47,12 +47,26 @@ def _imported_names(source: str, package: str) -> Iterator[str]:
                 base = ".".join([*parents, base] if base else parents)
             yield base
             yield from (f"{base}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Call):
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else node.func
+            called = called.id if isinstance(called, ast.Name) else called
+            if called in {"import_module", "__import__"}:
+                yield from (
+                    argument.value
+                    for argument in node.args[:1]
+                    if isinstance(argument, ast.Constant) and isinstance(argument.value, str)
+                )
+
+
+def _parents(module: str) -> list[str]:
+    parts = module.split(".")
+    return [".".join(parts[:length]) for length in range(1, len(parts))]
 
 
 def _contained_modules(entry: str, replaced: dict[str, str] | None = None) -> dict[str, str]:
     """Every first-party module a worker frozen from ``entry`` contains, and who imports it."""
-    importers = {entry: ""}
-    pending = [entry]
+    importers = {entry: "", **{parent: entry for parent in _parents(entry)}}
+    pending = list(importers)
     while pending:
         module = pending.pop()
         path = _path(module)
@@ -62,9 +76,7 @@ def _contained_modules(entry: str, replaced: dict[str, str] | None = None) -> di
         for name in _imported_names(source, package):
             if name.split(".")[0] != "capture_runtime" or _path(name) is None:
                 continue
-            parts = name.split(".")
-            for length in range(1, len(parts) + 1):
-                contained = ".".join(parts[:length])
+            for contained in (*_parents(name), name):
                 if contained not in importers:
                     importers[contained] = module
                     pending.append(contained)
@@ -106,8 +118,9 @@ def test_the_worker_contains_no_contract_module(entry: str, known: str) -> None:
             "if TYPE_CHECKING:\n    import capture_runtime.constants.versions",
         ),
         ("capture_runtime.speech.infrastructure", "from ...contracts import CaptureEngine"),
+        ("capture_runtime.workers", "importlib.import_module('capture_runtime.release')"),
     ],
-    ids=["module", "function", "type checking", "parent package"],
+    ids=["module", "function", "type checking", "parent package", "module name in a string"],
 )
 def test_an_import_of_a_contract_module_is_found(module: str, statement: str) -> None:
     path = _path(module)
