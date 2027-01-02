@@ -17,7 +17,7 @@ options = request["payload"]["options"]
 
 def record(event: str, message: dict[str, object] | None = None) -> None:
     line = {"event": event, "pid": os.getpid(), "message": message}
-    with open(options["record"], "a", encoding="utf-8") as file:
+    with open(f"{options['record']}.{os.getpid()}", "a", encoding="utf-8") as file:
         file.write(json.dumps(line) + "\n")
 
 
