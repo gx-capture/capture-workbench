@@ -52,10 +52,10 @@
     }
   ],
   "lockVersion": "2",
-  "releaseVersion": "0.15.0",
+  "releaseVersion": "0.16.0",
   "requirements": [
     {
-      "artifactVersion": "0.15.0",
+      "artifactVersion": "0.16.0",
       "entryPoint": "model",
       "files": [
         {
@@ -273,7 +273,7 @@
       "requirementId": "text-recognition"
     },
     {
-      "artifactVersion": "0.15.0",
+      "artifactVersion": "0.16.0",
       "entryPoint": "model",
       "files": [
         {
@@ -582,7 +582,7 @@
       "requirementId": "speech-recognition"
     },
     {
-      "artifactVersion": "0.15.0",
+      "artifactVersion": "0.16.0",
       "entryPoint": "model",
       "files": [
         {
@@ -789,7 +789,7 @@
       "requirementId": "speech-recognition-high-accuracy"
     },
     {
-      "artifactVersion": "0.15.0",
+      "artifactVersion": "0.16.0",
       "entryPoint": "model",
       "files": [
         {
@@ -868,7 +868,7 @@
       "requirementId": "speaker-diarization"
     },
     {
-      "artifactVersion": "0.15.0",
+      "artifactVersion": "0.16.0",
       "entryPoint": "model",
       "files": [
         {

@@ -1,17 +1,18 @@
 # Capture Workbench release runbook
 
-Current as of 2026-12-20. This is the operational procedure for publishing a
+Current as of 2027-01-02. This is the operational procedure for publishing a
 Capture Workbench release and moving its consumers. Workflow files remain the
 source of truth for inputs.
 
 ## Current state
 
-- **Unreleased:** the page orientation model (#669) changed the text recognition
-  sources. The lock pins the snapshot commit `ad2b7c5b` (OCR profile
-  `ocr-24d99d5eac046099`), which a squash merge does not keep: the branch
-  `feat/turned-pages-669` stays on GitHub until the release preparation puts the
-  annotated tag `capture-runtime-model-sources-v<version>` on it. The next release runs the full local model check, because
-  the OCR worker and its model files change.
+- **0.16.0** (minor, changes the contract) is being prepared (release tracking
+  issue #679). The contract set is `773b197a…`; the capture document schema stays
+  `8018a3f1…`. The model-source snapshot is
+  `capture-runtime-model-sources-v0.16.0` (on `ad2b7c5b`, OCR profile
+  `ocr-24d99d5eac046099`). Every engine worker changes, so an update from 0.15.0
+  downloads all of them again; from this release on the speech recognition and
+  speaker diarization workers do not contain the contract (#681).
 - **0.15.0** (minor, changes the contract) is published through the full
   route on 2026-12-20/21 (release tracking issue #634): Route A (package
   promotion 50618016183, runtime promotion 50618214246: npm on GitHub
@@ -159,6 +160,46 @@ source of truth for inputs.
   `build-release-artifacts` also runs `verify-speech-recognition-cpu-boundary`.
   Push CI on `main` builds and probes it too. Size budgets still cover only
   the runtime executable and the NSIS installer.
+
+## In preparation: 0.16.0 (minor, changes the contract)
+
+Evidence of 2027-01-02, on the release-preparation code. The computer ran on a
+100 W supply or on battery that day, which held the dedicated GPU back, so its
+times are no reference for speed.
+
+- Full local model check (`verify-release-model-candidate`): required, because
+  every worker and the text recognition model files changed. Passed with every
+  worker rebuilt (17 minutes, the check 50). All four normalized outputs equal
+  those of 0.15.0:
+  - OCR: `text-recognition` / `pp-ocrv6-medium` / `directml`, on the dedicated
+    GPU;
+  - the `cuda` pack alone: `tea-asr-1.1-mini` / `cuda`, 132 ordered segments, on
+    the dedicated GPU;
+  - with `speech-recognition-high-accuracy`: `tea-asr-1.1` / `cuda`, 105 ordered
+    segments, equal to the frozen value (`38a787c2…`), on the dedicated GPU;
+  - the `cpu` pack: `tea-asr-1.1-mini` / `cpu`, 118 ordered segments, 32 minutes
+    on the CPU with no GPU use.
+  Evidence `model-probe-evidence.json` (hashes and counts only): SHA-256
+  `e9a6c880…`, catalog `c65933cd…`, source lock `fcc11aea…`.
+- Text recognition against 0.15.0, with the packaged workers of both versions
+  on the common evaluation's pages (screenshots, seed 578; documents, seed 657),
+  one page of each of the 66 combinations of template and language, on the
+  dedicated GPU, the integrated GPU and the CPU. On each device 64 pages have the
+  same text, boxes, confidence and order. On the other two, both tables, the same
+  boxes are read in another order (#665), and the character errors fall from 138
+  to 1 of 584 and from 389 to 1 of 433. The nine blank lines of three invented
+  pages are reported alike on all three devices (#678). A computer with only the
+  integrated GPU was simulated by leaving the dedicated one out of the plan.
+- Speech recognition against the stored results of 0.15.0, `tea-asr-1.1` /
+  `cuda`, windowed and whole: three synthetic dialogues, one public listening
+  exam and the private recording give the same text in every case.
+- Localhost real-engine journeys on the local release build, its workers served
+  on loopback: the installation journey on empty app data passed in 6.5 minutes,
+  and the execution journey passed its stages in 6.4 minutes with device sampling
+  beside it. OCR ran as `directml` and speech recognition as `tea-asr-1.1-mini` /
+  `cuda` on the dedicated GPU, structuring on `cuda`; the integrated GPU was not
+  used. A cancelled capture's speech worker was gone 1.5 s after the delete.
+- `capture-workbench-e2e:e2e`: 54 passed.
 
 ## Published: 0.15.0 (minor, changes the contract)
 

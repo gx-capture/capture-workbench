@@ -40,9 +40,16 @@ ROUTES = ["warm", "one-run"]
 
 
 def _recorded(record: Path) -> list[dict[str, Any]]:
-    if not record.exists():
-        return []
-    return [json.loads(line) for line in record.read_text("utf-8").splitlines()]
+    """What every worker recorded so far, worker by worker.
+
+    Each writes a file of its own: two processes that append to one file lose lines on
+    Windows. A line without its end is still being written.
+    """
+
+    texts = [path.read_text("utf-8") for path in sorted(record.parent.glob(f"{record.name}.*"))]
+    return [
+        json.loads(line) for text in texts for line in text[: text.rfind("\n") + 1].splitlines()
+    ]
 
 
 def _events(record: Path) -> list[str]:

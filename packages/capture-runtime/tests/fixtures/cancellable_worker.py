@@ -1,4 +1,4 @@
-"""A persistent worker that records how its run went, in the file `options.record` names."""
+"""A persistent worker that records how its run went, in `options.record` with its process id."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from capture_runtime.workers.server import serve
 
 def _record(request: WorkerRequest, event: str) -> None:
     line = json.dumps({"event": event, "pid": os.getpid(), "requestId": request.request_id})
-    with open(request.payload["options"]["record"], "a", encoding="utf-8") as record:
+    path = f"{request.payload['options']['record']}.{os.getpid()}"
+    with open(path, "a", encoding="utf-8") as record:
         record.write(line + "\n")
 
 
